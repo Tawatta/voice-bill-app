@@ -112,7 +112,7 @@ async function order(env, db, ev, who, input) {
   }
   const r = await gemini(env, { text, kind: input.kind }, list, customers, draft);
   const isEdit = !!draft && r.mode === 'edit';
-  const items = (r.items || []).filter(x => x && (x.id || x.said)).map(x => {
+  const items0 = (r.items || []).filter(x => x && (x.id || x.said)).map(x => {
     let p = x.id && byId.get(String(x.id));
     if (p && !sizeOk(String(x.said || ''), p)) p = null; // wrong size: leave it red rather than guess
     return {
@@ -125,6 +125,7 @@ async function order(env, db, ev, who, input) {
       price: calcOf(x) ? calcOf(x) : +x.total > 0 ? +x.total : (+x.each > 0 ? Math.round(+x.each * (+x.qty || 1) * 100) / 100 : ''),
     };
   });
+  const items = fixItems(items0, text, draft, isEdit);
   const short = s => (s.length > 200 ? s.slice(0, 200) + '…' : s);
   if (!items.length) {
     return reply(env, ev.replyToken, [{ type: 'text', text: 'อ่านรายการไม่ออก' + (heard ? `\nอ่าน/ได้ยินว่า: ${short(heard)}` : '') + '\nลองพิมพ์หรือพูดใหม่ เช่น เจ๊หนิง อายิ500 2 ลัง' }]);
@@ -168,6 +169,29 @@ function cleanName(s) {
   const u = '(?:' + [...UNITS.filter(x => x !== 'กก.'), 'หิ้ว', 'ลูก', 'ตัว', 'อัน', 'แพ็ก'].map(x => x.replace('.', '\\.')).join('|') + ')';
   const t = s.replace(new RegExp('\\s*' + n + '\\s*' + u + '\\s*[@=]?\\s*[\\d.,*x×]*\\s*$'), '').trim();
   return t || s;
+}
+
+// Code checks after the AI, because it is not reliable with arithmetic or with leaving other lines alone.
+function fixItems(items, text, draft, isEdit) {
+  const lines = String(text).split(/\n+/).map(l => l.trim()).filter(Boolean);
+  const F = /(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)\s*(?:บาท|ราคา|บ\.?)?\s*$/;
+  const formulas = lines.map(l => { const m = l.replace(/,/g, '').match(F); return m ? { line: l.slice(0, m.index), total: Math.round(+m[1] * +m[2] * 100) / 100, a: +m[1], b: +m[2] } : null; }).filter(Boolean);
+  const about = (it, t) => (it.raw && mentioned(it.raw, t)) || (it.name && mentioned(it.name, t));
+  const old = isEdit && draft ? draft.items : [];
+  const out = items.map(it => {
+    const o = old.find(b => norm(b.raw) === norm(it.raw) || (b.pid && b.pid === it.pid));
+    // an edit only changes the lines it talks about
+    if (o && !about(o, text)) return { ...o };
+    const f = formulas.find(f => about(it, f.line) || (isEdit && o && about(o, f.line)));
+    const n = { ...it };
+    if (f) { n.price = f.total; n.each = ''; if (n.qty === f.a || n.qty === f.b || n.qty > 200) n.qty = o ? o.qty : 1; }
+    if (n.qty > 200) n.qty = o ? o.qty : 1; // a quantity that big is a price read as a quantity
+    return n;
+  });
+  if (isEdit && !/ลบ|เอาออก|ไม่เอา|ยกเลิก/.test(text)) {
+    for (const o of old) if (!about(o, text) && !out.some(n => norm(n.raw) === norm(o.raw))) out.push({ ...o });
+  }
+  return out;
 }
 
 function mentioned(name, text) {
@@ -469,7 +493,7 @@ ${input.text}
   said (เฉพาะชื่อสินค้าที่เขียน ไม่รวมจำนวน หน่วย ราคา เช่น "ช้อนไก่คู่สีขาวสามหิ้ว380" → said "ช้อนไก่คู่สีขาว" qty 3 unit "หิ้ว" each 380), id (id สินค้าที่ตรงที่สุดจากรายการ ถ้าไม่มั่นใจให้เป็น ""), qty (จำนวน), unit (หน่วย ถ้าไม่ได้บอกให้เป็น ""),
   each (ราคาต่อหน่วย เช่น "@800" "ลังละ 800" หรือตัวเลขเดี่ยวๆ ท้ายบรรทัดที่ไม่ได้บอกว่าเป็นยอดรวม ถ้าไม่มีให้เป็น 0),
   total (ยอดรวมของบรรทัด เฉพาะที่เขียนไว้ชัดว่าเป็นยอดรวม เช่น "=2400" หรือคอลัมน์ขวาของบิลที่พิมพ์ ถ้าไม่มีให้เป็น 0),
-  calc (ถ้าท้ายบรรทัดเขียนเป็นสูตรคูณ เช่น "20*76" "97x30" ให้ใส่สูตรตามที่เขียน เช่น "20*76" ไม่งั้นเป็น "") สูตรนี้คือ น้ำหนัก(โล)×ราคาต่อโล = ยอดรวมของบรรทัด ตัวเลขในสูตรไม่ใช่จำนวน เช่น "6/11 เด็ก 1 ลูก 20*76" = said "6/11 เด็ก" qty 1 unit "ลูก" calc "20*76" (1 ลูกหนัก 20 โล โลละ 76 รวม 1520) และ each เป็น 0
+  calc (ถ้าท้ายบรรทัดเขียนเป็นสูตรคูณ เช่น "20*76" "97x30" ให้ใส่สูตรตามที่เขียน เช่น "20*76" ไม่งั้นเป็น "") สูตรนี้คูณแล้วได้ยอดรวมของบรรทัด เช่น น้ำหนัก×ราคาต่อโล หรือ ราคาต่อแพ็ค×จำนวนแพ็คในลัง ("เห็ดหอม 1 ลัง 225*12" = qty 1 ลัง calc "225*12") ตัวเลขในสูตรไม่ใช่จำนวน เช่น "6/11 เด็ก 1 ลูก 20*76" = said "6/11 เด็ก" qty 1 unit "ลูก" calc "20*76" (1 ลูกหนัก 20 โล โลละ 76 รวม 1520) และ each เป็น 0
 จำนวน: ตัวเลขไทยหรือคำ เช่น หนึ่ง สอง สาม ห้า สิบ = 1 2 3 5 10 ตัวเลขที่อยู่หลังหน่วยคือราคา ไม่ใช่จำนวน ("สามหิ้ว380" = 3 หิ้ว ราคา 380) จำนวนไม่ควรเกิน 200 ถ้าเกินน่าจะเป็นราคา
 ขนาดแบบ "6/11" "3/5" ในชื่อสินค้า = "6*11" "3*5" (ไม่ใช่วันที่)
 ระวัง: ขนาด เช่น 500 กรัม 105บ 1 ลิตร เป็นส่วนของชื่อสินค้า ไม่ใช่จำนวน และขนาดที่สั่งต้องตรงกับขนาดในชื่อสินค้า (สั่ง 500 ห้ามเลือก 1000g, สั่ง 105บ ห้ามเลือก 63บ) ถ้าในรายการไม่มีขนาดที่ตรง ให้ id เป็น "" ห้ามเดาขนาดอื่น "ชูรส" = ผงชูรส (อายิโนะโมะโต๊ะ/อายิ) คำพ้องเสียงที่มักฟังผิด เช่น "ไอ" อาจหมายถึง "อายิ" ให้ดูจากรายการสินค้าประกอบ`;
