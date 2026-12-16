@@ -117,12 +117,12 @@ async function order(env, db, ev, who, input) {
     if (p && !sizeOk(String(x.said || ''), p)) p = null; // wrong size: leave it red rather than guess
     return {
       pid: p ? p.id : null,
-      name: p ? p.name : String(x.said || '?'),
+      name: p ? p.name : cleanName(String(x.said || '?')),
       raw: String(x.said || ''),
       qty: +x.qty || 1,
       unit: String(x.unit || (p && p.unit) || 'ลัง'),
-      each: +x.each > 0 ? +x.each : '',
-      price: +x.total > 0 ? +x.total : (+x.each > 0 ? Math.round(+x.each * (+x.qty || 1) * 100) / 100 : ''),
+      each: +x.each > 0 && !calcOf(x) ? +x.each : '',
+      price: calcOf(x) ? calcOf(x) : +x.total > 0 ? +x.total : (+x.each > 0 ? Math.round(+x.each * (+x.qty || 1) * 100) / 100 : ''),
     };
   });
   const short = s => (s.length > 200 ? s.slice(0, 200) + '…' : s);
@@ -155,6 +155,19 @@ function sizeOk(said, p) {
   const a = nums(said), b = nums(p.name);
   if (!a.length || !b.length) return true;
   return a.some(n => b.includes(n));
+}
+
+// "20*76" written after the unit = weight x price per kilo = the line's total
+function calcOf(x) {
+  const m = String(x.calc || '').replace(/,/g, '').match(/(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)/);
+  return m ? Math.round(+m[1] * +m[2] * 100) / 100 : 0;
+}
+// an unmatched name should not carry its quantity, unit and price ("ช้อนไก่คู่สีขาวสามหิ้ว380")
+function cleanName(s) {
+  const n = '(?:\\d+|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ)';
+  const u = '(?:' + [...UNITS.filter(x => x !== 'กก.'), 'หิ้ว', 'ลูก', 'ตัว', 'อัน', 'แพ็ก'].map(x => x.replace('.', '\\.')).join('|') + ')';
+  const t = s.replace(new RegExp('\\s*' + n + '\\s*' + u + '\\s*[@=]?\\s*[\\d.,*x×]*\\s*$'), '').trim();
+  return t || s;
 }
 
 function mentioned(name, text) {
@@ -455,7 +468,8 @@ ${input.text}
 - items: เฉพาะสินค้าที่สั่ง (ไม่เอาชื่อร้าน ที่อยู่ ยอดรวมท้ายบิล) แต่ละรายการมี
   said (เฉพาะชื่อสินค้าที่เขียน ไม่รวมจำนวน หน่วย ราคา เช่น "ช้อนไก่คู่สีขาวสามหิ้ว380" → said "ช้อนไก่คู่สีขาว" qty 3 unit "หิ้ว" each 380), id (id สินค้าที่ตรงที่สุดจากรายการ ถ้าไม่มั่นใจให้เป็น ""), qty (จำนวน), unit (หน่วย ถ้าไม่ได้บอกให้เป็น ""),
   each (ราคาต่อหน่วย เช่น "@800" "ลังละ 800" หรือตัวเลขเดี่ยวๆ ท้ายบรรทัดที่ไม่ได้บอกว่าเป็นยอดรวม ถ้าไม่มีให้เป็น 0),
-  total (ยอดรวมของบรรทัด เฉพาะที่เขียนไว้ชัดว่าเป็นยอดรวม เช่น "=2400" หรือคอลัมน์ขวาของบิลที่พิมพ์ หรือเขียนเป็นสูตรคูณท้ายบรรทัด เช่น "20*76" "97x30" ให้คูณออกมาเป็น total (1520, 2910) ถ้าไม่มีให้เป็น 0)
+  total (ยอดรวมของบรรทัด เฉพาะที่เขียนไว้ชัดว่าเป็นยอดรวม เช่น "=2400" หรือคอลัมน์ขวาของบิลที่พิมพ์ ถ้าไม่มีให้เป็น 0),
+  calc (ถ้าท้ายบรรทัดเขียนเป็นสูตรคูณ เช่น "20*76" "97x30" ให้ใส่สูตรตามที่เขียน เช่น "20*76" ไม่งั้นเป็น "") สูตรนี้คือ น้ำหนัก(โล)×ราคาต่อโล = ยอดรวมของบรรทัด ตัวเลขในสูตรไม่ใช่จำนวน เช่น "6/11 เด็ก 1 ลูก 20*76" = said "6/11 เด็ก" qty 1 unit "ลูก" calc "20*76" (1 ลูกหนัก 20 โล โลละ 76 รวม 1520) และ each เป็น 0
 จำนวน: ตัวเลขไทยหรือคำ เช่น หนึ่ง สอง สาม ห้า สิบ = 1 2 3 5 10 ตัวเลขที่อยู่หลังหน่วยคือราคา ไม่ใช่จำนวน ("สามหิ้ว380" = 3 หิ้ว ราคา 380) จำนวนไม่ควรเกิน 200 ถ้าเกินน่าจะเป็นราคา
 ขนาดแบบ "6/11" "3/5" ในชื่อสินค้า = "6*11" "3*5" (ไม่ใช่วันที่)
 ระวัง: ขนาด เช่น 500 กรัม 105บ 1 ลิตร เป็นส่วนของชื่อสินค้า ไม่ใช่จำนวน และขนาดที่สั่งต้องตรงกับขนาดในชื่อสินค้า (สั่ง 500 ห้ามเลือก 1000g, สั่ง 105บ ห้ามเลือก 63บ) ถ้าในรายการไม่มีขนาดที่ตรง ให้ id เป็น "" ห้ามเดาขนาดอื่น "ชูรส" = ผงชูรส (อายิโนะโมะโต๊ะ/อายิ) คำพ้องเสียงที่มักฟังผิด เช่น "ไอ" อาจหมายถึง "อายิ" ให้ดูจากรายการสินค้าประกอบ`;
@@ -475,7 +489,7 @@ ${draft.items.map(i => [i.raw, i.pid || '', i.name, i.qty, i.unit, i.each || 0, 
       mode: { type: 'STRING', enum: ['edit', 'new'] },
       rename: { type: 'STRING' },
       customer: { type: 'STRING' },
-      items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { said: { type: 'STRING' }, id: { type: 'STRING' }, qty: { type: 'NUMBER' }, unit: { type: 'STRING' }, each: { type: 'NUMBER' }, total: { type: 'NUMBER' } }, required: ['said', 'id', 'qty', 'unit', 'each', 'total'] } },
+      items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { said: { type: 'STRING' }, id: { type: 'STRING' }, qty: { type: 'NUMBER' }, unit: { type: 'STRING' }, each: { type: 'NUMBER' }, total: { type: 'NUMBER' }, calc: { type: 'STRING' } }, required: ['said', 'id', 'qty', 'unit', 'each', 'total', 'calc'] } },
     },
     required: ['customer', 'items'],
   };
