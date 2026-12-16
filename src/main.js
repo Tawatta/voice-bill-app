@@ -121,12 +121,12 @@ function thDate(d){const p=n=>String(n).padStart(2,'0');return `${d.getDate()}/$
 function current(){return {id:editingBill?.id||uid(),doc:$('#docno').value.trim(),customer:$('#cust').value.trim(),date:editingBill?.date||Date.now(),items:items.map(({name,qty,unit,price,pid})=>({name,qty,unit,price,pid})),total:items.reduce((a,i)=>a+(+i.price||0),0),created:editingBill?.created||Date.now()}}
 function receipt(b){
   const s=settings;const hasP=b.items.some(i=>i.price!=='');const tot=b.items.reduce((a,i)=>a+(+i.price||0),0);const units=b.items.reduce((a,i)=>a+(+i.qty||0),0);
-  const lines=(s.lines||'').split('\n').filter(Boolean).map(l=>`<div class="c">${esc(l)}</div>`).join('');
-  return `<div class="c t">${esc(s.title)}</div><div class="c">${esc(s.shop)}</div>${lines}<div class="c">พนักงานขาย : ${esc(s.staff)}</div><hr>
-<div>Doc No. ${esc(b.doc)}</div><div>วันที่ (เวลา) ${esc(thDate(new Date(b.date)))}</div><hr>
-<div>ชื่อลูกค้า : ${esc(b.customer)}</div><hr><div>รายการสินค้า</div>
-${b.items.map(i=>`<div class="l"><span>${esc(i.qty)} ${esc(i.name)} (${esc(i.unit)})</span><span>${i.price===''?'.........':esc(money(i.price))}</span></div>`).join('')}
-<hr><div>[Total Unit ${esc(units)}]</div><div class="l big"><span>รวมทั้งสิ้น</span><span>${hasP?esc(money(tot)):'..............'}</span></div><hr>
+  const lines=(s.lines||'').split('\n').filter(x=>x.trim()).map(l=>`<div class="c">${esc(l)}</div>`).join('');
+  return `<div class="c t">${esc(s.title)}</div><div class="c">${esc(s.shop)}</div>${lines}<div class="c">พนักงานขาย&nbsp; : ${esc(s.staff)}</div><hr>
+<div class="kv"><span>Doc No.</span><span>${esc(b.doc)}</span></div><div class="kv"><span>วันที่ (เวลา)</span><span>${esc(thDate(new Date(b.date)))}</span></div><hr>
+<div>ชื่อลูกค้า : ${esc(b.customer)}</div><hr><div>รายการสินค้า&nbsp; (Product Description)</div>
+${b.items.map(i=>`<div class="l"><span><span class="q">${esc(i.qty)}</span>${esc(i.name)}${i.unit?` (${esc(i.unit)})`:''}</span><span>${i.price===''?'.........':esc(money(i.price))}</span></div>`).join('')}
+<hr><div>[Total Unit ${esc(units)}]</div><div class="l big"><span>รวมทั้งสิ้น (Grand total)</span><span>${hasP?esc(money(tot)):'..............'}</span></div><hr>
 ${s.foot?`<div class="ft">${esc(s.foot)}</div>`:''}`}
 function renderPaper(){$('#paper').innerHTML=receipt(current());$('#lastBox').style.display=items.some(i=>i.price===''&&lastFor(i))?'flex':'none'}
 /* ---------- last price per customer ---------- */
