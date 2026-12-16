@@ -64,41 +64,51 @@ ${text ? `ข้อความ${audio ? 'ที่ระบบแปลงจ�
 
 /* ---- recording: any browser format → 16 kHz mono WAV (base64), which Gemini reads everywhere ---- */
 export async function startRecording() {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
-  const rec = new MediaRecorder(stream);
-  const chunks = [];
-  rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
-  rec.start(250);
+  // Record raw PCM straight from the mic (works the same on iPhone and Android, no decoding step).
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new Ctx();
+  if (ctx.state === 'suspended') { try { await ctx.resume(); } catch {} }
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  const src = ctx.createMediaStreamSource(stream);
+  const node = ctx.createScriptProcessor(4096, 1, 1);
+  const parts = []; let n = 0;
+  node.onaudioprocess = e => { const d = e.inputBuffer.getChannelData(0); parts.push(new Float32Array(d)); n += d.length; };
+  const mute = ctx.createGain(); mute.gain.value = 0;
+  src.connect(node); node.connect(mute); mute.connect(ctx.destination);
+  const end = () => { try { src.disconnect(); node.disconnect(); mute.disconnect(); } catch {} stream.getTracks().forEach(t => t.stop()); };
   return {
-    stop: () => new Promise(res => {
-      rec.onstop = async () => {
-        stream.getTracks().forEach(t => t.stop());
-        try { res(await toWavBase64(new Blob(chunks, { type: rec.mimeType }))); } catch (e) { console.error(e); res(null); }
-      };
-      rec.stop();
-    }),
-    cancel: () => { try { rec.stop(); } catch {} stream.getTracks().forEach(t => t.stop()); },
+    stop: async () => {
+      await new Promise(r => setTimeout(r, 300)); // catch the last words
+      end();
+      const rate = ctx.sampleRate; try { ctx.close(); } catch {}
+      if (n < rate * 0.3) throw new Error('สั้นเกินไปหรือไม่มีเสียงเข้า (' + n + ')');
+      const all = new Float32Array(n); let o = 0; for (const p of parts) { all.set(p, o); o += p.length; }
+      return wavBase64(resample(all, rate, 16000), 16000);
+    },
+    cancel: () => { end(); try { ctx.close(); } catch {} },
   };
 }
 
-async function toWavBase64(blob) {
-  const buf = await blob.arrayBuffer();
-  const Ctx = window.AudioContext || window.webkitAudioContext;
-  const ctx = new Ctx();
-  const decoded = await new Promise((ok, bad) => ctx.decodeAudioData(buf, ok, bad));
-  ctx.close && ctx.close();
-  const rate = 16000;
-  const len = Math.max(1, Math.round(decoded.duration * rate));
-  const off = new OfflineAudioContext(1, len, rate);
-  const src = off.createBufferSource(); src.buffer = decoded; src.connect(off.destination); src.start();
-  const pcm = (await off.startRendering()).getChannelData(0);
+function resample(x, from, to) {
+  if (from === to) return x;
+  const len = Math.floor(x.length * to / from), out = new Float32Array(len), k = from / to;
+  for (let i = 0; i < len; i++) { // average over the source window (simple low-pass)
+    const a = Math.floor(i * k), b = Math.min(x.length, Math.floor((i + 1) * k));
+    let s = 0; for (let j = a; j < b; j++) s += x[j]; out[i] = b > a ? s / (b - a) : x[a] || 0;
+  }
+  return out;
+}
+
+function wavBase64(pcm, rate) {
+  let peak = 0; for (let i = 0; i < pcm.length; i++) peak = Math.max(peak, Math.abs(pcm[i]));
+  const g = peak > 0 && peak < 0.5 ? 0.9 / peak : 1; // boost quiet voices
   const out = new DataView(new ArrayBuffer(44 + pcm.length * 2));
   const w = (o, s) => { for (let i = 0; i < s.length; i++) out.setUint8(o + i, s.charCodeAt(i)); };
   w(0, 'RIFF'); out.setUint32(4, 36 + pcm.length * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
   out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, 1, true);
   out.setUint32(24, rate, true); out.setUint32(28, rate * 2, true); out.setUint16(32, 2, true); out.setUint16(34, 16, true);
   w(36, 'data'); out.setUint32(40, pcm.length * 2, true);
-  for (let i = 0; i < pcm.length; i++) { const v = Math.max(-1, Math.min(1, pcm[i])); out.setInt16(44 + i * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true); }
+  for (let i = 0; i < pcm.length; i++) { const v = Math.max(-1, Math.min(1, pcm[i] * g)); out.setInt16(44 + i * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true); }
   const bytes = new Uint8Array(out.buffer);
   let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   return btoa(s);

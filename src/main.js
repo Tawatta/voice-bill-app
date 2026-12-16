@@ -158,7 +158,7 @@ async function parseNow(audio){
   let got=null,cust='';
   if(aiReady()){try{const r=await readOrder({text,audio,products,customers:knownCustomers(),units:UNITS});
       got=aiItems(r);cust=String(r.customer||'').trim();if(audio&&r.heard)$('#txt').value=String(r.heard)}
-    catch(e){console.error(e);toast('AI อ่านไม่สำเร็จ ใช้วิธีอ่านแบบเดิมแทน',3500);got=null}}
+    catch(e){console.error(e);toast('AI อ่านไม่สำเร็จ ('+String(e&&e.message||e).slice(0,80)+') ใช้วิธีอ่านแบบเดิมแทน',6000);got=null}}
   if(!got){const t=$('#txt').value.trim();got=t?localParse(t).map(x=>toItem(x)):[]}
   btn.disabled=false;btn.textContent='ลงบิล';$('#mic').disabled=false;
   if(cust&&!$('#cust').value.trim()){$('#cust').value=cust;$('#cust').dispatchEvent(new Event('change'))}
@@ -190,12 +190,12 @@ const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 
 let recording=null;
 async function aiMic(){
-  if(recording){const r=recording;recording=null;setMic(false);$('#micHint').textContent='AI กำลังอ่าน…';const wav=await r.stop();setHint();if(wav)parseNow(wav);else toast('อัดเสียงไม่สำเร็จ ลองอีกครั้ง');return}
+  if(recording){const r=recording;recording=null;setMic(false);$('#micHint').textContent='AI กำลังอ่าน…';let wav=null;try{wav=await r.stop()}catch(e){console.error(e);setHint();toast('อัดเสียงไม่สำเร็จ: '+(e&&e.message||e),6000);return}setHint();parseNow(wav);return}
   try{recording=await startRecording();setMic(true);$('#micHint').textContent='กำลังฟัง… พูดชื่อลูกค้าและรายการได้เลย พูดจบแล้วกดไมค์อีกครั้ง'}
-  catch(e){recording=null;setMic(false);toast('เปิดไมค์ไม่ได้ ไปอนุญาตไมค์ในตั้งค่าเบราว์เซอร์',4200)}}
+  catch(e){console.error(e);recording=null;setMic(false);toast('เปิดไมค์ไม่ได้ ไปอนุญาตไมค์ในตั้งค่าเบราว์เซอร์ ('+(e&&e.name||e)+')',6000)}}
 function setHint(){$('#micHint').textContent=aiReady()?'กดไมค์แล้วพูดรวบเดียว เช่น "เจ๊หนิง เอาอายิ 500 กรัม 2 ลัง น้ำมะขาม 1 ลัง" พูดจบกดไมค์อีกครั้ง AI จะลงบิลให้ตรวจ':(SR?'กดไมค์สีเขียวแล้วพูด ชื่อสินค้า จำนวน หน่วย':'แตะช่องข้อความ แล้วกดไมค์บนคีย์บอร์ดเพื่อพูด จากนั้นกด "ลงบิล"')}
 $('#mic').onclick=()=>{
-  if(aiReady()&&navigator.mediaDevices&&window.MediaRecorder){aiMic();return}
+  if(aiReady()&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia){aiMic();return}
   if(!SR){$('#txt').focus();toast('เครื่องนี้ใช้ไมค์ในแอปไม่ได้ กดไมค์บนคีย์บอร์ดแล้วพูดแทน',4200);return}
   if(listening){rec&&rec.stop();return}
   rec=new SR();rec.lang='th-TH';rec.continuous=true;rec.interimResults=true;
