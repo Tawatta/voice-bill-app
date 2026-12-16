@@ -87,8 +87,14 @@ async function order(env, db, ev, who, input) {
   const [cat, line] = await Promise.all([db.get('config/catalog'), db.get('config/line')]);
   const products = parseCatalog(cat && cat.list);
   const customers = (cat && cat.customers) || [];
-  const list = input.text ? shortlist(products, input.text) : products;
-  const r = await gemini(env, input, list, customers);
+  // Step 1: photos and voice become plain text first, so step 2 always reads the same kind of input.
+  let text = input.text || '', heard = '';
+  if (input.media) {
+    heard = text = (await transcribe(env, input)).trim();
+    if (!text) return reply(env, ev.replyToken, [{ type: 'text', text: input.kind === 'image' ? 'อ่านตัวหนังสือในรูปไม่ออก ลองถ่ายใหม่ให้ชัด ตรง ไม่เอียง หรือพิมพ์/พูดมาแทนได้' : 'ฟังเสียงไม่ออก ลองพูดใหม่ใกล้ๆ ไมค์ หรือพิมพ์มาแทนได้' }]);
+  }
+  // Step 2: match the text against the shop's products.
+  const r = await gemini(env, { text, kind: input.kind }, shortlist(products, text), customers);
   const byId = new Map(products.map(p => [p.id, p]));
   const items = (r.items || []).filter(x => x && (x.id || x.said)).map(x => {
     const p = x.id && byId.get(String(x.id));
@@ -98,14 +104,16 @@ async function order(env, db, ev, who, input) {
       raw: String(x.said || ''),
       qty: +x.qty || 1,
       unit: String(x.unit || (p && p.unit) || 'ลัง'),
-      price: x.price ? +x.price : '',
+      each: +x.each > 0 ? +x.each : '',
+      price: +x.total > 0 ? +x.total : (+x.each > 0 ? Math.round(+x.each * (+x.qty || 1) * 100) / 100 : ''),
     };
   });
+  const short = s => (s.length > 200 ? s.slice(0, 200) + '…' : s);
   if (!items.length) {
-    return reply(env, ev.replyToken, [{ type: 'text', text: 'อ่านรายการไม่ออก' + (r.heard ? `\nได้ยินว่า: ${r.heard}` : '') + '\nลองพิมพ์หรือพูดใหม่ เช่น เจ๊หนิง อายิ500 2 ลัง' }]);
+    return reply(env, ev.replyToken, [{ type: 'text', text: 'อ่านรายการไม่ออก' + (heard ? `\nอ่าน/ได้ยินว่า: ${short(heard)}` : '') + '\nลองพิมพ์หรือพูดใหม่ เช่น เจ๊หนิง อายิ500 2 ลัง' }]);
   }
   const id = 'L' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  const bill = { customer: String(r.customer || '').trim(), items, by: who, from: 'line', status: 'draft', heard: String(r.heard || ''), at: Date.now() };
+  const bill = { customer: String(r.customer || '').trim(), items, by: who, from: 'line', status: 'draft', heard: input.kind === 'audio' ? short(heard) : '', at: Date.now() };
   await db.set('inbox/' + id, bill);
   return reply(env, ev.replyToken, [billFlex(id, bill, (line && line.shop) || '')]);
 }
@@ -121,7 +129,7 @@ async function postback(env, db, ev, who) {
     const settings = (await db.get('config/settings')) || {};
     const n = await nextDocNo(env, db, +settings.nextDoc || 1);
     const now = Date.now();
-    const items = (b.items || []).map(i => ({ name: i.name, qty: i.qty, unit: i.unit, price: i.price === undefined ? '' : i.price, pid: i.pid || null }));
+    const items = (b.items || []).map(i => ({ name: i.name, qty: i.qty, unit: i.unit, each: i.each || '', price: i.price === undefined ? '' : i.price, pid: i.pid || null }));
     const bill = { doc: String(n), customer: b.customer || '', date: now, created: now, items, total: items.reduce((a, i) => a + (+i.price || 0), 0), by: who, from: 'line', key: rnd(16) };
     await db.set('bills/' + id, bill);
     await db.del('inbox/' + id).catch(() => {});
@@ -138,7 +146,7 @@ function billFlex(id, b, shop) {
   const row = i => ({
     type: 'box', layout: 'horizontal', spacing: 'sm', contents: [
       { type: 'text', text: String(i.qty), flex: 1, size: 'sm' },
-      { type: 'text', text: `${i.name} (${i.unit})`, flex: 7, size: 'sm', wrap: true, color: i.pid ? '#111111' : '#C0392B' },
+      { type: 'text', text: `${i.name} ${uDesc(i)}`, flex: 7, size: 'sm', wrap: true, color: i.pid ? '#111111' : '#C0392B' },
       { type: 'text', text: i.price === '' ? '-' : Number(i.price).toLocaleString('en-US'), flex: 3, size: 'sm', align: 'end' },
     ],
   });
@@ -171,6 +179,8 @@ function billFlex(id, b, shop) {
   };
 }
 
+// "(800.00/ลัง)" like the shop bill, or "(ลัง)" when there is no unit price
+function uDesc(i) { return i.each ? `(${money(i.each)}/${i.unit || ''})` : (i.unit ? `(${i.unit})` : ''); }
 function rnd(n) { const a = new Uint8Array(n); crypto.getRandomValues(a); return [...a].map(x => 'abcdefghijkmnpqrstuvwxyz23456789'[x % 32]).join(''); }
 const money = n => Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 function thDate(ms) {
@@ -204,7 +214,7 @@ function receiptFlex(id, b, s, env) {
           { type: 'separator', margin: 'sm', color: '#000000' },
           T('รายการสินค้า  (Product Description)'),
           ...b.items.map(i => ({ type: 'box', layout: 'horizontal', contents: [
-            T(String(i.qty), { flex: 1 }), T(`${i.name} (${i.unit})`, { flex: 7, color: i.pid ? '#000000' : '#C0392B' }),
+            T(String(i.qty), { flex: 1 }), T(`${i.name} ${uDesc(i)}`, { flex: 7, color: i.pid ? '#000000' : '#C0392B' }),
             T(i.price === '' ? '.........' : money(i.price), { flex: 4, align: 'end' })] })),
           { type: 'separator', margin: 'sm', color: '#000000' },
           T(`[Total Unit ${units}]`),
@@ -247,28 +257,40 @@ async function receiptPage(env, id, key) {
 <div class="rc"><div class="c t">${e(st.title || 'บิลเงินสด')}</div><div class="c">${e(st.shop)}</div>${lines}<div class="c">พนักงานขาย&nbsp; : ${e(st.staff || 'Admin')}</div><hr>
 <div class="kv"><span>Doc No.</span><span>${e(b.doc)}</span></div><div class="kv"><span>วันที่ (เวลา)</span><span>${e(thDate(b.date))}</span></div><hr>
 <div>ชื่อลูกค้า : ${e(b.customer)}</div><hr><div>รายการสินค้า&nbsp; (Product Description)</div>
-${b.items.map(i => `<div class="l"><span><span class="q">${e(i.qty)}</span>${e(i.name)}${i.unit ? ` (${e(i.unit)})` : ''}</span><span>${i.price === '' ? '.........' : e(money(i.price))}</span></div>`).join('')}
+${b.items.map(i => `<div class="l"><span><span class="q">${e(i.qty)}</span>${e(i.name)} ${e(uDesc(i))}</span><span>${i.price === '' ? '.........' : e(money(i.price))}</span></div>`).join('')}
 <hr><div>[Total Unit ${units}]</div><div class="l big"><span>รวมทั้งสิ้น (Grand total)</span><span>${hasP ? e(money(b.total)) : '..............'}</span></div><hr>
 ${st.foot ? `<div class="ft">${e(st.foot)}</div>` : ''}</div>
 <script>document.fonts&&document.fonts.ready.then(()=>setTimeout(()=>print(),300))</script></body></html>`;
   return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
 }
 
-// Unique bill number shared with the app (config/counter), via a Firestore transaction.
+// Unique bill number shared with the app (config/counter): one atomic increment, no read-then-write.
 async function nextDocNo(env, db, suggest) {
   const root = `projects/${env.PROJECT_ID}/databases/(default)/documents`;
   const api = `https://firestore.googleapis.com/v1/${root}`;
-  const h = async () => ({ authorization: 'Bearer ' + (await idToken(env)), 'content-type': 'application/json' });
+  let last = '';
   for (let attempt = 0; attempt < 3; attempt++) {
-    const t = await (await fetch(api + ':beginTransaction', { method: 'POST', headers: await h(), body: '{}' })).json();
-    if (!t.transaction) break;
-    const r = await fetch(`${api}/config/counter?transaction=${encodeURIComponent(t.transaction)}`, { headers: await h() });
-    const cur = r.ok ? fromFields((await r.json()).fields || {}) : {};
-    const n = Math.max(+cur.next || 1, +suggest || 0);
-    const c = await fetch(api + ':commit', { method: 'POST', headers: await h(), body: JSON.stringify({ transaction: t.transaction, writes: [{ update: { name: `${root}/config/counter`, fields: toFields({ next: n + 1 }) } }] }) });
-    if (c.ok) return n;
+    const res = await fetch(api + ':commit', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + (await idToken(env)), 'content-type': 'application/json' },
+      body: JSON.stringify({ writes: [{ transform: { document: `${root}/config/counter`, fieldTransforms: [{ fieldPath: 'next', increment: { integerValue: '1' } }] } }] }),
+    });
+    const j = await res.json().catch(() => ({}));
+    if (res.ok) {
+      const t = j.writeResults && j.writeResults[0] && j.writeResults[0].transformResults && j.writeResults[0].transformResults[0];
+      const after = t ? +fromVal(t) : NaN;
+      if (after > 0) {
+        let n = after - 1;
+        if (n < (+suggest || 1)) { // counter missing or behind the settings number: jump to it
+          n = +suggest || 1;
+          await db.set('config/counter', { next: n + 1 });
+        }
+        return n;
+      }
+      last = 'no result';
+    } else last = res.status + ' ' + (j.error && j.error.message || '');
   }
-  throw new Error('ออกเลขบิลไม่สำเร็จ');
+  throw new Error('ออกเลขบิลไม่สำเร็จ ' + last);
 }
 
 /* ---------------- product list ---------------- */
@@ -294,44 +316,85 @@ function shortlist(products, text, max = 150) {
 }
 
 /* ---------------- Gemini ---------------- */
+async function callGemini(env, parts, cfg) {
+  let last;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${env.AI_MODEL}:generateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_KEY },
+      body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0, ...cfg } }),
+    });
+    const j = await res.json().catch(() => ({}));
+    if (res.ok) {
+      const c = j.candidates && j.candidates[0];
+      const txt = c && c.content && (c.content.parts || []).map(p => p.text || '').join('');
+      if (txt) return txt;
+      last = new Error('AI ไม่ตอบ ' + ((c && c.finishReason) || (j.promptFeedback && j.promptFeedback.blockReason) || ''));
+    } else {
+      last = new Error('AI ' + res.status + ' ' + (j.error && j.error.message || ''));
+      if (res.status < 500 && res.status !== 429) break;
+    }
+    await new Promise(r => setTimeout(r, 800));
+  }
+  throw last;
+}
+
+// Step 1 for photos and voice: write down exactly what is there, as plain text.
+async function transcribe(env, input) {
+  const f = await geminiUpload(env, input.media);
+  const prompt = input.kind === 'image'
+    ? `นี่คือรูปออเดอร์ของร้านขายส่งของชำในไทย อาจเป็น (ก) ใบสั่งเขียนลายมือ (ข) บิลเงินสดที่พิมพ์ออกมา (ค) ภาพแชท LINE หรือ (ง) รูปที่มีตัวเลขพิมพ์แปะทับ ให้คัดลอกออกมาเป็นข้อความทีละบรรทัดตามจริง
+บรรทัดแรก: "ลูกค้า: ..." 
+- บิลที่พิมพ์: ใช้ค่าในช่อง "ชื่อลูกค้า" เท่านั้น (ลายมือปากกาด้านบนบิล เช่น ชื่อคนและวันที่ ไม่ใช่ลูกค้า ไม่ต้องคัดลอก)
+- ใบสั่งลายมือ: ชื่อบรรทัดบนสุด (ไม่เอาวันที่ เช่น 16/12)
+- แชท: ชื่อหลังคำว่า "สั่ง" หรือบรรทัดแรก เช่น "สั่งวินวิน" = วินวิน
+- ตัวหนังสือพิมพ์แปะทับมุมบน (ที่ไม่ใช่ราคา) มักเป็นชื่อลูกค้า
+จากนั้นรายการสินค้าบรรทัดละรายการ ในรูปแบบ "ชื่อสินค้า | จำนวน | หน่วย | @ราคาต่อหน่วย | =ยอดรวมบรรทัด" (ช่องที่ไม่มีให้เว้นว่าง)
+- บิลที่พิมพ์: แต่ละบรรทัดเป็น "จำนวน ชื่อสินค้า (ราคาต่อหน่วย/หน่วย) ยอดรวม" เช่น "3 อร่อยดีเล็ก (800.00/ลัง) 2,400.00" → "อร่อยดีเล็ก | 3 | ลัง | @800 | =2400" ถ้าบรรทัดยาวจนชื่อหรือราคาต่อหน่วยตกไปบรรทัดถัดไป ให้รวมเป็นรายการเดียว
+- ลายมือ: มักเขียน "ชื่อสินค้า จำนวน หน่วย @ราคา" ตัว @ เขียนด้วยมือมักดูคล้ายเลข 8 หรือ ช/ง ที่อยู่หน้าราคา เช่น "ลัง 8865" คือ ลัง @865, "ลัง81005" คือ ลัง @1005 ตัวเลขที่อยู่หลังหน่วยคือราคาต่อหน่วย หน่วยมักเขียนย่อ เช่น "ล" "ลง" = ลัง, "กล" = กล่อง ตัวเลขไทย ๑๒๓ ให้แปลงเป็นเลขอารบิก
+- ตัวเลขที่พิมพ์แปะไว้ข้างบรรทัดสินค้า (เช่น 800, 820) คือราคาต่อหน่วยของบรรทัดนั้น
+- เส้นขีดหรือ "—" แทนชื่อ แปลว่าชื่อเดียวกับบรรทัดบน ถ้ามีขีดฆ่าแก้ตัวเลข ให้ใช้ตัวเลขใหม่ เครื่องหมายถูก ✓ ไม่ต้องคัดลอก
+- ไม่ต้องคัดลอก ชื่อร้าน ที่อยู่ เบอร์โทร เลขที่บิล วันที่ หัวตาราง Total Unit ยอดรวมทั้งบิล ข้อความท้ายบิล หรือคำสั่งอื่นๆ เช่น "รอ" "รอโทรศัพท์" "โอน"
+- ถ้ามีส่วนที่วงไว้หรือเขียนว่า "โกดัง" ให้ขึ้นบรรทัด "[โกดัง]" ก่อนรายการในส่วนนั้น
+- ห้ามเดา ห้ามแต่งเพิ่ม ถ้าในรูปไม่มีตัวหนังสือเลยให้ตอบว่างเปล่า`
+    : 'ฟังเสียงนี้ ซึ่งเป็นคนสั่งของร้านขายส่งของชำ (ภาษาไทย) แล้วเขียนสิ่งที่พูดออกมาเป็นข้อความตามจริง ไม่ต้องอธิบายอื่น ถ้าไม่มีเสียงพูดให้ตอบว่างเปล่า';
+  return callGemini(env, [{ text: prompt }, { fileData: { mimeType: f.mimeType, fileUri: f.uri } }], {});
+}
+
+// Step 2: turn the order text into {customer, items} using the shop's product list.
 async function gemini(env, input, products, customers) {
   const cat = products.map(p => `${p.id}|${p.name}|${p.unit}|${p.aliases.join('/')}`).join('\n');
-  const what = input.kind === 'image' ? 'อ่านรูปใบสั่งของที่เขียนด้วยลายมือที่แนบมา (บรรทัดบนสุดมักเป็นชื่อลูกค้า แต่ละบรรทัดคือ ชื่อสินค้า จำนวน หน่วย และอาจมีราคารวมของบรรทัด ถ้ามีขีดฆ่าให้ใช้ตัวเลขใหม่)'
-    : input.kind === 'audio' ? 'ฟังเสียงที่แนบมา ซึ่งเป็นออเดอร์ที่พูดรวบเดียว' : 'อ่านข้อความด้านล่าง ซึ่งเป็นออเดอร์ที่พิมพ์หรือพูดรวบเดียว';
+  const what = input.kind === 'image' ? 'ข้อความด้านล่างคัดลอกมาจากรูปใบสั่งของหรือบิล'
+    : input.kind === 'audio' ? 'ข้อความด้านล่างถอดมาจากเสียงพูดสั่งของรวบเดียว (อาจสะกดผิดตามเสียง)' : 'ข้อความด้านล่างเป็นออเดอร์ที่พิมพ์มา';
   const prompt = `คุณช่วยร้านขายส่งของชำในไทยลงบิล ${what} อาจมีชื่อลูกค้าอยู่ต้น เช่น "เจ๊หนิง เอา..." แล้วตามด้วยสินค้า จำนวน หน่วย และอาจมีราคา
 รายการสินค้าของร้าน (id|ชื่อ|หน่วยหลัก|ชื่อเรียกอื่น):
 ${cat || '(ยังไม่มี)'}
 
 ลูกค้าที่เคยมี: ${customers.slice(0, 300).join(', ') || '(ยังไม่มี)'}
 หน่วยที่ใช้: ${UNITS.join(', ')}
-${input.text ? `ข้อความ: """${input.text}"""` : ''}
+
+ข้อความออเดอร์:
+<<<
+${input.text}
+>>>
 
 ตอบเป็น JSON:
-- heard: สิ่งที่ได้ยินหรืออ่านได้ทั้งหมดเป็นข้อความ
-- customer: ชื่อลูกค้า (ตอบเสมอ ถ้าไม่มีจริงๆ ให้เป็นค่าว่าง "") วิธีหา: คำที่อยู่ก่อนรายการสินค้าแรกคือชื่อลูกค้าทั้งหมด มักขึ้นต้นด้วยคำเรียก เช่น เจ๊ เฮีย ป้า พี่ น้า ลุง อา ยาย ตา ร้าน คุณ และมักมีคำต่อท้ายบอกว่าขายอะไรหรืออยู่ที่ไหน ให้รวมไว้ในชื่อด้วย เช่น "เฮียเล็กหอมกระเทียม" "พี่แจ็คโรงหมี่" "เจ๊หนิงตลาดใหม่" คำต่อท้ายพวกนี้ไม่ใช่สินค้าแม้จะคล้ายชื่อสินค้า (รายการสินค้าจริงมักมีจำนวนตามหลัง) ชื่อเล่นแปลกๆ เช่น "ผีหลอก" ก็เป็นชื่อลูกค้าได้ ถ้ามีช่องหรือคำว่า "ชื่อลูกค้า" / "ลูกค้า:" ให้ใช้ค่าในช่องนั้น และถ้าตรงหรือใกล้เคียงกับลูกค้าที่เคยมีให้ใช้ชื่อนั้นแบบเดิม
-- items: แต่ละรายการมี said (คำที่พูดหรือเขียนถึงสินค้านั้น), id (id สินค้าที่ตรงที่สุด ถ้าไม่มั่นใจให้เว้นไว้), qty, unit (เว้นถ้าไม่ได้บอก), price (ราคารวมของบรรทัด เฉพาะถ้ามี)
+- customer: ชื่อลูกค้า (ตอบเสมอ ถ้าไม่มีจริงๆ ให้เป็นค่าว่าง "") ถ้ามี "ลูกค้า:" / "ชื่อลูกค้า" ให้ใช้ค่านั้น ไม่งั้นคำที่อยู่ก่อนรายการสินค้าแรกคือชื่อลูกค้าทั้งหมด มักขึ้นต้นด้วยคำเรียก เช่น เจ๊ เฮีย ป้า พี่ น้า ลุง อา ยาย ตา ร้าน คุณ และมักมีคำต่อท้ายบอกว่าขายอะไรหรืออยู่ที่ไหน ให้รวมไว้ในชื่อด้วย เช่น "เฮียเล็กหอมกระเทียม" "พี่แจ็คโรงหมี่" "เจ๊หนิงตลาดใหม่" คำต่อท้ายพวกนี้ไม่ใช่สินค้าแม้จะคล้ายชื่อสินค้า (รายการสินค้าจริงมักมีจำนวนตามหลัง) ชื่อเล่นแปลกๆ เช่น "ผีหลอก" ก็เป็นชื่อลูกค้าได้ ถ้าตรงหรือใกล้เคียงกับลูกค้าที่เคยมีให้ใช้ชื่อนั้นแบบเดิม
+- items: เฉพาะสินค้าที่สั่ง (ไม่เอาชื่อร้าน ที่อยู่ ยอดรวมท้ายบิล) แต่ละรายการมี
+  said (คำที่พูดหรือเขียนถึงสินค้านั้น), id (id สินค้าที่ตรงที่สุดจากรายการ ถ้าไม่มั่นใจให้เป็น ""), qty (จำนวน), unit (หน่วย ถ้าไม่ได้บอกให้เป็น ""),
+  each (ราคาต่อหน่วย เช่น "@800" "ลังละ 800" หรือตัวเลขเดี่ยวๆ ท้ายบรรทัดที่ไม่ได้บอกว่าเป็นยอดรวม ถ้าไม่มีให้เป็น 0),
+  total (ยอดรวมของบรรทัด เฉพาะที่เขียนไว้ชัดว่าเป็นยอดรวม เช่น "=2400" หรือคอลัมน์ขวาของบิลที่พิมพ์ ถ้าไม่มีให้เป็น 0 ไม่ต้องคำนวณเอง)
+- ถ้าข้อความมีบรรทัด "[โกดัง]" ให้เอาเฉพาะรายการหลังบรรทัดนั้น (ส่วนที่โกดังต้องจัดส่ง)
 ระวัง: ขนาด เช่น 500 กรัม หรือ 1 ลิตร เป็นส่วนของชื่อสินค้า ไม่ใช่จำนวน คำพ้องเสียงที่มักฟังผิด เช่น "ไอ" อาจหมายถึง "อายิ" ให้ดูจากรายการสินค้าประกอบ`;
-  const parts = [{ text: prompt }];
-  if (input.media) {
-    const f = await geminiUpload(env, input.media);
-    parts.push({ fileData: { mimeType: f.mimeType, fileUri: f.uri } });
-  }
   const schema = {
     type: 'OBJECT',
     properties: {
-      heard: { type: 'STRING' }, customer: { type: 'STRING' },
-      items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { said: { type: 'STRING' }, id: { type: 'STRING' }, qty: { type: 'NUMBER' }, unit: { type: 'STRING' }, price: { type: 'NUMBER' } }, required: ['said', 'qty'] } },
+      customer: { type: 'STRING' },
+      items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { said: { type: 'STRING' }, id: { type: 'STRING' }, qty: { type: 'NUMBER' }, unit: { type: 'STRING' }, each: { type: 'NUMBER' }, total: { type: 'NUMBER' } }, required: ['said', 'id', 'qty', 'unit', 'each', 'total'] } },
     },
     required: ['customer', 'items'],
   };
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${env.AI_MODEL}:generateContent`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_KEY },
-    body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { responseMimeType: 'application/json', responseSchema: schema, temperature: 0 } }),
-  });
-  const j = await res.json();
-  if (!res.ok) throw new Error('AI ' + res.status + ' ' + (j.error && j.error.message || ''));
-  const txt = j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts.map(p => p.text || '').join('');
+  const txt = await callGemini(env, [{ text: prompt }], { responseMimeType: 'application/json', responseSchema: schema });
   return JSON.parse(txt || '{}');
 }
 
