@@ -227,11 +227,33 @@ $('#pAdd').onclick=()=>{const name=$('#pName').value.trim();if(!name){toast('ใ
   $('#pName').value='';$('#pAl').value='';toast('เพิ่มแล้ว: '+name)};
 $('#bulkBtn').onclick=()=>{$('#bulkDlg').style.display='grid';$('#bulkTxt').focus()};
 $('#bulkNo').onclick=()=>{$('#bulkDlg').style.display='none'};
+async function importRows(rows){
+  // rows: arrays of cells. Header row (if any) tells which column is which.
+  let head=rows[0].map(c=>String(c??'').trim());let ci={id:-1,name:0,unit:-1,al:-1};
+  const find=re=>head.findIndex(h=>re.test(h));
+  if(head.some(h=>/ชื่อ|name|สินค้า/i.test(h))){ci={id:find(/^id$|รหัส/i),name:find(/ชื่อสินค้า|^ชื่อ$|name|สินค้า/i),unit:find(/หน่วย|unit/i),al:find(/ชื่อเรียก|ชื่อเล่น|alias/i)};rows=rows.slice(1)}
+  else if(rows[0].length>=2&&/^\d+$/.test(String(rows[0][0]).trim()))ci={id:0,name:1,unit:2,al:3};
+  const have=new Map(products.map(p=>[norm(p.name),p]));const list=[];
+  for(const r of rows){const name=String(r[ci.name]??'').trim();if(!name)continue;
+    const old=have.get(norm(name));const rid=ci.id>=0?String(r[ci.id]??'').trim().replace(/[^A-Za-z0-9_-]/g,''):'';
+    const unit=ci.unit>=0&&r[ci.unit]?unitOf(String(r[ci.unit]).trim()):(old?.unit||'');
+    const al=ci.al>=0&&r[ci.al]?String(r[ci.al]).split('/').map(x=>x.trim()).filter(Boolean):[];
+    list.push({id:old?.id||(rid?'p'+rid:uid()),name,unit,aliases:[...new Set([...(old?.aliases||[]),...al])]})}
+  if(!list.length){toast('ไม่พบรายการสินค้าในไฟล์');return}
+  toast(`กำลังเพิ่ม ${list.length} รายการ…`,60000);
+  try{await store.saveProducts(list,n=>toast(`บันทึกแล้ว ${n}/${list.length}`,60000));toast(`เพิ่ม/อัปเดตสินค้า ${list.length} รายการแล้ว`,4000)}
+  catch(e){console.error(e);toast('บันทึกไม่สำเร็จ ('+(e.code||'')+')',5000)}}
 $('#bulkOk').onclick=async()=>{
-  const rows=$('#bulkTxt').value.split('\n').map(l=>l.split(/\t|,/).map(s=>s.trim())).filter(r=>r[0]);let n=0;
-  for(const r of rows){if(products.some(p=>norm(p.name)===norm(r[0])))continue;
-    await saveProduct({id:uid(),name:r[0],unit:r[1]?unitOf(r[1]):'ลัง',aliases:(r.slice(2).join('/')||'').split('/').map(s=>s.trim()).filter(Boolean)});n++}
-  $('#bulkDlg').style.display='none';$('#bulkTxt').value='';toast(`เพิ่ม ${n} รายการ`)};
+  const rows=$('#bulkTxt').value.split('\n').map(l=>l.split(/\t|,/).map(s=>s.trim())).filter(r=>r[0]);
+  $('#bulkDlg').style.display='none';$('#bulkTxt').value='';if(rows.length)await importRows(rows)};
+$('#xlsBtn').onclick=()=>$('#xlsFile').click();
+$('#xlsFile').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{let rows;
+    if(/\.(csv|txt|tsv)$/i.test(f.name)){rows=(await f.text()).split(/\r?\n/).map(l=>l.split(/\t|,/))}
+    else{toast('กำลังเปิดไฟล์…',20000);const X=await import('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm');
+      const wb=X.read(await f.arrayBuffer());rows=X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:''})}
+    await importRows(rows.filter(r=>r.some(c=>String(c).trim())))}
+  catch(err){console.error(err);toast('เปิดไฟล์ไม่ได้ ลองบันทึกเป็น .xlsx หรือ .csv',5000)}});
 $('#exportBtn').onclick=async()=>{try{await navigator.clipboard.writeText(products.map(p=>[p.name,p.unit,(p.aliases||[]).join('/')].join('\t')).join('\n'));toast('คัดลอกแล้ว วางใน Excel ได้')}catch{toast('คัดลอกไม่ได้')}};
 
 /* ---------- history ---------- */

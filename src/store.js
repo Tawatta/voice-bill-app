@@ -3,7 +3,7 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from 'firebase/auth';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
-  collection, doc, setDoc, deleteDoc, onSnapshot, query, where, orderBy, limit, getDocs, getDoc, runTransaction,
+  collection, doc, setDoc, deleteDoc, onSnapshot, query, where, orderBy, limit, getDocs, getDoc, runTransaction, writeBatch,
 } from 'firebase/firestore';
 import { firebaseConfig, LOGIN_DOMAIN } from './config.js';
 
@@ -34,6 +34,7 @@ function localStore() {
     async login() {}, async logout() {}, isMember: async () => true,
     onProducts(cb) { subs.products.push(cb); cb(all('products')); },
     async saveProduct(p) { const a = all('products').filter(x => x.id !== p.id); a.push(p); LS.set('products', a); emit('products', a); },
+    async saveProducts(list) { const ids = new Set(list.map(p => p.id)); const a = all('products').filter(x => !ids.has(x.id)).concat(list); LS.set('products', a); emit('products', a); },
     async deleteProduct(id) { const a = all('products').filter(x => x.id !== id); LS.set('products', a); emit('products', a); },
     onSettings(cb) { subs.settings.push(cb); cb(all('settings')); },
     async saveSettings(s) { LS.set('settings', s); emit('settings', s); },
@@ -83,6 +84,13 @@ function firebaseStore() {
     onProducts(cb) { watch(collection(db, 'products'), s => cb(s.docs.map(d => ({ id: d.id, ...d.data() })))); },
     saveProduct(p) { const { id, ...rest } = p; return setDoc(doc(db, 'products', id), rest); },
     deleteProduct(id) { return deleteDoc(doc(db, 'products', id)); },
+    async saveProducts(list, onProgress) {
+      for (let i = 0; i < list.length; i += 400) {
+        const b = writeBatch(db);
+        list.slice(i, i + 400).forEach(({ id, ...rest }) => b.set(doc(db, 'products', id), rest));
+        await b.commit(); onProgress && onProgress(Math.min(list.length, i + 400));
+      }
+    },
     onSettings(cb) { watch(doc(db, 'config', 'settings'), s => cb(s.exists() ? s.data() : null)); },
     saveSettings(s) { return setDoc(doc(db, 'config', 'settings'), s); },
     onRecentBills(cb) { watch(query(collection(db, 'bills'), orderBy('created', 'desc'), limit(60)), s => cb(s.docs.map(d => ({ ...d.data(), id: d.id })))); },
