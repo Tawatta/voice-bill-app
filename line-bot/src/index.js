@@ -548,25 +548,50 @@ function shortlist(products, text, max = 150) {
 }
 
 /* ---------------- Gemini ---------------- */
+// Other free models to fall back on when the main one is busy or out of free quota (each model has its own quota).
+let backupModels = null;
+async function modelsToTry(env) {
+  if (!backupModels) {
+    backupModels = [];
+    try {
+      const j = await (await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': env.GEMINI_KEY } })).json();
+      backupModels = (j.models || [])
+        .filter(m => (m.supportedGenerationMethods || []).includes('generateContent') && /flash/.test(m.name) && !/image|tts|audio|live|embed|think|preview|exp/.test(m.name))
+        .map(m => m.name.replace(/^models\//, ''))
+        .filter(n => n !== env.AI_MODEL)
+        .sort((a, b) => (/lite/.test(b) - /lite/.test(a)) || b.localeCompare(a, 'en', { numeric: true }))
+        .slice(0, 3);
+    } catch (e) { console.log('models', e); }
+  }
+  return [env.AI_MODEL, ...backupModels];
+}
+
 async function callGemini(env, parts, cfg) {
   let last;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${env.AI_MODEL}:generateContent`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_KEY },
-      body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0, ...cfg } }),
-    });
-    const j = await res.json().catch(() => ({}));
-    if (res.ok) {
-      const c = j.candidates && j.candidates[0];
-      const txt = c && c.content && (c.content.parts || []).map(p => p.text || '').join('');
-      if (txt) return txt;
-      last = new Error('AI ไม่ตอบ ' + ((c && c.finishReason) || (j.promptFeedback && j.promptFeedback.blockReason) || ''));
-    } else {
-      last = new Error('AI ' + res.status + ' ' + (j.error && j.error.message || ''));
-      if (res.status < 500 && res.status !== 429) break;
+  const models = await modelsToTry(env);
+  for (let i = 0; i < models.length; i++) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${models[i]}:generateContent`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_KEY },
+        body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0, ...cfg } }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok) {
+        const c = j.candidates && j.candidates[0];
+        const txt = c && c.content && (c.content.parts || []).map(p => p.text || '').join('');
+        if (txt) { if (i) console.log('used backup model', models[i]); return txt; }
+        last = new Error('AI ไม่ตอบ ' + ((c && c.finishReason) || (j.promptFeedback && j.promptFeedback.blockReason) || ''));
+      } else {
+        const msg = (j.error && j.error.message) || '';
+        console.log('gemini', models[i], res.status, msg.slice(0, 300));
+        last = new Error(res.status === 429 ? 'AI ฟรีใช้ครบโควตาแล้ว (429) รอสักครู่แล้วส่งใหม่'
+          : res.status >= 500 ? `AI ไม่ว่าง (${res.status})` : `AI ${res.status} ${msg.slice(0, 80)}`);
+        if (res.status === 429 || res.status === 404) break; // this model is out: try the next one
+        if (res.status < 500) throw last;
+      }
+      await new Promise(r => setTimeout(r, 1000));
     }
-    await new Promise(r => setTimeout(r, 800));
   }
   throw last;
 }
