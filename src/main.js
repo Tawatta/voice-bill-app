@@ -294,9 +294,25 @@ function startData(){
   store.onCounter&&store.onCounter(n=>{if(n&&n>settings.nextDoc){settings.nextDoc=n;if(!editingBill&&!items.length)$('#docno').value=n}});
   store.onPrices(o=>{prices=o||{};refreshCust();if(items.length)renderItems()});
   store.onRecentBills(list=>{bills=list;renderBills()});
+  if(store.onMembers){$('#userBox').hidden=false;store.onMembers(list=>{members=list;renderMembers()})}
 }
+/* ---------- users ---------- */
+let members=[];
+function renderMembers(){const me=store.myUid&&store.myUid();
+  $('#mList').innerHTML=members.sort((a,b)=>String(a.name).localeCompare(String(b.name),'th')).map(m=>`<div class="b" data-uid="${esc(m.uid)}"><div><b>${esc(m.name)}</b>${m.uid===me?' <span class="small">(คุณ)</span>':''}</div>${m.uid===me?'':'<button class="m-del">เอาออก</button>'}</div>`).join('')}
+$('#mList').addEventListener('click',async e=>{if(!e.target.classList.contains('m-del'))return;const b=e.target;
+  if(!b.dataset.sure){b.dataset.sure=1;b.textContent='ยืนยันเอาออก';return}
+  await store.removeMember(b.closest('.b').dataset.uid).then(()=>toast('เอาออกแล้ว คนนี้จะเข้าแอปไม่ได้อีก')).catch(()=>toast('เอาออกไม่สำเร็จ'))});
+$('#mAdd').onclick=async()=>{const n=$('#mName').value.trim(),p=$('#mPass').value;
+  if(!n){toast('ใส่ชื่อผู้ใช้ก่อน');return}if(p.length<6){toast('รหัสผ่านต้องมีอย่างน้อย 6 ตัว');return}
+  if(members.some(m=>String(m.name).toLowerCase()===n.toLowerCase())){toast('มีชื่อนี้แล้ว');return}
+  $('#mAdd').disabled=true;
+  try{await store.addMember(n,p);$('#mName').value='';$('#mPass').value='';toast('เพิ่มแล้ว: '+n+' เข้าแอปด้วยชื่อนี้ได้เลย',4000)}
+  catch(err){const c=err&&err.code||'';toast(c.includes('email-already-in-use')?'มีชื่อนี้แล้ว':c.includes('weak-password')?'รหัสผ่านง่ายเกินไป':'เพิ่มไม่สำเร็จ ('+c+')',4000)}
+  $('#mAdd').disabled=false};
 store.onAuth(u=>{
-  $('#login').hidden=!!u;
+  $('#login').hidden=!!u&&u.member!==false;
+  if(u&&u.member===false){$('#lErr').textContent='บัญชีนี้ยังไม่ได้รับอนุญาต ให้คนที่ใช้แอปอยู่แล้วเพิ่มชื่อให้ในหน้าตั้งค่า';store.logout();return}
   if(!u){$('#who').style.visibility='hidden';return}
   $('#whoName').textContent='ผู้ใช้: '+u.name;$('#who').style.visibility='visible';$('#logout').hidden=!cloud;
   startData()});

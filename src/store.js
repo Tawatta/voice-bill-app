@@ -1,13 +1,23 @@
 // Data layer: Firebase (shared across devices) when config is filled in, otherwise this browser only.
 import { initializeApp } from 'firebase/app';
-import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth';
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from 'firebase/auth';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
-  collection, doc, setDoc, deleteDoc, onSnapshot, query, where, orderBy, limit, getDocs, runTransaction,
+  collection, doc, setDoc, deleteDoc, onSnapshot, query, where, orderBy, limit, getDocs, getDoc, runTransaction,
 } from 'firebase/firestore';
 import { firebaseConfig, LOGIN_DOMAIN } from './config.js';
 
 export const cloud = !!(firebaseConfig && firebaseConfig.apiKey);
+
+// A login name (Thai is fine) becomes an email Firebase accepts: plain a-z/0-9 names stay readable,
+// anything else is hex-encoded so it always maps to the same address.
+export function nameToEmail(name) {
+  const n = name.trim();
+  if (n.includes('@')) return n;
+  const low = n.toLowerCase();
+  if (/^[a-z0-9._-]+$/.test(low)) return low + '@' + LOGIN_DOMAIN;
+  return 'u' + [...new TextEncoder().encode(low)].map(b => b.toString(16).padStart(2, '0')).join('') + '@' + LOGIN_DOMAIN;
+}
 
 const LS = {
   get(k, d) { try { return JSON.parse(localStorage.getItem('shop_' + k)) ?? d; } catch { return d; } },
@@ -21,7 +31,7 @@ function localStore() {
   return {
     user: () => ({ name: 'เครื่องนี้' }),
     onAuth(cb) { cb({ name: 'เครื่องนี้' }); },
-    async login() {}, async logout() {},
+    async login() {}, async logout() {}, isMember: async () => true,
     onProducts(cb) { subs.products.push(cb); cb(all('products')); },
     async saveProduct(p) { const a = all('products').filter(x => x.id !== p.id); a.push(p); LS.set('products', a); emit('products', a); },
     async deleteProduct(id) { const a = all('products').filter(x => x.id !== id); LS.set('products', a); emit('products', a); },
@@ -40,16 +50,34 @@ function firebaseStore() {
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
   const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
-  const nameOf = u => u ? (u.displayName || (u.email || '').split('@')[0]) : null;
+  let myName = null;
+  const nameOf = u => u ? (myName || u.displayName || (u.email || '').split('@')[0]) : null;
   const unsubs = [];
   const watch = (q, cb) => { unsubs.push(onSnapshot(q, cb, e => console.error(e))); };
   return {
     user: () => auth.currentUser && { name: nameOf(auth.currentUser) },
-    onAuth(cb) { onAuthStateChanged(auth, u => cb(u ? { name: nameOf(u) } : null)); },
-    async login(name, pass) {
-      const email = name.includes('@') ? name.trim() : name.trim().toLowerCase() + '@' + LOGIN_DOMAIN;
-      await signInWithEmailAndPassword(auth, email, pass);
+    onAuth(cb) {
+      onAuthStateChanged(auth, async u => {
+        if (!u) { cb(null); return; }
+        let m = null;
+        try { const s = await getDoc(doc(db, 'members', u.uid)); m = s.exists() ? s.data() : null; } catch { m = { name: null }; } // offline: let the cached session in; the server rules still guard the data
+        myName = m && m.name;
+        cb({ name: nameOf(u), member: !!m });
+      });
     },
+    async login(name, pass) { await signInWithEmailAndPassword(auth, nameToEmail(name), pass); },
+    onMembers(cb) { watch(collection(db, 'members'), s => cb(s.docs.map(d => ({ uid: d.id, ...d.data() })))); },
+    // Creates the login on a second app instance so the person adding it stays signed in.
+    async addMember(name, pass) {
+      const second = initializeApp(firebaseConfig, 'add-' + Date.now());
+      const a2 = getAuth(second);
+      try {
+        const cred = await createUserWithEmailAndPassword(a2, nameToEmail(name), pass);
+        await setDoc(doc(db, 'members', cred.user.uid), { name: name.trim(), created: Date.now(), by: myName || '' });
+      } finally { await signOut(a2).catch(() => {}); }
+    },
+    removeMember(uid) { return deleteDoc(doc(db, 'members', uid)); },
+    myUid: () => auth.currentUser && auth.currentUser.uid,
     async logout() { unsubs.splice(0).forEach(f => f()); await signOut(auth); },
     onProducts(cb) { watch(collection(db, 'products'), s => cb(s.docs.map(d => ({ id: d.id, ...d.data() })))); },
     saveProduct(p) { const { id, ...rest } = p; return setDoc(doc(db, 'products', id), rest); },

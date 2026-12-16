@@ -196,6 +196,16 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 6px;
       <div><label for="sFoot">ท้ายบิล</label><textarea id="sFoot" rows="5"></textarea></div>
       <div><button class="pri" id="sSave">บันทึก</button></div>
     </div>
+    <div id="userBox" hidden>
+      <h2>ผู้ใช้</h2>
+      <p class="small">เพิ่มคนที่ใช้แอปได้ที่นี่ ใช้ชื่อภาษาไทยหรืออังกฤษก็ได้ ไม่ต้องมีอีเมล ให้คนนั้นตั้งรหัสผ่านเอง หรือบอกรหัสให้เขาโดยตรง</p>
+      <div class="box pform" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;max-width:640px">
+        <div><label for="mName">ชื่อผู้ใช้</label><input id="mName" autocomplete="off" placeholder="เช่น แม่ หรือ godang"></div>
+        <div><label for="mPass">รหัสผ่าน (อย่างน้อย 6 ตัว)</label><input id="mPass" type="password" autocomplete="new-password"></div>
+        <button class="pri" id="mAdd" style="align-self:end">เพิ่มผู้ใช้</button>
+      </div>
+      <div class="bills" id="mList" style="max-width:640px"></div>
+    </div>
   </section>
 </main>
 
@@ -210,7 +220,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 6px;
 <div id="printArea" class="rc"></div>
 <div class="login" id="login" hidden><form class="box" id="loginForm">
   <h1>ลงบิลด้วยเสียง</h1>
-  <div><label for="lUser">อีเมล หรือชื่อผู้ใช้</label><input id="lUser" type="text" inputmode="email" autocomplete="username" autocapitalize="none" required></div>
+  <div><label for="lUser">ชื่อผู้ใช้</label><input id="lUser" type="text" autocomplete="username" autocapitalize="none" required></div>
   <div><label for="lPass">รหัสผ่าน</label><input id="lPass" type="password" autocomplete="current-password" required></div>
   <button class="pri" type="submit">เข้าใช้</button>
   <p class="small" id="lErr" role="alert"></p>
