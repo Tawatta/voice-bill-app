@@ -16,4 +16,4 @@ export const LOGIN_DOMAIN = 'shop.local';
 // Gemini model used to read spoken orders (Firebase AI Logic, Gemini Developer API, no billing needed).
 export const AI_MODEL = 'gemini-4-hydrogen';
 // reCAPTCHA Enterprise site key registered in Firebase App Check (public, not a secret). Empty = AI off.
-export const APP_CHECK_SITE_KEY = '';
+export const APP_CHECK_SITE_KEY = '6LcS8kguAAAAALRgv3raXYaJmuaQVm6KblaDNLKv';
