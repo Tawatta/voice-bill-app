@@ -589,22 +589,27 @@ async function modelsToTry(env) {
   return [env.AI_MODEL, ...backupModels];
 }
 
-async function callGemini(env, parts, cfg) {
+async function callGemini(env, parts, cfg, opt = {}) {
   let last;
-  const models = await modelsToTry(env);
+  const models = [...(opt.first ? [opt.first] : []), ...(await modelsToTry(env)).filter(m => m !== opt.first)];
   for (let i = 0; i < models.length; i++) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const left = (env.deadline || Date.now() + 23000) - Date.now();
       if (left < 2500) throw last || new Error('AI ตอบช้าเกินไป');
+      const isFirst = opt.first && models[i] === opt.first;
+      const wait = isFirst ? Math.min(left - 1500, opt.firstMs || 14000) : left - 1500;
       let res;
       try {
         res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${models[i]}:generateContent`, {
-        signal: AbortSignal.timeout(left - 1500),
+        signal: AbortSignal.timeout(wait),
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_KEY },
         body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0, ...cfg } }),
         });
-      } catch (e) { throw new Error('AI ตอบช้าเกินไป ลองส่งใหม่อีกครั้ง'); }
+      } catch (e) {
+        if (isFirst) { console.log('slow', models[i]); last = new Error('AI ตอบช้าเกินไป ลองส่งใหม่อีกครั้ง'); break; } // the better model was too slow: use the fast one
+        throw new Error('AI ตอบช้าเกินไป ลองส่งใหม่อีกครั้ง');
+      }
       const j = await res.json().catch(() => ({}));
       if (res.ok) {
         const c = j.candidates && j.candidates[0];
@@ -616,7 +621,7 @@ async function callGemini(env, parts, cfg) {
         console.log('gemini', models[i], res.status, msg.slice(0, 300));
         last = new Error(res.status === 429 ? 'AI ฟรีใช้ครบโควตาแล้ว (429) รอสักครู่แล้วส่งใหม่'
           : res.status >= 500 ? `AI ไม่ว่าง (${res.status})` : `AI ${res.status} ${msg.slice(0, 80)}`);
-        if (res.status === 429 || res.status === 404) break; // this model is out: try the next one
+        if (res.status === 429 || res.status === 404 || isFirst) break; // this model is out or busy: try the next one
         if (res.status < 500) throw last;
       }
       await new Promise(r => setTimeout(r, 1000));
@@ -645,7 +650,8 @@ async function transcribe(env, input) {
 - หัวข้อแบ่งส่วน เช่น "โกดังเพิ่ม" ไม่ใช่สินค้า ไม่ต้องคัดลอก แต่ให้คัดลอกรายการสินค้าทุกส่วนให้ครบ
 - ห้ามเดา ห้ามแต่งเพิ่ม ถ้าในรูปไม่มีตัวหนังสือเลยให้ตอบว่างเปล่า`
     : 'ฟังเสียงนี้ ซึ่งเป็นคนสั่งของร้านขายส่งของชำ (ภาษาไทย) แล้วเขียนสิ่งที่พูดออกมาเป็นข้อความตามจริง ไม่ต้องอธิบายอื่น ถ้าไม่มีเสียงพูดให้ตอบว่างเปล่า';
-  return callGemini(env, [{ text: prompt }, { fileData: { mimeType: f.mimeType, fileUri: f.uri } }], {});
+  // photos: a stronger model reads handwriting better; falls back to the fast one if it is slow or busy
+  return callGemini(env, [{ text: prompt }, { fileData: { mimeType: f.mimeType, fileUri: f.uri } }], {}, input.kind === 'image' ? { first: env.IMAGE_MODEL || 'gemini-3.5-flash', firstMs: 11000 } : {});
 }
 
 // Step 2: turn the order text into {customer, items} using the shop's product list.

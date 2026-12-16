@@ -7,5 +7,6 @@ FIREBASE_API_KEY = "AIzaSyBD7VA7HlyGIO7HfI0JBKAGdnAjV1XIY6M"
 PROJECT_ID = "chokchu-bill"
 BOT_EMAIL = "linebot@shop.local"
 AI_MODEL = "gemini-3.5-flash-lite"
+IMAGE_MODEL = "gemini-3.5-flash"
 # Secrets (set in Cloudflare dashboard > Worker > Settings > Variables and Secrets, type "Secret"):
 #   LINE_CHANNEL_SECRET, LINE_TOKEN, GEMINI_KEY, BOT_PASSWORD
