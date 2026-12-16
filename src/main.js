@@ -1,4 +1,5 @@
 import { store, cloud } from './store.js';
+import { initAI, aiReady, readOrder, startRecording } from './ai.js';
 
 const UNITS=['ลัง','แพ็ค','โหล','กระสอบ','ห่อ','มัด','ถุง','ขวด','แกลลอน','ปี๊บ','กล่อง','ซอง','แผง','ถัง','กก.','ชิ้น'];
 const UNIT_ALIAS={'แพค':'แพ็ค','แพ็ก':'แพ็ค','แพก':'แพ็ค','แพ๊ค':'แพ็ค','pack':'แพ็ค','แกลอน':'แกลลอน','แกลลอน':'แกลลอน','ปิ๊บ':'ปี๊บ','ปี๊ป':'ปี๊บ','กิโล':'กก.','กิโลกรัม':'กก.','กก':'กก.','ลูก':'ลูก'};
@@ -145,16 +146,26 @@ $('#cust').addEventListener('change',renderItems);
 function receiptText(b){const s=settings;const tot=b.items.reduce((a,i)=>a+(+i.price||0),0);
   return [s.title,s.shop,...(s.lines||'').split('\n').filter(Boolean),'Doc No. '+b.doc,'วันที่ '+thDate(new Date(b.date)),'ลูกค้า: '+b.customer,'---',...b.items.map(i=>`${i.qty} ${i.name} (${i.unit})${i.price!==''?'  '+money(i.price):''}`),'---',b.items.some(i=>i.price!=='')?'รวม '+money(tot):''].filter(x=>x!=='').join('\n')}
 
-async function parseNow(){
-  const text=$('#txt').value.trim();if(!text){toast('ยังไม่มีข้อความ');return}
-  const btn=$('#go');btn.disabled=true;btn.textContent='กำลังอ่าน…';
-  let got=null;
-  if(!got)got=localParse(text).map(x=>toItem(x));
-  btn.disabled=false;btn.textContent='ลงบิล';
-  if(!got.length){toast('อ่านไม่ออก ลองพูดใหม่: ชื่อสินค้า จำนวน หน่วย');return}
+function aiItems(r){
+  return (r.items||[]).filter(x=>x&&typeof x==='object').map(x=>{
+    const ok=x.id&&products.some(p=>p.id===String(x.id));
+    const it=toItem({raw:String(x.said||'').trim()||'?',qty:+x.qty||1,unit:x.unit?unitOf(String(x.unit)):'',price:x.price==null||x.price===''||!(+x.price)?'':+x.price},ok?String(x.id):null);
+    if(ok)it.sure=.9;return it})}
+function knownCustomers(){return [...new Set([...Object.values(prices).map(p=>p.customer),...bills.map(b=>b.customer)].filter(Boolean))]}
+async function parseNow(audio){
+  const text=$('#txt').value.trim();if(!text&&!audio){toast('ยังไม่มีข้อความ');return}
+  const btn=$('#go');btn.disabled=true;btn.textContent='AI กำลังอ่าน…';$('#mic').disabled=true;
+  let got=null,cust='';
+  if(aiReady()){try{const r=await readOrder({text,audio,products,customers:knownCustomers(),units:UNITS});
+      got=aiItems(r);cust=String(r.customer||'').trim();if(audio&&r.heard)$('#txt').value=String(r.heard)}
+    catch(e){console.error(e);toast('AI อ่านไม่สำเร็จ ใช้วิธีอ่านแบบเดิมแทน',3500);got=null}}
+  if(!got){const t=$('#txt').value.trim();got=t?localParse(t).map(x=>toItem(x)):[]}
+  btn.disabled=false;btn.textContent='ลงบิล';$('#mic').disabled=false;
+  if(cust&&!$('#cust').value.trim()){$('#cust').value=cust;$('#cust').dispatchEvent(new Event('change'))}
+  if(!got.length){toast('อ่านไม่ออก ลองพูดใหม่: ชื่อลูกค้า ชื่อสินค้า จำนวน หน่วย');return}
   items.push(...got);$('#txt').value='';renderItems();
-  const bad=got.filter(i=>!i.pid).length;toast(`ลงแล้ว ${got.length} รายการ`+(bad?` (ไม่รู้จัก ${bad} รายการ ช่วยเลือกให้หน่อย)`:''))}
-$('#go').onclick=parseNow;
+  const bad=got.filter(i=>!i.pid).length;toast(`ลงแล้ว ${got.length} รายการ`+(cust?` ลูกค้า ${cust}`:'')+(bad?` (ไม่รู้จัก ${bad} รายการ ช่วยเลือกให้หน่อย)`:'')+' ตรวจก่อนพิมพ์นะ',4500)}
+$('#go').onclick=()=>parseNow(null);
 $('#addRow').onclick=()=>{items.push({id:uid(),raw:'',pid:null,name:'',qty:1,unit:'ลัง',price:'',sure:0});renderItems();const ins=document.querySelectorAll('.f-name');ins[ins.length-1]?.focus()};
 $('#clearTxt').onclick=()=>{$('#txt').value=''};
 ['#cust','#docno'].forEach(s=>$(s).addEventListener('input',renderPaper));
@@ -176,8 +187,15 @@ let listening=false,base='';
 function joinTxt(a,b){return a?(a.replace(/\s+$/,'')+' '+b):b}
 function setMic(on){listening=on;$('#mic').classList.toggle('live',on);$('#mic').setAttribute('aria-label',on?'หยุดฟัง':'กดแล้วพูด')}
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-if(!SR)$('#micHint').textContent='เครื่องนี้: แตะช่องข้อความ แล้วกดไมค์บนคีย์บอร์ดเพื่อพูด จากนั้นกด "ลงบิล"';
+
+let recording=null;
+async function aiMic(){
+  if(recording){const r=recording;recording=null;setMic(false);$('#micHint').textContent='AI กำลังอ่าน…';const wav=await r.stop();setHint();if(wav)parseNow(wav);else toast('อัดเสียงไม่สำเร็จ ลองอีกครั้ง');return}
+  try{recording=await startRecording();setMic(true);$('#micHint').textContent='กำลังฟัง… พูดชื่อลูกค้าและรายการได้เลย พูดจบแล้วกดไมค์อีกครั้ง'}
+  catch(e){recording=null;setMic(false);toast('เปิดไมค์ไม่ได้ ไปอนุญาตไมค์ในตั้งค่าเบราว์เซอร์',4200)}}
+function setHint(){$('#micHint').textContent=aiReady()?'กดไมค์แล้วพูดรวบเดียว เช่น "เจ๊หนิง เอาอายิ 500 กรัม 2 ลัง น้ำมะขาม 1 ลัง" พูดจบกดไมค์อีกครั้ง AI จะลงบิลให้ตรวจ':(SR?'กดไมค์สีเขียวแล้วพูด ชื่อสินค้า จำนวน หน่วย':'แตะช่องข้อความ แล้วกดไมค์บนคีย์บอร์ดเพื่อพูด จากนั้นกด "ลงบิล"')}
 $('#mic').onclick=()=>{
+  if(aiReady()&&navigator.mediaDevices&&window.MediaRecorder){aiMic();return}
   if(!SR){$('#txt').focus();toast('เครื่องนี้ใช้ไมค์ในแอปไม่ได้ กดไมค์บนคีย์บอร์ดแล้วพูดแทน',4200);return}
   if(listening){rec&&rec.stop();return}
   rec=new SR();rec.lang='th-TH';rec.continuous=true;rec.interimResults=true;
@@ -287,6 +305,7 @@ renderItems();renderProducts();renderBills();fillSettings();refreshDatalist();
 let started=false;
 function startData(){
   if(started)return;started=true;
+  initAI();setHint();
   store.onProducts(list=>{const focused=document.activeElement&&document.activeElement.closest('#pBody');
     products=list.map(p=>({...p,aliases:[...(p.aliases||[])]}));sortProducts();if(!focused)renderProducts();refreshDatalist();
     status((cloud?'ข้อมูลเชื่อมกันทุกเครื่อง':'โหมดทดลอง: ข้อมูลอยู่ในเครื่องนี้เท่านั้น')+` · สินค้า ${products.length} รายการ`)});

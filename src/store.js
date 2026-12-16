@@ -48,6 +48,7 @@ function localStore() {
 
 function firebaseStore() {
   const app = initializeApp(firebaseConfig);
+  firebaseApp = app;
   const auth = getAuth(app);
   const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
   let myName = null;
@@ -111,4 +112,5 @@ function firebaseStore() {
   };
 }
 
+export let firebaseApp = null;
 export const store = cloud ? firebaseStore() : localStore();
