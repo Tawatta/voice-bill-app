@@ -59,6 +59,11 @@ async function handle(ev, env) {
   if (msg.type === 'text') {
     const t = msg.text.trim();
     if (/^(ช่วย|help|วิธีใช้)$/i.test(t)) return reply(env, ev.replyToken, [helpText()]);
+    const looksLikeOrder = new RegExp('\\d\\s*(' + UNITS.map(u => u.replace('.', '\\.')).join('|') + '|หิ้ว|ลูก)').test(t);
+    if (!t.includes('\n') && t.length <= 30 && !/คือ|=/.test(t) && !looksLikeOrder) {
+      const fix = await db.get('lineFix/' + uid).catch(() => null);
+      if (fix && Date.now() - (+fix.at || 0) < 10 * 60 * 1000 && await searchForFix(env, db, ev, fix, t)) return;
+    }
     return order(env, db, ev, who, { text: t });
   }
   if (msg.type === 'audio' || msg.type === 'image') {
@@ -234,7 +239,7 @@ function dice(a, b) {
 // how much of the product's name (sizes left out) is in what they typed
 function cover(name, y) {
   const n = norm(name).replace(/\d+(?:\.\d+)?(?:ml|l|g|kg|บ)?/g, '');
-  if (n.length < 3) return 0;
+  if (n.length < 4) return 0;
   const T = new Set(grams(norm(y)));
   const g = grams(n);
   return g.filter(x => T.has(x)).length / g.length;
@@ -246,6 +251,7 @@ function rankProducts(products, y, not) {
     [p.name, ...al].forEach((c, k) => {
       const w = k ? 0.9 : 1;
       const lc = norm(c).length, ly = Math.max(1, norm(y).length);
+      if (ly >= 3 && norm(c).includes(norm(y))) s = Math.max(s, w * (0.9 + 0.1 * ly / Math.max(ly, lc)));
       s = Math.max(s, w * dice(y, c), w * cover(c, y) * Math.min(1, Math.sqrt(lc / ly)), w * cover(y, c) * Math.min(1, Math.sqrt(ly / Math.max(1, lc))), norm(c) === norm(y) ? 2 : 0);
     });
     if (!sizeOk(y, p)) s *= 0.5;
@@ -267,7 +273,7 @@ async function nameItems(env, db, ev, who, pairs, draft, draftId, cat, products,
     if (p1 && (s1 >= 2 || (s1 >= 0.7 && s1 - s2 >= 0.08))) {
       targets.forEach(t => { t.pid = p1.id; t.name = p1.name; });
       done.push({ x, p: p1 });
-    } else ask.push({ x, y, cands: ranked.slice(0, 4).filter(r => r[0] > 0.2).map(r => r[1]) });
+    } else ask.push({ x, y, cands: ranked.slice(0, 8).filter(r => r[0] > 0.35).map(r => r[1]) });
   }
   const msgs = [];
   if (done.length) {
@@ -320,6 +326,19 @@ async function learnAliases(db, cat, products, before, after) {
   return out;
 }
 
+// After tapping a line, a short typed word is a product search for that line.
+async function searchForFix(env, db, ev, fix, q) {
+  const b = await db.get('inbox/' + fix.id);
+  if (!b || b.status !== 'draft' || !b.items[fix.idx]) return false;
+  const cat = await db.get('config/catalog');
+  const products = parseCatalog(cat && cat.list);
+  const said = b.items[fix.idx].raw || b.items[fix.idx].name;
+  const ranked = rankProducts(products, q).filter(r => r[0] > 0.35).slice(0, 12);
+  if (!ranked.length) { await reply(env, ev.replyToken, [{ type: 'text', text: `ไม่เจอสินค้าที่ชื่อมีคำว่า "${q}" ลองพิมพ์คำอื่น หรือดูชื่อในแอป หน้าสินค้า` }]); return true; }
+  await reply(env, ev.replyToken, [{ type: 'text', text: `"${said}" คือตัวไหนครับ กดเลือกด้านล่าง`, quickReply: { items: ranked.map(([, p]) => ({ type: 'action', action: { type: 'postback', label: p.name.slice(0, 20), data: `st:${fix.id}:${fix.idx}:${p.id}`, displayText: `${said} = ${p.name}`.slice(0, 300) } })) } }]);
+  return true;
+}
+
 // Tap a line in the draft -> buttons with the closest products -> tap one to set it (and remember the nickname).
 async function fixLine(env, db, ev, act, parts) {
   const [id, idxS, ...rest] = parts;
@@ -332,11 +351,14 @@ async function fixLine(env, db, ev, act, parts) {
   const products = parseCatalog(cat && cat.list);
   const said = it.raw || it.name;
   if (act === 'fx') {
-    const ranked = rankProducts(products, said).filter(r => r[0] > 0.15).slice(0, 12);
-    const m = { type: 'text', text: ranked.length ? `"${said}" คือสินค้าไหนครับ กดเลือกด้านล่าง\nถ้าไม่มีในปุ่ม พิมพ์ว่า "${said} คือ ชื่อสินค้า"` : `หาสินค้าที่ใกล้กับ "${said}" ไม่เจอ พิมพ์ว่า "${said} คือ ชื่อสินค้า" ตามชื่อในแอป` };
+    await db.set('lineFix/' + ev.source.userId, { id, idx, at: Date.now() }).catch(() => {});
+    const ranked = rankProducts(products, said).filter(r => r[0] > 0.35).slice(0, 12);
+    const tip = 'พิมพ์ชื่อสินค้าที่ถูกมาได้เลย (แค่บางคำก็ได้ เช่น "พริกเผา") แล้วบอทจะขึ้นปุ่มให้เลือก';
+    const m = { type: 'text', text: ranked.length ? `"${said}" คือสินค้าไหนครับ กดปุ่มด้านล่าง\nถ้าไม่มีในปุ่ม ${tip}` : `"${said}" คือสินค้าไหนครับ\n${tip}` };
     if (ranked.length) m.quickReply = { items: ranked.map(([, p]) => ({ type: 'action', action: { type: 'postback', label: p.name.slice(0, 20), data: `st:${id}:${idx}:${p.id}`, displayText: `${said} = ${p.name}`.slice(0, 300) } })) };
     return reply(env, ev.replyToken, [m]);
   }
+  await db.del('lineFix/' + ev.source.userId).catch(() => {});
   const p = products.find(x => x.id === rest.join(':'));
   if (!p) return reply(env, ev.replyToken, [{ type: 'text', text: 'ไม่พบสินค้านี้แล้ว' }]);
   const items = b.items.map(i => ({ ...i }));
