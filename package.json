@@ -1,0 +1,20 @@
+{
+  "name": "voice-bill-app",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --format=esm --minify --target=es2020 --outfile=public/app.js",
+    "dev": "npm run build && npx --yes serve public"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "esbuild": "0.25.12",
+    "firebase": "13.4.0"
+  },
+  "private": true,
+  "devDependencies": {
+    "firebase-tools": "^14.27.0"
+  }
+}

@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ลงบิลด้วยเสียง</title>
+<meta name="theme-color" content="#00a86b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ลงบิล">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Anuphan:wght@400;600;700&family=Sarabun:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#04140d);--ink:light-dark(#0b0f0d,#eef7f2);--mute:light-dark(#55605a,#9fb3a8);--line:light-dark(#d9e2dd,#1d3a2d);--g:#00a86b;--gd:light-dark(#007a4e,#3fd19a);--pk:light-dark(#ffd6e0,#4a2430);--pkink:light-dark(#7a1030,#ffd6e0);--card:light-dark(#f4faf7,#0a2218)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Anuphan,"Sarabun",Tahoma,sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:12px;min-height:44px;padding:8px 16px;background:var(--card);border:1px solid var(--line);font-weight:600}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--g);outline-offset:2px}
+button.pri{background:var(--g);color:#fff;border-color:var(--g)}
+button.blk{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button:disabled{opacity:.5;cursor:default}
+input,select,textarea{font-size:16px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px;width:100%}
+label{font-size:14px;color:var(--mute);font-weight:600;display:block;margin:0 0 4px}
+header{background:var(--g);color:#fff}
+.wrap{max-width:1240px;margin:0 auto;padding:0 16px}
+.top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 16px}
+.top h1{font-size:28px;line-height:1.05;margin:0;flex:1 1 auto}
+nav{display:flex;gap:6px;flex-wrap:wrap}
+nav button{background:transparent;color:#fff;border-color:rgba(255,255,255,.5)}
+nav button[aria-current=page]{background:#fff;color:#00563a;border-color:#fff}
+#status{font-size:13px;opacity:.9;width:100%}
+main{padding:20px 0 60px}
+.view{display:none}.view.on{display:block}
+.grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:24px;align-items:start}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+.box{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px}
+.say{display:grid;grid-template-columns:auto minmax(0,1fr);gap:14px;align-items:start}
+#mic{width:96px;height:96px;border-radius:50%;background:var(--g);color:#fff;border:0;display:grid;place-items:center;padding:0}
+#mic svg{width:44px;height:44px}
+#mic.live{background:#e0245e;animation:pulse 1.2s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 14px rgba(224,36,94,.25)}}
+@media(prefers-reduced-motion:reduce){#mic.live{animation:none}}
+#txt{min-height:120px;resize:vertical;font-size:18px}
+.hint{font-size:14px;color:var(--mute);margin:6px 0 0}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-bottom:14px}
+.acts{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+h2{font-size:22px;margin:22px 0 10px;line-height:1.2}
+.items{display:flex;flex-direction:column;gap:10px}
+.it{display:grid;grid-template-columns:minmax(0,1fr) 84px 110px 110px 44px;gap:8px;align-items:end;background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:10px}
+.it.bad{background:var(--pk);border-color:#e88aa4}
+.it .note{grid-column:1/-1;font-size:13px;color:var(--pkink);margin:0}
+.it .note button{min-height:32px;padding:2px 10px;font-size:13px;margin-left:6px}
+.it .del{padding:0;background:transparent;font-size:22px}
+@media(max-width:600px){.it{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) 44px}.it .pn{grid-column:1/-1}}
+.empty{color:var(--mute);padding:14px;border:1px dashed var(--line);border-radius:14px;text-align:center}
+.paper{background:#fff;color:#111;width:min(100%,340px);margin:0 auto;padding:18px 16px 26px;font:14px/1.45 Sarabun,Tahoma,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.15);border-radius:4px}
+.rc .c{text-align:center}.rc .t{font-weight:600;font-size:16px}.rc hr{border:0;border-top:1px solid #111;margin:6px 0}
+.rc .l{display:flex;justify-content:space-between;gap:8px}.rc .l span:last-child{white-space:nowrap}
+.rc .big{font-weight:600;font-size:16px}.rc .ft{white-space:pre-line;text-align:center;margin-top:8px}
+.side h2{margin-top:0}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;font-size:15px;max-width:92vw;z-index:9;display:none}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:14px;color:var(--mute)}
+.scroll{overflow-x:auto}
+.pform{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,2fr) auto;gap:8px;align-items:end}
+@media(max-width:700px){.pform{grid-template-columns:minmax(0,1fr)}}
+.tag{display:inline-block;background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:1px 8px;font-size:13px;margin:2px 4px 2px 0}
+.tag button{min-height:0;padding:0 0 0 4px;border:0;background:none;font-size:13px}
+.small{font-size:14px;color:var(--mute)}
+.filt{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}.filt .wide{grid-column:span 2}@media(max-width:420px){.filt .wide{grid-column:auto}}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:18px 0}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px}.kpi b{display:block;font-size:30px;line-height:1.1;color:var(--gd)}.kpi span{font-size:14px;color:var(--mute)}
+.bars{display:flex;flex-direction:column;gap:8px}.bar{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,2fr) auto;gap:10px;align-items:center;font-size:15px}
+.bar i{display:block;height:14px;border-radius:7px;background:var(--g)}.bar em{font-style:normal;white-space:nowrap;font-weight:600}
+@media(max-width:600px){.bar{grid-template-columns:minmax(0,1fr) auto}.bar .tr{grid-column:1/-1;order:3}}
+.bills .b .amt{font-weight:700;white-space:nowrap}
+.bills .b{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.dlg{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;place-items:center;z-index:8;padding:16px}
+.dlg .box{background:var(--bg);max-width:420px;width:100%}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:6em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:5.5em;margin-inline-start:-6em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+.who{display:flex;gap:8px;align-items:center;font-size:14px;width:100%;flex-wrap:wrap}.who button{min-height:36px;padding:4px 12px;background:transparent;color:#fff;border-color:rgba(255,255,255,.5);font-size:14px}
+.login{position:fixed;inset:0;background:var(--g);display:grid;place-items:center;padding:16px;z-index:20}.login[hidden]{display:none}
+.login form{background:var(--bg);width:min(100%,380px);display:grid;gap:14px;padding:24px}.login h1{margin:0;font-size:30px;color:var(--gd)}
+#printArea{display:none}
+@media print{@page{size:80mm auto;margin:0}body>*{display:none!important}#printArea{display:block!important;width:72mm;padding:3mm 4mm 8mm;font:13px/1.45 Sarabun,Tahoma,sans-serif;color:#000;background:#fff}#printArea hr{border-top-color:#000}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header>
+  <div class="wrap top">
+    <h1>ลงบิลด้วยเสียง</h1>
+    <nav>
+      <button data-v="bill" aria-current="page">บิล</button>
+      <button data-v="prod">สินค้า</button>
+      <button data-v="hist">ประวัติ</button>
+      <button data-v="sum">ยอดขาย</button>
+      <button data-v="set">ตั้งค่า</button>
+    </nav>
+    <div id="status">กำลังโหลดข้อมูล…</div>
+    <div id="who" class="who"><span id="whoName"></span> <button id="logout">ออกจากระบบ</button> <button id="install" hidden>ติดตั้งแอป</button></div>
+  </div>
+</header>
+<main class="wrap">
+  <section class="view on" id="v-bill">
+    <div class="grid">
+      <div>
+        <div class="row2">
+          <div><label for="cust">ชื่อลูกค้า</label><input id="cust" placeholder="เช่น พี่หญิง" autocomplete="off" list="clist"></div>
+          <div><label for="docno">เลขที่บิล</label><input id="docno" inputmode="numeric"></div>
+        </div>
+        <div class="box say">
+          <button id="mic" aria-label="กดแล้วพูด" title="กดแล้วพูด"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+          <div>
+            <label for="txt">พูดหรือพิมพ์รายการ</label>
+            <textarea id="txt" placeholder="เช่น อายิ 500 กรัม 2 ลัง น้ำมะขามใหญ่ 1 ลัง ราคา 350 กะหรี่ 3 แพ็ค"></textarea>
+            <p class="hint" id="micHint">กดไมค์สีเขียวแล้วพูดได้เลย พูดชื่อสินค้า จำนวน หน่วย (จะบอกราคาด้วยก็ได้ เช่น "ราคา 350")</p>
+          </div>
+        </div>
+        <div class="acts">
+          <button class="pri" id="go">ลงบิล</button>
+          <button id="addRow">+ เพิ่มบรรทัดเอง</button>
+          <button id="clearTxt">ล้างข้อความ</button>
+        </div>
+        <h2>รายการในบิล</h2>
+        <div class="acts" id="lastBox" style="display:none;margin:0 0 10px"><button id="useLast">ใช้ราคาครั้งก่อนของลูกค้านี้</button></div>
+        <div class="items" id="items"></div>
+      </div>
+      <div class="side">
+        <h2>ตัวอย่างบิล</h2>
+        <div class="paper rc" id="paper"></div>
+        <div class="acts" style="justify-content:center">
+          <button class="blk" id="print">พิมพ์บิล</button>
+          <button id="copy">คัดลอกเป็นข้อความ</button>
+          <button id="newBill">บิลใหม่</button>
+        </div>
+        <p class="hint" style="text-align:center" id="printHint">กด "พิมพ์บิล" แล้วเลือกเครื่องพิมพ์ใบเสร็จ</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="view" id="v-prod">
+    <h2 style="margin-top:0">รายการสินค้า</h2>
+    <p class="small">ใส่ชื่อเรียกอื่นได้หลายชื่อ คั่นด้วย / เวลาแก้สินค้าในบิล ระบบจะจำชื่อที่พูดไว้ให้เอง</p>
+    <div class="box pform">
+      <div><label for="pName">ชื่อสินค้า (ตามที่พิมพ์ในบิล)</label><input id="pName" placeholder="เช่น อายิ500g"></div>
+      <div><label for="pUnit">หน่วยหลัก</label><select id="pUnit"></select></div>
+      <div><label for="pAl">ชื่อเรียกอื่น</label><input id="pAl" placeholder="เช่น ผงชูรส/อายิครึ่งโล"></div>
+      <button class="pri" id="pAdd">เพิ่ม</button>
+    </div>
+    <div class="acts">
+      <input id="pSearch" placeholder="ค้นหาสินค้า" style="max-width:360px">
+      <button id="bulkBtn">วางรายการทีละหลายตัว</button>
+      <button id="exportBtn">คัดลอกรายการทั้งหมด</button>
+    </div>
+    <p class="small" id="pCount"></p>
+    <div class="scroll"><table class="stack"><thead><tr><th>ชื่อสินค้า</th><th>หน่วย</th><th>ชื่อเรียกอื่น</th><th></th></tr></thead><tbody id="pBody"></tbody></table></div>
+  </section>
+
+  <section class="view" id="v-hist">
+    <h2 style="margin-top:0">ประวัติบิล</h2>
+    <div class="box filt">
+      <div><label for="hFrom">ตั้งแต่วันที่</label><input type="date" id="hFrom"></div>
+      <div><label for="hTo">ถึงวันที่</label><input type="date" id="hTo"></div>
+      <div class="wide"><label for="hQ">ค้นหาลูกค้า เลขบิล หรือสินค้า</label><input id="hQ" placeholder="เช่น พี่หญิง หรือ 9210" autocomplete="off"></div>
+    </div>
+    <div class="acts">
+      <button id="hToday">วันนี้</button><button id="hMonth">เดือนนี้</button><button class="pri" id="hGo">แสดง</button><button id="hCsv">ส่งออกเป็น Excel</button>
+    </div>
+    <p class="small" id="hInfo"></p>
+    <div class="bills" id="bills"></div>
+  </section>
+
+  <section class="view" id="v-sum">
+    <h2 style="margin-top:0">สรุปยอดขาย</h2>
+    <div class="box filt">
+      <div><label for="sumKind">ดูแบบ</label><select id="sumKind"><option value="d">รายวัน</option><option value="m">รายเดือน</option></select></div>
+      <div><label for="sumDay">วันที่</label><input type="date" id="sumDay"></div>
+      <div><label for="sumMon">เดือน</label><input type="month" id="sumMon"></div>
+      <div style="align-self:end"><button class="pri" id="sumGo" style="width:100%">สรุป</button></div>
+    </div>
+    <div id="sumOut"></div>
+  </section>
+
+  <section class="view" id="v-set">
+    <h2 style="margin-top:0">หัวบิลและท้ายบิล</h2>
+    <div class="box" style="display:grid;gap:12px;max-width:640px">
+      <div><label for="sTitle">หัวข้อ</label><input id="sTitle"></div>
+      <div><label for="sShop">ชื่อร้าน</label><input id="sShop"></div>
+      <div><label for="sLines">บรรทัดใต้ชื่อร้าน (ที่อยู่ เบอร์โทร)</label><textarea id="sLines" rows="3"></textarea></div>
+      <div><label for="sStaff">พนักงานขาย</label><input id="sStaff"></div>
+      <div><label for="sFoot">ท้ายบิล</label><textarea id="sFoot" rows="5"></textarea></div>
+      <div><button class="pri" id="sSave">บันทึก</button></div>
+    </div>
+  </section>
+</main>
+
+<div class="dlg" id="bulkDlg"><div class="box">
+  <h2 style="margin-top:0">วางรายการสินค้า</h2>
+  <p class="small">บรรทัดละ 1 สินค้า: ชื่อ, หน่วย, ชื่อเรียกอื่น/ชื่อเรียกอื่น<br>เช่น <b>น้ำมันปาล์มองุ่น 1L, ลัง, ปาล์มองุ่น/องุ่นลิตร</b><br>คัดลอกจาก Excel ได้ (3 คอลัมน์)</p>
+  <textarea id="bulkTxt" rows="8"></textarea>
+  <div class="acts"><button class="pri" id="bulkOk">เพิ่มทั้งหมด</button><button id="bulkNo">ยกเลิก</button></div>
+</div></div>
+
+<div class="toast" id="toast"></div>
+<div id="printArea" class="rc"></div>
+<div class="login" id="login" hidden><form class="box" id="loginForm">
+  <h1>ลงบิลด้วยเสียง</h1>
+  <div><label for="lUser">ชื่อผู้ใช้</label><input id="lUser" autocomplete="username" autocapitalize="none" required></div>
+  <div><label for="lPass">รหัสผ่าน</label><input id="lPass" type="password" autocomplete="current-password" required></div>
+  <button class="pri" type="submit">เข้าใช้</button>
+  <p class="small" id="lErr" role="alert"></p>
+</form></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
