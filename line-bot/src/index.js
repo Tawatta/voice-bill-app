@@ -120,7 +120,7 @@ async function order(env, db, ev, who, input) {
     const have = new Set(list.map(p => p.id));
     draft.items.forEach(i => { const p = i.pid && byId.get(i.pid); if (p && !have.has(p.id)) list.push(p); });
   }
-  const r = await gemini(env, { text, kind: input.kind }, list, customers, draft);
+  const r = await gemini(env, { text, kind: input.kind, ocr: input.ocr }, list, customers, draft);
   const isEdit = !!draft && r.mode === 'edit';
   const items0 = (r.items || []).filter(x => x && (x.id || x.said)).map(x => {
     let p = x.id && byId.get(String(x.id));
@@ -631,7 +631,41 @@ async function callGemini(env, parts, cfg, opt = {}) {
 }
 
 // Step 1 for photos and voice: write down exactly what is there, as plain text.
+// Typhoon OCR (free Thai document reader, opentyphoon.ai). Used first for photos when TYPHOON_KEY is set.
+function b64(buf) {
+  const u = new Uint8Array(buf); let s = '';
+  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+async function typhoonOCR(env, media) {
+  const left = (env.deadline || Date.now() + 23000) - Date.now();
+  if (left < 12000) throw new Error('not enough time');
+  const url = `data:${media.type || 'image/jpeg'};base64,${b64(media.body)}`;
+  const prompt = 'Extract all text from the image. Return the text exactly as it appears, line by line, in its original language (Thai). Keep numbers, symbols like @ * = and line order. Return JSON with a single key "natural_text".';
+  for (const model of [env.TYPHOON_MODEL, 'typhoon-ocr', 'typhoon-ocr-preview'].filter(Boolean)) {
+    const res = await fetch('https://api.opentyphoon.ai/v1/chat/completions', {
+      method: 'POST', signal: AbortSignal.timeout(Math.min(12000, left - 8000)),
+      headers: { authorization: 'Bearer ' + env.TYPHOON_KEY, 'content-type': 'application/json' },
+      body: JSON.stringify({ model, max_tokens: 4096, temperature: 0.1, top_p: 0.6, repetition_penalty: 1.2,
+        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url } }] }] }),
+    });
+    const j = await res.json().catch(() => ({}));
+    if (res.status === 404 || (res.status === 400 && /model/i.test(JSON.stringify(j)))) continue;
+    if (!res.ok) throw new Error('Typhoon ' + res.status + ' ' + JSON.stringify(j.error || j).slice(0, 120));
+    let t = (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '';
+    try { const o = JSON.parse(t.replace(/^```(?:json)?\s*|\s*```$/g, '')); if (o && o.natural_text) t = o.natural_text; } catch (e) {}
+    return String(t).trim();
+  }
+  throw new Error('Typhoon: no OCR model');
+}
+
 async function transcribe(env, input) {
+  if (input.kind === 'image' && env.TYPHOON_KEY) {
+    try {
+      const t = await typhoonOCR(env, input.media);
+      if (t.length > 5) { input.ocr = 'typhoon'; return t; }
+    } catch (e) { console.log('typhoon failed, using Gemini', String(e && e.message || e)); }
+  }
   const f = await geminiUpload(env, input.media);
   const prompt = input.kind === 'image'
     ? `นี่คือรูปออเดอร์ของร้านขายส่งของชำในไทย อาจเป็น (ก) ใบสั่งเขียนลายมือ (ข) บิลเงินสดที่พิมพ์ออกมา (ค) ภาพแชท LINE หรือ (ง) รูปที่มีตัวเลขพิมพ์แปะทับ ให้คัดลอกออกมาเป็นข้อความทีละบรรทัดตามจริง
@@ -681,6 +715,11 @@ ${input.text}
 จำนวน: ตัวเลขไทยหรือคำ เช่น หนึ่ง สอง สาม ห้า สิบ = 1 2 3 5 10 ตัวเลขที่อยู่หลังหน่วยคือราคา ไม่ใช่จำนวน ("สามหิ้ว380" = 3 หิ้ว ราคา 380) จำนวนไม่ควรเกิน 200 ถ้าเกินน่าจะเป็นราคา
 ขนาดแบบ "6/11" "3/5" ในชื่อสินค้า = "6*11" "3*5" (ไม่ใช่วันที่)
 ระวัง: ขนาด เช่น 500 กรัม 105บ 1 ลิตร เป็นส่วนของชื่อสินค้า ไม่ใช่จำนวน และขนาดที่สั่งต้องตรงกับขนาดในชื่อสินค้า (สั่ง 500 ห้ามเลือก 1000g, สั่ง 105บ ห้ามเลือก 63บ) ถ้าในรายการไม่มีขนาดที่ตรง ให้ id เป็น "" ห้ามเดาขนาดอื่น "ชูรส" = ผงชูรส (อายิโนะโมะโต๊ะ/อายิ) คำพ้องเสียงที่มักฟังผิด เช่น "ไอ" อาจหมายถึง "อายิ" ให้ดูจากรายการสินค้าประกอบ`;
+  if (input.ocr) prompt += `\n\nข้อความนี้มาจากเครื่องอ่านตัวหนังสือ (OCR) ซึ่งคัดลอกทั้งรูปมา:
+- ไม่เอา ชื่อร้าน (โชคชู) ที่อยู่ เบอร์โทร เลขที่บิล Doc No วันที่ หัวตาราง Total Unit ยอดรวมทั้งบิล ข้อความท้ายบิล หรือคำว่า รอ/โอน
+- บิลเงินสดที่พิมพ์: ลูกค้าคือค่าในช่อง "ชื่อลูกค้า" ข้อความลายมือด้านบนบิลไม่ใช่ลูกค้า แต่ละบรรทัดคือ "จำนวน ชื่อสินค้า (ราคาต่อหน่วย/หน่วย) ยอดรวม"
+- ใบสั่งลายมือ: บรรทัดบนสุดคือชื่อลูกค้า (รวมตัวเลขที่อยู่กับชื่อ) ตัวเลขหลังหน่วยคือราคาต่อหน่วย ตัว @ มักถูกอ่านเป็นเลข 8 นำหน้าราคา เช่น "ลัง 8865" = ลัง @865 "ล" = ลัง ตัวเลขไทยให้แปลงเป็นเลขอารบิก
+- ตารางแบบ markdown ให้อ่านทีละแถว`;
   if (draft) prompt += `
 
 สำคัญ: เพิ่งส่งบิลร่างนี้ให้ลูกค้าดู
