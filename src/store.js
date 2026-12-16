@@ -80,6 +80,7 @@ function firebaseStore() {
     },
     removeMember(uid) { return deleteDoc(doc(db, 'members', uid)); },
     myUid: () => auth.currentUser && auth.currentUser.uid,
+    idToken: () => auth.currentUser ? auth.currentUser.getIdToken() : Promise.resolve(null),
     async logout() { unsubs.splice(0).forEach(f => f()); await signOut(auth); },
     onProducts(cb) { watch(collection(db, 'products'), s => cb(s.docs.map(d => ({ id: d.id, ...d.data() })))); },
     saveProduct(p) { const { id, ...rest } = p; return setDoc(doc(db, 'products', id), rest); },

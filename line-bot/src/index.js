@@ -6,6 +6,8 @@
 
 const UNITS = ['ลัง', 'แพ็ค', 'โหล', 'กระสอบ', 'ถุง', 'ขวด', 'กล่อง', 'ชิ้น', 'กก.', 'แกลลอน', 'ถัง', 'มัด', 'ห่อ', 'ซอง', 'กระป๋อง', 'ปี๊บ', 'แผง', 'ม้วน'];
 
+let botUrlSaved = false;
+
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
@@ -15,12 +17,18 @@ export default {
       return new Response('chokchu line bot ok');
     }
     env.ORIGIN = url.origin;
+    if (url.pathname === '/api/read') {
+      if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(req) });
+      if (req.method === 'POST') return apiRead(req, env);
+    }
     if (req.method !== 'POST' || url.pathname !== '/webhook') return new Response('not found', { status: 404 });
     const body = await req.text();
     if (!(await validSignature(body, req.headers.get('x-line-signature') || '', env.LINE_CHANNEL_SECRET))) {
       return new Response('bad signature', { status: 401 });
     }
     const data = JSON.parse(body);
+    // tell the app where this bot lives (it reads orders through /api/read); once per worker start
+    if (!botUrlSaved) { botUrlSaved = true; ctx.waitUntil(fs(env).patch('config/line', { botUrl: url.origin }, ['botUrl']).catch(e => { botUrlSaved = false; console.log('botUrl', e); })); }
     // LINE work must finish within ~30s, so each event gets a deadline and answers before it.
     ctx.waitUntil(Promise.all((data.events || []).map(ev => handle(ev, { ...env, deadline: Date.now() + 23000 }).catch(async e => {
       console.error('event failed', e && e.stack || e);
@@ -552,6 +560,61 @@ async function nextDocNo(env, db, suggest) {
   throw new Error('ออกเลขบิลไม่สำเร็จ ' + last);
 }
 
+/* ---------------- /api/read: the app sends text or a voice recording, gets the same reading as the bot ---------------- */
+const APP_ORIGINS = ['https://tawatta.github.io'];
+function cors(req) {
+  const o = req.headers.get('origin') || '';
+  return { 'access-control-allow-origin': APP_ORIGINS.includes(o) ? o : APP_ORIGINS[0], 'access-control-allow-methods': 'POST, OPTIONS', 'access-control-allow-headers': 'content-type, authorization', 'access-control-max-age': '86400', vary: 'origin' };
+}
+async function apiRead(req, env) {
+  const h = cors(req);
+  const out = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...h, 'content-type': 'application/json' } });
+  try {
+    const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+    if (!token) return out({ error: 'no login' }, 401);
+    // who is calling: a signed-in app user who is a member of the shop
+    const lr = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${env.FIREBASE_API_KEY}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ idToken: token }) });
+    const lj = await lr.json().catch(() => ({}));
+    const uid = lr.ok && lj.users && lj.users[0] && lj.users[0].localId;
+    if (!uid) return out({ error: 'login expired' }, 401);
+    const db = fs(env);
+    if (!(await db.get('members/' + uid))) return out({ error: 'not a member' }, 403);
+    const b = await req.json();
+    const env2 = { ...env, deadline: Date.now() + 25000 };
+    const input = b.audio ? { kind: 'audio', heardHint: String(b.text || '').slice(0, 1000), media: { type: 'audio/wav', body: Uint8Array.from(atob(b.audio), c => c.charCodeAt(0)).buffer } } : { text: String(b.text || '').slice(0, 4000) };
+    return out(await readOnly(env2, db, input));
+  } catch (e) {
+    console.log('api/read', e && e.stack || e);
+    return out({ error: String(e && e.message || e).slice(0, 200) }, 500);
+  }
+}
+// Same reading as a LINE order, without drafts or replies.
+async function readOnly(env, db, input) {
+  const cat = await db.get('config/catalog');
+  const products = parseCatalog(cat && cat.list);
+  const customers = (cat && cat.customers) || [];
+  const byId = new Map(products.map(p => [p.id, p]));
+  let text = input.text || '', heard = '';
+  if (input.media) {
+    input.vocab = products.map(p => [p.name, ...p.aliases].join(' / ')).join('\n');
+    input.people = customers.slice(0, 300).join(', ');
+    heard = text = (await transcribe(env, input)).trim();
+    if (!text) return { customer: '', items: [], heard: '' };
+  }
+  const list = products.length <= 1200 ? products : shortlist(products, text);
+  const r = await gemini(env, { text, kind: input.kind }, list, customers, null);
+  const items0 = (r.items || []).filter(x => x && (x.id || x.said)).map(x => {
+    let p = x.id && byId.get(String(x.id));
+    if (p && !sizeOk(String(x.said || ''), p)) p = null;
+    return { pid: p ? p.id : null, name: p ? p.name : cleanName(String(x.said || '?')), raw: String(x.said || ''), qty: +x.qty || 1, unit: String(x.unit || (p && p.unit) || 'ลัง'),
+      each: +x.each > 0 && !calcOf(x) ? +x.each : '', price: calcOf(x) ? calcOf(x) : +x.total > 0 ? +x.total : (+x.each > 0 ? Math.round(+x.each * (+x.qty || 1) * 100) / 100 : '') };
+  });
+  const items = fixItems(items0, text, null, false);
+  let customer = String(r.customer || '').trim();
+  if (customer && !mentioned(customer, text)) customer = '';
+  return { customer, items, heard };
+}
+
 /* ---------------- product list ---------------- */
 function parseCatalog(s) {
   return String(s || '').split('\n').filter(Boolean).map(l => {
@@ -689,7 +752,7 @@ async function transcribe(env, input) {
 - หัวข้อแบ่งส่วน เช่น "โกดังเพิ่ม" ไม่ใช่สินค้า ไม่ต้องคัดลอก แต่ให้คัดลอกรายการสินค้าทุกส่วนให้ครบ
 - ห้ามเดา ห้ามแต่งเพิ่ม ถ้าในรูปไม่มีตัวหนังสือเลยให้ตอบว่างเปล่า`
     : 'ฟังเสียงนี้ ซึ่งเป็นคนสั่งของร้านขายส่งของชำ (ภาษาไทย) แล้วเขียนสิ่งที่พูดออกมาเป็นข้อความ ไม่ต้องอธิบายอื่น ถ้าไม่มีเสียงพูดให้ตอบว่างเปล่า\nคนพูดมักพูดเร็วและย่อชื่อสินค้า ให้เขียนชื่อสินค้าตามรายการสินค้าของร้านด้านล่างเมื่อเสียงใกล้เคียง (เช่น ได้ยิน "รอเรือ" แต่ในรายการมี "รสดี" ให้เขียน รสดี) และชื่อลูกค้าตามรายชื่อลูกค้า';
-  const hints = input.vocab ? `\n\nรายการสินค้าของร้าน (ชื่อ / ชื่อเรียกอื่น):\n${input.vocab}\n\nลูกค้าที่เคยมี: ${input.people || '-'}${input.kind === 'image' ? '\n(ใช้รายการนี้ช่วยอ่านลายมือที่ไม่ชัด แต่ถ้าที่เขียนไม่ใช่สินค้าในรายการ ให้เขียนตามที่เห็น)' : ''}` : '';
+  const hints = (input.heardHint ? `\n\nโทรศัพท์ฟังได้ว่า (อาจผิด ให้เชื่อเสียงมากกว่า): ${input.heardHint}` : '') + (input.vocab ? `\n\nรายการสินค้าของร้าน (ชื่อ / ชื่อเรียกอื่น):\n${input.vocab}\n\nลูกค้าที่เคยมี: ${input.people || '-'}${input.kind === 'image' ? '\n(ใช้รายการนี้ช่วยอ่านลายมือที่ไม่ชัด แต่ถ้าที่เขียนไม่ใช่สินค้าในรายการ ให้เขียนตามที่เห็น)' : ''}` : '');
   // photos: a stronger model reads handwriting better; falls back to the fast one if it is slow or busy
   return callGemini(env, [{ text: prompt + hints }, { fileData: { mimeType: f.mimeType, fileUri: f.uri } }], {}, input.kind === 'image' ? { first: env.IMAGE_MODEL || 'gemini-3.5-flash', firstMs: 11000 } : {});
 }

@@ -158,11 +158,20 @@ function shortlist(text,max=150){
   const T=new Set(grams(norm(text)));
   const sc=products.map(p=>{let best=0;for(const c of [p.name,...(p.aliases||[])]){const g=grams(norm(c));let n=0;g.forEach(x=>{if(T.has(x))n++});best=Math.max(best,n/g.length+n*0.01)}return [best,p]});
   sc.sort((a,b)=>b[0]-a[0]);return sc.slice(0,max).map(x=>x[1])}
+/* The LINE bot's server reads orders with the shop's full rules (prices, sizes, nicknames); the app uses it first. */
+const botReady=()=>!!(lineCfg&&lineCfg.botUrl&&store.idToken);
+async function readViaBot(text,audio){
+  const tok=await store.idToken();if(!tok)throw new Error('no login');
+  const res=await fetch(lineCfg.botUrl+'/api/read',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+tok},body:JSON.stringify(audio?{audio,text}:{text}),signal:AbortSignal.timeout(30000)});
+  const j=await res.json().catch(()=>({}));if(!res.ok)throw new Error(j.error||('bot '+res.status));
+  return {customer:j.customer,heard:j.heard,items:(j.items||[]).map(i=>({id:i.pid||'',said:i.pid?i.raw||i.name:i.name,qty:i.qty,unit:i.unit,price:i.price}))}}
 async function parseNow(audio){
   const text=$('#txt').value.trim();if(!text&&!audio){toast('ยังไม่มีข้อความ');return}
   const btn=$('#go');btn.disabled=true;btn.textContent='AI กำลังอ่าน…';$('#mic').disabled=true;
   let got=null,cust='';
-  if(aiReady()){try{const r=await readOrder({text,audio,products:products.length<=1500?products:shortlist(text,400),customers:knownCustomers(),units:UNITS});
+  if(botReady()){try{const r=await readViaBot(text,audio);got=aiItems(r);cust=String(r.customer||'').trim();if(audio&&r.heard)$('#txt').value=String(r.heard)}
+    catch(e){console.error(e);got=null}}
+  if(!got&&aiReady()){try{const r=await readOrder({text,audio,products:products.length<=1500?products:shortlist(text,400),customers:knownCustomers(),units:UNITS});
       got=aiItems(r);cust=String(r.customer||'').trim();if(audio&&r.heard)$('#txt').value=String(r.heard)}
     catch(e){console.error(e);toast('AI อ่านไม่สำเร็จ ('+String(e&&e.message||e).slice(0,80)+') ใช้วิธีอ่านแบบเดิมแทน',6000);got=null}}
   if(!got){const t=$('#txt').value.trim();got=t?localParse(t).map(x=>toItem(x)):[]}
@@ -224,10 +233,12 @@ function setHint(){$('#micHint').textContent=aiReady()?'กดไมค์แล
    Without live speech-to-text (or if it fails) the voice is recorded and the AI listens to the audio. */
 let srAI=false,srGot=false,srStopAsked=false;
 $('#mic').onclick=()=>{
+  if(dual){dualMic();return}
   if(listening&&rec){srStopAsked=true;rec.stop();return}
   if(recording){aiMic();return}
   if(!SR){if(aiReady()&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia){aiMic();return}
     $('#txt').focus();toast('เครื่องนี้ใช้ไมค์ในแอปไม่ได้ กดไมค์บนคีย์บอร์ดแล้วพูดแทน',4200);return}
+  if(botReady()&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia){dualMic();return}
   rec=new SR();rec.lang='th-TH';rec.continuous=true;rec.interimResults=true;
   base=$('#txt').value;srAI=aiReady();srGot=false;srStopAsked=false;let failed='';
   $('#micHint').textContent=srAI?'กำลังฟัง… คำที่พูดจะขึ้นในช่องด้านล่าง พูดจบกดไมค์อีกครั้ง (หรือหยุดพูดสักครู่)':'กำลังฟัง…';
@@ -246,6 +257,23 @@ $('#mic').onclick=()=>{
   try{rec.start();setMic(true)}catch(e){setMic(false);rec=null;if(srAI)aiMic();return}
   const me=rec;setTimeout(()=>{if(!started&&rec===me&&srAI&&navigator.mediaDevices){useRecorder=true;srAI=false;try{me.abort()}catch{}rec=null;setMic(false);aiMic()}},2500)};
 let useRecorder=false;
+/* Voice to the bot's AI: records the voice (the AI hears it with the shop's product list) while the phone's
+   speech-to-text shows the words live as a preview. Tap the mic again to finish. */
+let dual=null;
+async function dualMic(){
+  if(dual){const d=dual;dual=null;setMic(false);try{d.sr&&d.sr.abort()}catch{}$('#micHint').textContent='AI กำลังฟัง…';
+    let wav=null;try{wav=await d.recorder.stop()}catch(e){setHint();toast('อัดเสียงไม่สำเร็จ: '+(e&&e.message||e),6000);return}
+    setHint();parseNow(wav);return}
+  let recorder;try{recorder=await startRecording()}catch(e){toast(e&&e.name==='NotFoundError'?'ไม่พบไมค์ในเครื่องนี้':'เปิดไมค์ไม่ได้ ไปอนุญาตไมค์ในตั้งค่าเบราว์เซอร์',6000);return}
+  dual={recorder,sr:null};setMic(true);base=$('#txt').value;
+  $('#micHint').textContent='กำลังฟัง… พูดชื่อลูกค้าแล้วตามด้วยรายการ พูดจบกดไมค์อีกครั้ง';
+  if(SR){try{const s=new SR();s.lang='th-TH';s.continuous=true;s.interimResults=true;const me=dual;
+    s.onresult=e=>{let fin='',part='';for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i];if(r.isFinal)fin+=r[0].transcript;else part+=r[0].transcript}
+      if(fin)base=joinTxt(base,fin.trim());$('#txt').value=part?joinTxt(base,part.trim()):base};
+    s.onerror=()=>{};s.onend=()=>{if(dual===me&&me.sr===s){try{s.start()}catch{}}}; // keep the preview going until the mic is tapped
+    s.start();dual.sr=s}catch(e){console.log('no live preview',e)}}
+}
+
 
 /* ---------- products view ---------- */
 function renderProducts(){
