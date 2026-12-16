@@ -186,7 +186,24 @@ $('#print').onclick=async()=>{
   b.by=store.user()?.name||'';
   $('#printArea').innerHTML=receipt(b);
   saveBill(b);savePrices(b);editingBill=b;
-  setTimeout(()=>window.print(),50)};
+  doPrint(b)};
+/* Print: normally opens the phone/PC print window. If no print window shows up (some phones, apps opened from the home-screen icon),
+   offer a receipt page that opens in the browser, which can print from there. */
+let printShown=false;addEventListener('beforeprint',()=>{printShown=true});
+function receiptPage(b){
+  const css=[...document.querySelectorAll('style')].map(x=>x.textContent).join('\n').match(/\.rc[^{]*\{[^}]*\}/g)?.join('\n')||'';
+  return `<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>บิล ${esc(b.doc)}</title>
+<style>@page{size:80mm auto;margin:0}body{margin:0;background:#fff;color:#000}.rc{width:72mm;padding:3mm 4mm 8mm;font:13px/1.45 Sarabun,Tahoma,sans-serif}${css}
+.bar{padding:10px;text-align:center;font:16px Tahoma,sans-serif}.bar button{font-size:18px;padding:10px 22px}@media print{.bar{display:none}}</style></head>
+<body><div class="bar"><button onclick="print()">พิมพ์บิลนี้</button></div><div class="rc">${receipt(b)}</div><script>setTimeout(()=>print(),400)<\/script></body></html>`}
+function doPrint(b){
+  printShown=false;toast('กำลังเปิดหน้าพิมพ์… เลือกเครื่องพิมพ์ใบเสร็จแล้วกดพิมพ์',4000);
+  setTimeout(()=>{try{window.print()}catch(e){console.error(e)}},50);
+  setTimeout(()=>{if(printShown)return;
+    const url=URL.createObjectURL(new Blob([receiptPage(b)],{type:'text/html'}));
+    $('#printHelp')?.remove();const d=document.createElement('div');d.id='printHelp';d.className='printhelp';
+    d.innerHTML=`<div>หน้าพิมพ์ไม่ขึ้นในเครื่องนี้</div><a class="pri" href="${url}" target="_blank" rel="noopener">เปิดบิลเพื่อพิมพ์</a><button type="button">ปิด</button>`;
+    d.querySelector('button').onclick=()=>d.remove();document.body.appendChild(d)},1500)}
 
 /* ---------- dictation (Web Speech API) ---------- */
 let listening=false,base='';
