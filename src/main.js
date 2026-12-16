@@ -162,7 +162,7 @@ async function parseNow(audio){
   const text=$('#txt').value.trim();if(!text&&!audio){toast('ยังไม่มีข้อความ');return}
   const btn=$('#go');btn.disabled=true;btn.textContent='AI กำลังอ่าน…';$('#mic').disabled=true;
   let got=null,cust='';
-  if(aiReady()){try{const r=await readOrder({text,audio,products:audio?products:shortlist(text),customers:knownCustomers(),units:UNITS});
+  if(aiReady()){try{const r=await readOrder({text,audio,products:products.length<=1500?products:shortlist(text,400),customers:knownCustomers(),units:UNITS});
       got=aiItems(r);cust=String(r.customer||'').trim();if(audio&&r.heard)$('#txt').value=String(r.heard)}
     catch(e){console.error(e);toast('AI อ่านไม่สำเร็จ ('+String(e&&e.message||e).slice(0,80)+') ใช้วิธีอ่านแบบเดิมแทน',6000);got=null}}
   if(!got){const t=$('#txt').value.trim();got=t?localParse(t).map(x=>toItem(x)):[]}

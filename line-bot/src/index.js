@@ -98,6 +98,8 @@ async function order(env, db, ev, who, input) {
   // Step 1: photos and voice become plain text first, so step 2 always reads the same kind of input.
   let text = input.text || '', heard = '';
   if (input.media) {
+    input.vocab = products.map(p => [p.name, ...p.aliases].join(' / ')).join('\n');
+    input.people = customers.slice(0, 300).join(', ');
     heard = text = (await transcribe(env, input)).trim();
     if (!text) return reply(env, ev.replyToken, [{ type: 'text', text: input.kind === 'image' ? 'อ่านตัวหนังสือในรูปไม่ออก ลองถ่ายใหม่ให้ชัด ตรง ไม่เอียง หรือพิมพ์/พูดมาแทนได้' : 'ฟังเสียงไม่ออก ลองพูดใหม่ใกล้ๆ ไมค์ หรือพิมพ์มาแทนได้' }]);
   }
@@ -115,7 +117,8 @@ async function order(env, db, ev, who, input) {
     if (pairs) return nameItems(env, db, ev, who, pairs, draft, draftId, cat, products, line);
   }
   // Step 2: match the text against the shop's products (the draft's products always included).
-  let list = shortlist(products, text + (draft ? ' ' + draft.items.map(i => i.raw + ' ' + i.name).join(' ') : ''));
+  // the whole product list when it fits, so sound-alike words ("รอเรือ" = รสดี) can still be matched
+  let list = products.length <= 1200 ? products.slice() : shortlist(products, text + (draft ? ' ' + draft.items.map(i => i.raw + ' ' + i.name).join(' ') : ''));
   if (draft) {
     const have = new Set(list.map(p => p.id));
     draft.items.forEach(i => { const p = i.pid && byId.get(i.pid); if (p && !have.has(p.id)) list.push(p); });
@@ -685,16 +688,17 @@ async function transcribe(env, input) {
 - ไม่ต้องคัดลอก ชื่อร้าน ที่อยู่ เบอร์โทร เลขที่บิล วันที่ หัวตาราง Total Unit ยอดรวมทั้งบิล ข้อความท้ายบิล หรือคำสั่งอื่นๆ เช่น "รอ" "รอโทรศัพท์" "โอน"
 - หัวข้อแบ่งส่วน เช่น "โกดังเพิ่ม" ไม่ใช่สินค้า ไม่ต้องคัดลอก แต่ให้คัดลอกรายการสินค้าทุกส่วนให้ครบ
 - ห้ามเดา ห้ามแต่งเพิ่ม ถ้าในรูปไม่มีตัวหนังสือเลยให้ตอบว่างเปล่า`
-    : 'ฟังเสียงนี้ ซึ่งเป็นคนสั่งของร้านขายส่งของชำ (ภาษาไทย) แล้วเขียนสิ่งที่พูดออกมาเป็นข้อความตามจริง ไม่ต้องอธิบายอื่น ถ้าไม่มีเสียงพูดให้ตอบว่างเปล่า';
+    : 'ฟังเสียงนี้ ซึ่งเป็นคนสั่งของร้านขายส่งของชำ (ภาษาไทย) แล้วเขียนสิ่งที่พูดออกมาเป็นข้อความ ไม่ต้องอธิบายอื่น ถ้าไม่มีเสียงพูดให้ตอบว่างเปล่า\nคนพูดมักพูดเร็วและย่อชื่อสินค้า ให้เขียนชื่อสินค้าตามรายการสินค้าของร้านด้านล่างเมื่อเสียงใกล้เคียง (เช่น ได้ยิน "รอเรือ" แต่ในรายการมี "รสดี" ให้เขียน รสดี) และชื่อลูกค้าตามรายชื่อลูกค้า';
+  const hints = input.vocab ? `\n\nรายการสินค้าของร้าน (ชื่อ / ชื่อเรียกอื่น):\n${input.vocab}\n\nลูกค้าที่เคยมี: ${input.people || '-'}${input.kind === 'image' ? '\n(ใช้รายการนี้ช่วยอ่านลายมือที่ไม่ชัด แต่ถ้าที่เขียนไม่ใช่สินค้าในรายการ ให้เขียนตามที่เห็น)' : ''}` : '';
   // photos: a stronger model reads handwriting better; falls back to the fast one if it is slow or busy
-  return callGemini(env, [{ text: prompt }, { fileData: { mimeType: f.mimeType, fileUri: f.uri } }], {}, input.kind === 'image' ? { first: env.IMAGE_MODEL || 'gemini-3.5-flash', firstMs: 11000 } : {});
+  return callGemini(env, [{ text: prompt + hints }, { fileData: { mimeType: f.mimeType, fileUri: f.uri } }], {}, input.kind === 'image' ? { first: env.IMAGE_MODEL || 'gemini-3.5-flash', firstMs: 11000 } : {});
 }
 
 // Step 2: turn the order text into {customer, items} using the shop's product list.
 async function gemini(env, input, products, customers, draft) {
   const cat = products.map(p => `${p.id}|${p.name}|${p.unit}|${p.aliases.join('/')}`).join('\n');
   const what = input.kind === 'image' ? 'ข้อความด้านล่างคัดลอกมาจากรูปใบสั่งของหรือบิล'
-    : input.kind === 'audio' ? 'ข้อความด้านล่างถอดมาจากเสียงพูดสั่งของรวบเดียว (อาจสะกดผิดตามเสียง)' : 'ข้อความด้านล่างเป็นออเดอร์ที่พิมพ์มา';
+    : input.kind === 'audio' ? 'ข้อความด้านล่างถอดมาจากเสียงพูดสั่งของรวบเดียว (อาจสะกดผิดเป็นคำที่เสียงคล้าย เช่น "รอเรือ" = รสดี ให้เทียบเสียงกับรายการสินค้า)' : 'ข้อความด้านล่างเป็นออเดอร์ที่พิมพ์มา';
   let prompt = `คุณช่วยร้านขายส่งของชำในไทยลงบิล ${what} อาจมีชื่อลูกค้าอยู่ต้น เช่น "เจ๊หนิง เอา..." แล้วตามด้วยสินค้า จำนวน หน่วย และอาจมีราคา
 รายการสินค้าของร้าน (id|ชื่อ|หน่วยหลัก|ชื่อเรียกอื่น):
 ${cat || '(ยังไม่มี)'}
