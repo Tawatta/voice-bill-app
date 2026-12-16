@@ -1,0 +1,319 @@
+// LINE bot for the shop: staff send an order (text, voice message or a photo of a handwritten slip)
+// to the shop's LINE OA, the bot reads it with Gemini against the product list and answers with a bill
+// to check. "ยืนยัน" puts it in the app's "บิลจาก LINE" box (Firestore inbox/{id}), ready to print.
+//
+// Runs on Cloudflare Workers (free plan). Secrets: LINE_CHANNEL_SECRET, LINE_TOKEN, GEMINI_KEY, BOT_PASSWORD.
+
+const UNITS = ['ลัง', 'แพ็ค', 'โหล', 'กระสอบ', 'ถุง', 'ขวด', 'กล่อง', 'ชิ้น', 'กก.', 'แกลลอน', 'ถัง', 'มัด', 'ห่อ', 'ซอง', 'กระป๋อง', 'ปี๊บ', 'แผง', 'ม้วน'];
+
+export default {
+  async fetch(req, env, ctx) {
+    const url = new URL(req.url);
+    if (req.method === 'GET') return new Response('chokchu line bot ok');
+    if (req.method !== 'POST' || url.pathname !== '/webhook') return new Response('not found', { status: 404 });
+    const body = await req.text();
+    if (!(await validSignature(body, req.headers.get('x-line-signature') || '', env.LINE_CHANNEL_SECRET))) {
+      return new Response('bad signature', { status: 401 });
+    }
+    const data = JSON.parse(body);
+    ctx.waitUntil(Promise.all((data.events || []).map(ev => handle(ev, env).catch(async e => {
+      console.error('event failed', e && e.stack || e);
+      if (ev.replyToken) await reply(env, ev.replyToken, [{ type: 'text', text: 'ขอโทษครับ อ่านไม่สำเร็จ (' + String(e && e.message || e).slice(0, 120) + ') ลองส่งใหม่อีกครั้ง' }]).catch(() => {});
+    }))));
+    return new Response('ok');
+  },
+};
+
+/* ---------------- events ---------------- */
+async function handle(ev, env) {
+  const uid = ev.source && ev.source.userId;
+  if (!uid || !ev.replyToken) return;
+  const db = fs(env);
+
+  // pairing: "เชื่อม 123456" with the code shown in the app (ตั้งค่า > LINE)
+  if (ev.type === 'message' && ev.message.type === 'text') {
+    const m = ev.message.text.trim().match(/^(?:เชื่อม|link)\s*(\d{4,8})$/i);
+    if (m) return pair(env, db, ev, uid, m[1]);
+  }
+  if (ev.type === 'follow') {
+    return reply(env, ev.replyToken, [{ type: 'text', text: 'สวัสดีครับ บอทลงบิลร้านโชคชู\nถ้ายังไม่ได้เชื่อม ให้เปิดแอป > ตั้งค่า > LINE แล้วพิมพ์ "เชื่อม" ตามด้วยรหัสที่เห็น เช่น เชื่อม 123456' }]);
+  }
+
+  const line = (await db.get('config/line')) || {};
+  const users = line.users || {};
+  if (!users[uid]) {
+    return reply(env, ev.replyToken, [{ type: 'text', text: 'บัญชีนี้ยังไม่ได้เชื่อมกับร้าน ขอรหัสจากแอป (ตั้งค่า > LINE) แล้วพิมพ์ เชื่อม ตามด้วยรหัส' }]);
+  }
+  const who = users[uid].name || 'LINE';
+
+  if (ev.type === 'postback') return postback(env, db, ev, who);
+  if (ev.type !== 'message') return;
+
+  const msg = ev.message;
+  if (msg.type === 'text') {
+    const t = msg.text.trim();
+    if (/^(ช่วย|help|วิธีใช้)$/i.test(t)) return reply(env, ev.replyToken, [helpText()]);
+    return order(env, db, ev, who, { text: t });
+  }
+  if (msg.type === 'audio' || msg.type === 'image') {
+    const media = await lineContent(env, msg.id);
+    return order(env, db, ev, who, { media, kind: msg.type });
+  }
+  return reply(env, ev.replyToken, [helpText()]);
+}
+
+async function pair(env, db, ev, uid, code) {
+  const line = (await db.get('config/line')) || {};
+  if (!line.pairCode || String(line.pairCode) !== code || (line.pairUntil && Date.now() > line.pairUntil)) {
+    return reply(env, ev.replyToken, [{ type: 'text', text: 'รหัสไม่ถูกหรือหมดอายุ ขอรหัสใหม่ในแอป (ตั้งค่า > LINE)' }]);
+  }
+  let name = 'LINE';
+  try { const p = await lineApi(env, 'GET', '/v2/bot/profile/' + uid); name = p.displayName || name; } catch {}
+  await db.patch('config/line', { users: { ...(line.users || {}), [uid]: { name, at: Date.now() } }, pairCode: '', pairUntil: 0 }, ['users', 'pairCode', 'pairUntil']);
+  return reply(env, ev.replyToken, [{ type: 'text', text: `เชื่อมแล้วครับ คุณ${name}` }, helpText()]);
+}
+
+function helpText() {
+  return { type: 'text', text: 'ส่งออเดอร์มาได้ 3 แบบ:\n• พิมพ์ เช่น เจ๊หนิง อายิ500 2 ลัง น้ำมะขามใหญ่ 1 ลัง\n• กดไมค์ส่งข้อความเสียง พูดแบบเดียวกัน\n• ถ่ายรูปใบสั่งที่เขียนมือ\nบอทจะส่งบิลกลับมาให้ตรวจ กด "ยืนยัน" แล้วบิลจะไปรอพิมพ์ในแอป' };
+}
+
+/* ---------------- reading an order ---------------- */
+async function order(env, db, ev, who, input) {
+  const [cat, line] = await Promise.all([db.get('config/catalog'), db.get('config/line')]);
+  const products = parseCatalog(cat && cat.list);
+  const customers = (cat && cat.customers) || [];
+  const list = input.text ? shortlist(products, input.text) : products;
+  const r = await gemini(env, input, list, customers);
+  const byId = new Map(products.map(p => [p.id, p]));
+  const items = (r.items || []).filter(x => x && (x.id || x.said)).map(x => {
+    const p = x.id && byId.get(String(x.id));
+    return {
+      pid: p ? p.id : null,
+      name: p ? p.name : String(x.said || '?'),
+      raw: String(x.said || ''),
+      qty: +x.qty || 1,
+      unit: String(x.unit || (p && p.unit) || 'ลัง'),
+      price: x.price ? +x.price : '',
+    };
+  });
+  if (!items.length) {
+    return reply(env, ev.replyToken, [{ type: 'text', text: 'อ่านรายการไม่ออก' + (r.heard ? `\nได้ยินว่า: ${r.heard}` : '') + '\nลองพิมพ์หรือพูดใหม่ เช่น เจ๊หนิง อายิ500 2 ลัง' }]);
+  }
+  const id = 'L' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const bill = { customer: String(r.customer || '').trim(), items, by: who, from: 'line', status: 'draft', heard: String(r.heard || ''), at: Date.now() };
+  await db.set('inbox/' + id, bill);
+  return reply(env, ev.replyToken, [billFlex(id, bill, (line && line.shop) || '')]);
+}
+
+async function postback(env, db, ev, who) {
+  const [act, id] = String(ev.postback.data || '').split(':');
+  if (!id) return;
+  const b = await db.get('inbox/' + id);
+  if (!b) return reply(env, ev.replyToken, [{ type: 'text', text: 'ไม่พบบิลนี้แล้ว (อาจพิมพ์หรือยกเลิกไปแล้ว)' }]);
+  if (act === 'ok') {
+    if (b.status !== 'draft') return reply(env, ev.replyToken, [{ type: 'text', text: 'บิลนี้ยืนยันไปแล้ว' }]);
+    await db.patch('inbox/' + id, { status: 'new', okBy: who, okAt: Date.now() }, ['status', 'okBy', 'okAt']);
+    return reply(env, ev.replyToken, [{ type: 'text', text: `ส่งบิล${b.customer ? ' ' + b.customer : ''} ไปรอพิมพ์ในแอปแล้วครับ ✅` }]);
+  }
+  if (act === 'no') {
+    await db.del('inbox/' + id);
+    return reply(env, ev.replyToken, [{ type: 'text', text: 'ยกเลิกบิลแล้ว ส่งออเดอร์ใหม่ได้เลย' }]);
+  }
+}
+
+function billFlex(id, b, shop) {
+  const row = i => ({
+    type: 'box', layout: 'horizontal', spacing: 'sm', contents: [
+      { type: 'text', text: String(i.qty), flex: 1, size: 'sm' },
+      { type: 'text', text: `${i.name} (${i.unit})`, flex: 7, size: 'sm', wrap: true, color: i.pid ? '#111111' : '#C0392B' },
+      { type: 'text', text: i.price === '' ? '-' : Number(i.price).toLocaleString('en-US'), flex: 3, size: 'sm', align: 'end' },
+    ],
+  });
+  const unknown = b.items.filter(i => !i.pid).length;
+  const units = b.items.reduce((a, i) => a + (+i.qty || 0), 0);
+  return {
+    type: 'flex', altText: `บิล ${b.customer || ''} ${b.items.length} รายการ`,
+    contents: {
+      type: 'bubble',
+      body: {
+        type: 'box', layout: 'vertical', spacing: 'sm', contents: [
+          { type: 'text', text: 'บิลเงินสด (ร่าง)', weight: 'bold', size: 'lg' },
+          ...(shop ? [{ type: 'text', text: shop, size: 'xs', color: '#888888' }] : []),
+          { type: 'text', text: 'ลูกค้า: ' + (b.customer || '(ไม่ได้บอก)'), size: 'md', weight: 'bold', wrap: true },
+          { type: 'separator', margin: 'md' },
+          ...b.items.map(row),
+          { type: 'separator', margin: 'md' },
+          { type: 'text', text: `[Total Unit ${units}]`, size: 'sm' },
+          ...(unknown ? [{ type: 'text', text: `สีแดง = ไม่แน่ใจว่าเป็นสินค้าไหน ${unknown} รายการ แก้ในแอปก่อนพิมพ์ได้`, size: 'xs', color: '#C0392B', wrap: true }] : []),
+          ...(b.heard ? [{ type: 'text', text: 'ได้ยินว่า: ' + b.heard, size: 'xs', color: '#888888', wrap: true }] : []),
+        ],
+      },
+      footer: {
+        type: 'box', layout: 'horizontal', spacing: 'md', contents: [
+          { type: 'button', style: 'secondary', action: { type: 'postback', label: 'ยกเลิก', data: 'no:' + id, displayText: 'ยกเลิก' } },
+          { type: 'button', style: 'primary', color: '#1E8E3E', action: { type: 'postback', label: 'ยืนยัน', data: 'ok:' + id, displayText: 'ยืนยัน' } },
+        ],
+      },
+    },
+  };
+}
+
+/* ---------------- product list ---------------- */
+function parseCatalog(s) {
+  return String(s || '').split('\n').filter(Boolean).map(l => {
+    const [id, name, unit, aliases] = l.split('|');
+    return { id, name, unit: unit || '', aliases: aliases ? aliases.split('/').filter(Boolean) : [] };
+  });
+}
+function norm(s) {
+  return String(s || '').toLowerCase().replace(/[๐-๙]/g, d => '๐๑๒๓๔๕๖๗๘๙'.indexOf(d)).replace(/กรัม/g, 'g')
+    .replace(/มิลลิลิตร|มล\.?|ml/g, 'ml').replace(/ลิตร/g, 'l').replace(/กิโลกรัม|กิโล|กก\.?/g, 'kg').replace(/[\s\-_.,()\[\]\/'"]+/g, '');
+}
+function grams(s) { const a = []; for (let i = 0; i < s.length - 1; i++) a.push(s.slice(i, i + 2)); return a.length ? a : [s]; }
+function shortlist(products, text, max = 150) {
+  if (products.length <= max) return products;
+  const T = new Set(grams(norm(text)));
+  return products.map(p => {
+    let best = 0;
+    for (const c of [p.name, ...p.aliases]) { const g = grams(norm(c)); let n = 0; g.forEach(x => { if (T.has(x)) n++; }); best = Math.max(best, n / g.length + n * 0.01); }
+    return [best, p];
+  }).sort((a, b) => b[0] - a[0]).slice(0, max).map(x => x[1]);
+}
+
+/* ---------------- Gemini ---------------- */
+async function gemini(env, input, products, customers) {
+  const cat = products.map(p => `${p.id}|${p.name}|${p.unit}|${p.aliases.join('/')}`).join('\n');
+  const what = input.kind === 'image' ? 'อ่านรูปใบสั่งของที่เขียนด้วยลายมือที่แนบมา (บรรทัดบนสุดมักเป็นชื่อลูกค้า แต่ละบรรทัดคือ ชื่อสินค้า จำนวน หน่วย และอาจมีราคารวมของบรรทัด ถ้ามีขีดฆ่าให้ใช้ตัวเลขใหม่)'
+    : input.kind === 'audio' ? 'ฟังเสียงที่แนบมา ซึ่งเป็นออเดอร์ที่พูดรวบเดียว' : 'อ่านข้อความด้านล่าง ซึ่งเป็นออเดอร์ที่พิมพ์หรือพูดรวบเดียว';
+  const prompt = `คุณช่วยร้านขายส่งของชำในไทยลงบิล ${what} อาจมีชื่อลูกค้าอยู่ต้น เช่น "เจ๊หนิง เอา..." แล้วตามด้วยสินค้า จำนวน หน่วย และอาจมีราคา
+รายการสินค้าของร้าน (id|ชื่อ|หน่วยหลัก|ชื่อเรียกอื่น):
+${cat || '(ยังไม่มี)'}
+
+ลูกค้าที่เคยมี: ${customers.slice(0, 300).join(', ') || '(ยังไม่มี)'}
+หน่วยที่ใช้: ${UNITS.join(', ')}
+${input.text ? `ข้อความ: """${input.text}"""` : ''}
+
+ตอบเป็น JSON:
+- heard: สิ่งที่ได้ยินหรืออ่านได้ทั้งหมดเป็นข้อความ
+- customer: ชื่อลูกค้า ถ้าตรงกับลูกค้าที่เคยมีให้ใช้ชื่อนั้นแบบเดิม ถ้าไม่มีให้เว้นไว้
+- items: แต่ละรายการมี said (คำที่พูดหรือเขียนถึงสินค้านั้น), id (id สินค้าที่ตรงที่สุด ถ้าไม่มั่นใจให้เว้นไว้), qty, unit (เว้นถ้าไม่ได้บอก), price (ราคารวมของบรรทัด เฉพาะถ้ามี)
+ระวัง: ขนาด เช่น 500 กรัม หรือ 1 ลิตร เป็นส่วนของชื่อสินค้า ไม่ใช่จำนวน คำพ้องเสียงที่มักฟังผิด เช่น "ไอ" อาจหมายถึง "อายิ" ให้ดูจากรายการสินค้าประกอบ`;
+  const parts = [{ text: prompt }];
+  if (input.media) {
+    const f = await geminiUpload(env, input.media);
+    parts.push({ fileData: { mimeType: f.mimeType, fileUri: f.uri } });
+  }
+  const schema = {
+    type: 'OBJECT',
+    properties: {
+      heard: { type: 'STRING' }, customer: { type: 'STRING' },
+      items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { said: { type: 'STRING' }, id: { type: 'STRING' }, qty: { type: 'NUMBER' }, unit: { type: 'STRING' }, price: { type: 'NUMBER' } }, required: ['said', 'qty'] } },
+    },
+    required: ['items'],
+  };
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${env.AI_MODEL}:generateContent`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_KEY },
+    body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { responseMimeType: 'application/json', responseSchema: schema, temperature: 0 } }),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error('AI ' + res.status + ' ' + (j.error && j.error.message || ''));
+  const txt = j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts.map(p => p.text || '').join('');
+  return JSON.parse(txt || '{}');
+}
+
+// Upload the LINE file to Gemini as-is (no base64 work in the worker).
+async function geminiUpload(env, media) {
+  const res = await fetch('https://generativelanguage.googleapis.com/upload/v1beta/files?uploadType=media', {
+    method: 'POST',
+    headers: { 'content-type': media.type, 'x-goog-api-key': env.GEMINI_KEY },
+    body: media.body,
+  });
+  const j = await res.json();
+  if (!res.ok || !j.file) throw new Error('อัปไฟล์ไม่สำเร็จ ' + res.status + ' ' + (j.error && j.error.message || ''));
+  let f = j.file;
+  for (let i = 0; f.state === 'PROCESSING' && i < 10; i++) {
+    await new Promise(r => setTimeout(r, 700));
+    f = await (await fetch('https://generativelanguage.googleapis.com/v1beta/' + f.name, { headers: { 'x-goog-api-key': env.GEMINI_KEY } })).json();
+  }
+  return f;
+}
+
+/* ---------------- LINE API ---------------- */
+async function validSignature(body, sig, secret) {
+  if (!secret || !sig) return false;
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body)));
+  let s = ''; for (const b of mac) s += String.fromCharCode(b);
+  return btoa(s) === sig;
+}
+async function lineApi(env, method, path, body) {
+  const res = await fetch('https://api.line.me' + path, {
+    method, headers: { authorization: 'Bearer ' + env.LINE_TOKEN, ...(body ? { 'content-type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) throw new Error('LINE ' + res.status + ' ' + (await res.text()).slice(0, 200));
+  const t = await res.text(); return t ? JSON.parse(t) : {};
+}
+function reply(env, token, messages) { return lineApi(env, 'POST', '/v2/bot/message/reply', { replyToken: token, messages }); }
+async function lineContent(env, id) {
+  const res = await fetch(`https://api-data.line.me/v2/bot/message/${id}/content`, { headers: { authorization: 'Bearer ' + env.LINE_TOKEN } });
+  if (!res.ok) throw new Error('โหลดไฟล์จาก LINE ไม่ได้ ' + res.status);
+  let type = (res.headers.get('content-type') || 'application/octet-stream').split(';')[0];
+  if (type === 'audio/x-m4a' || type === 'audio/m4a') type = 'audio/mp4';
+  return { type, body: await res.arrayBuffer() };
+}
+
+/* ---------------- Firestore (REST, signed in as the bot user) ---------------- */
+let tok = null;
+async function idToken(env) {
+  if (tok && tok.exp > Date.now() + 60000) return tok.id;
+  const res = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + env.FIREBASE_API_KEY, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: env.BOT_EMAIL, password: env.BOT_PASSWORD, returnSecureToken: true }),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error('บอทล็อกอินฐานข้อมูลไม่ได้ ' + (j.error && j.error.message || res.status));
+  tok = { id: j.idToken, exp: Date.now() + (+j.expiresIn || 3600) * 1000 };
+  return tok.id;
+}
+function fs(env) {
+  const base = `https://firestore.googleapis.com/v1/projects/${env.PROJECT_ID}/databases/(default)/documents/`;
+  const call = async (method, path, body, qs = '') => {
+    const res = await fetch(base + path + qs, {
+      method, headers: { authorization: 'Bearer ' + (await idToken(env)), 'content-type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (res.status === 404 && method === 'GET') return null;
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error('ฐานข้อมูล ' + res.status + ' ' + (j.error && j.error.message || ''));
+    return j;
+  };
+  return {
+    async get(path) { const d = await call('GET', path); return d ? fromFields(d.fields || {}) : null; },
+    set(path, obj) { return call('PATCH', path, { fields: toFields(obj) }); },
+    patch(path, obj, keys) { return call('PATCH', path, { fields: toFields(obj) }, '?' + keys.map(k => 'updateMask.fieldPaths=' + encodeURIComponent(k)).join('&')); },
+    del(path) { return call('DELETE', path); },
+  };
+}
+function toVal(v) {
+  if (v === null || v === undefined) return { nullValue: null };
+  if (typeof v === 'boolean') return { booleanValue: v };
+  if (typeof v === 'number') return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
+  if (typeof v === 'string') return { stringValue: v };
+  if (Array.isArray(v)) return { arrayValue: { values: v.map(toVal) } };
+  return { mapValue: { fields: toFields(v) } };
+}
+function toFields(o) { const f = {}; for (const [k, v] of Object.entries(o)) f[k] = toVal(v); return f; }
+function fromVal(v) {
+  if ('stringValue' in v) return v.stringValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return v.doubleValue;
+  if ('booleanValue' in v) return v.booleanValue;
+  if ('nullValue' in v) return null;
+  if ('timestampValue' in v) return Date.parse(v.timestampValue);
+  if ('arrayValue' in v) return (v.arrayValue.values || []).map(fromVal);
+  if ('mapValue' in v) return fromFields(v.mapValue.fields || {});
+  return null;
+}
+function fromFields(f) { const o = {}; for (const [k, v] of Object.entries(f)) o[k] = fromVal(v); return o; }

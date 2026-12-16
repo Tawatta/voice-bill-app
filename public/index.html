@@ -87,6 +87,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 6px;
 .login{position:fixed;inset:0;background:var(--g);display:grid;place-items:center;padding:16px;z-index:20}.login[hidden]{display:none}
 .login form{background:var(--bg);width:min(100%,380px);display:grid;gap:14px;padding:24px}.login h1{margin:0;font-size:30px;color:var(--gd)}
 #printArea{display:none}
+.inbox{border:2px solid var(--g);border-radius:14px;padding:6px 12px 12px;margin-bottom:14px;background:#f2fbf4}.inbox h2{margin:6px 0}
 .printhelp{position:fixed;left:12px;right:12px;bottom:16px;z-index:50;background:#fff;border:2px solid #222;border-radius:14px;padding:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;box-shadow:0 6px 24px #0003}.printhelp a{background:var(--g);color:#fff;font-weight:600;padding:10px 16px;border-radius:10px;text-decoration:none}
 @media print{@page{size:80mm auto;margin:0}body>*{display:none!important}#printArea{display:block!important;width:72mm;padding:3mm 4mm 8mm;font:13px/1.45 Sarabun,Tahoma,sans-serif;color:#000;background:#fff}#printArea hr{border-top-color:#000}}
 </style>
@@ -109,6 +110,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 6px;
 </header>
 <main class="wrap">
   <section class="view on" id="v-bill">
+    <div class="bills inbox" id="inbox" hidden></div>
     <div class="grid">
       <div>
         <div class="row2">
@@ -208,6 +210,13 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 6px;
         <button class="pri" id="mAdd" style="align-self:end">เพิ่มผู้ใช้</button>
       </div>
       <div class="bills" id="mList" style="max-width:640px"></div>
+    </div>
+    <div id="lineBox" hidden>
+      <h2>LINE</h2>
+      <p class="small">ให้คนในร้านสั่งบิลผ่านแชท LINE ของร้าน (พิมพ์ ส่งเสียง หรือถ่ายรูปใบสั่ง) กด "สร้างรหัสเชื่อม" แล้วให้คนนั้นพิมพ์รหัสในแชทบอท</p>
+      <div class="acts"><button class="pri" id="linePair">สร้างรหัสเชื่อม LINE</button></div>
+      <p id="lineCode"></p>
+      <div class="bills" id="lineUsers" style="max-width:640px"></div>
     </div>
   </section>
 </main>

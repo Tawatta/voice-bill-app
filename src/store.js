@@ -3,7 +3,7 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from 'firebase/auth';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
-  collection, doc, setDoc, deleteDoc, onSnapshot, query, where, orderBy, limit, getDocs, getDoc, runTransaction, writeBatch,
+  collection, doc, setDoc, deleteDoc, onSnapshot, query, where, orderBy, limit, getDocs, getDoc, runTransaction, writeBatch, updateDoc, deleteField,
 } from 'firebase/firestore';
 import { firebaseConfig, LOGIN_DOMAIN } from './config.js';
 
@@ -117,6 +117,20 @@ function firebaseStore() {
       } catch { return suggest; }
     },
     onCounter(cb) { watch(doc(db, 'config', 'counter'), s => cb(s.exists() ? +s.data().next || 1 : null)); },
+    /* ---- LINE bot ---- */
+    onInbox(cb) { watch(query(collection(db, 'inbox'), where('status', '==', 'new')), s => cb(s.docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => (a.okAt || 0) - (b.okAt || 0)))); },
+    deleteInbox(id) { return deleteDoc(doc(db, 'inbox', id)); },
+    onLine(cb) { watch(doc(db, 'config', 'line'), s => cb(s.exists() ? s.data() : {})); },
+    saveLine(o) { return setDoc(doc(db, 'config', 'line'), o, { merge: true }); },
+    removeLineUser(uid) { return updateDoc(doc(db, 'config', 'line'), { ['users.' + uid]: deleteField() }); },
+    // Compact product list (one document) that the LINE bot reads instead of 800+ product documents.
+    async syncCatalog(list, customers) {
+      const ref = doc(db, 'config', 'catalog');
+      const old = await getDoc(ref).catch(() => null);
+      const d = old && old.exists() ? old.data() : {};
+      if (d.list === list && (d.customers || []).join('|') === customers.join('|')) return;
+      await setDoc(ref, { list, customers, at: Date.now() });
+    },
   };
 }
 

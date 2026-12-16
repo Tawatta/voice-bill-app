@@ -176,7 +176,7 @@ $('#addRow').onclick=()=>{items.push({id:uid(),raw:'',pid:null,name:'',qty:1,uni
 $('#clearTxt').onclick=()=>{$('#txt').value=''};
 ['#cust','#docno'].forEach(s=>$(s).addEventListener('input',renderPaper));
 $('#newBill').onclick=()=>{if(items.length&&!editingBill&&!$('#newBill').dataset.sure){$('#newBill').dataset.sure=1;$('#newBill').textContent='กดอีกครั้งเพื่อล้าง';setTimeout(()=>{delete $('#newBill').dataset.sure;$('#newBill').textContent='บิลใหม่'},3000);return}
-  delete $('#newBill').dataset.sure;$('#newBill').textContent='บิลใหม่';items=[];editingBill=null;$('#cust').value='';$('#docno').value=settings.nextDoc;renderItems()};
+  delete $('#newBill').dataset.sure;$('#newBill').textContent='บิลใหม่';items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;renderItems()};
 $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(receiptText(current()));toast('คัดลอกแล้ว วางในไลน์ได้เลย')}catch{toast('คัดลอกไม่ได้ในเครื่องนี้')}};
 $('#print').onclick=async()=>{
   if(!items.length){toast('ยังไม่มีรายการ');return}
@@ -186,6 +186,7 @@ $('#print').onclick=async()=>{
   b.by=store.user()?.name||'';
   $('#printArea').innerHTML=receipt(b);
   saveBill(b);savePrices(b);editingBill=b;
+  if(fromInbox&&store.deleteInbox){store.deleteInbox(fromInbox).catch(()=>{});fromInbox=null}
   doPrint(b)};
 /* Print: normally opens the phone/PC print window. If no print window shows up (some phones, apps opened from the home-screen icon),
    offer a receipt page that opens in the browser, which can print from there. */
@@ -370,13 +371,36 @@ function startData(){
   initAI();setHint();
   store.onProducts(list=>{const focused=document.activeElement&&document.activeElement.closest('#pBody');
     products=list.map(p=>({...p,aliases:[...(p.aliases||[])]}));sortProducts();if(!focused)renderProducts();refreshDatalist();
-    status((cloud?'ข้อมูลเชื่อมกันทุกเครื่อง':'โหมดทดลอง: ข้อมูลอยู่ในเครื่องนี้เท่านั้น')+` · สินค้า ${products.length} รายการ`)});
+    syncCatalog();status((cloud?'ข้อมูลเชื่อมกันทุกเครื่อง':'โหมดทดลอง: ข้อมูลอยู่ในเครื่องนี้เท่านั้น')+` · สินค้า ${products.length} รายการ`)});
   store.onSettings(s=>{if(s){const keep=settings.nextDoc;settings={...DEF_SET,...s};if(keep>settings.nextDoc)settings.nextDoc=keep}fillSettings();renderPaper()});
   store.onCounter&&store.onCounter(n=>{if(n&&n>settings.nextDoc){settings.nextDoc=n;if(!editingBill&&!items.length)$('#docno').value=n}});
   store.onPrices(o=>{prices=o||{};refreshCust();if(items.length)renderItems()});
   store.onRecentBills(list=>{bills=list;renderBills()});
   if(store.onMembers){$('#userBox').hidden=false;store.onMembers(list=>{members=list;renderMembers()})}
+  if(store.onInbox){$('#lineBox').hidden=false;store.onInbox(list=>{inbox=list;renderInbox()});store.onLine(o=>{lineCfg=o||{};renderLine()})}
 }
+/* ---------- LINE bot: bills sent from LINE wait here ---------- */
+let inbox=[],lineCfg={},fromInbox=null,catTimer=null;
+function syncCatalog(){if(!store.syncCatalog)return;clearTimeout(catTimer);catTimer=setTimeout(()=>{
+  const list=products.map(p=>[p.id,p.name,p.unit||'',(p.aliases||[]).join('/')].map(x=>String(x).replace(/[|\n]/g,' ')).join('|')).join('\n');
+  store.syncCatalog(list,knownCustomers().slice(0,500)).catch(e=>console.warn('catalog',e))},4000)}
+function renderInbox(){const box=$('#inbox');box.hidden=!inbox.length;
+  box.innerHTML=`<h2>บิลจาก LINE รอพิมพ์ (${inbox.length})</h2>`+inbox.map(b=>`<div class="b" data-id="${esc(b.id)}"><div><b>${esc(b.customer||'(ไม่มีชื่อลูกค้า)')}</b> <span class="small">${b.items.length} รายการ · ส่งโดย ${esc(b.okBy||b.by||'')} · ${new Date(b.okAt||b.at).toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit'})}</span></div><div><button class="pri ib-open">เปิด</button> <button class="ib-del">ลบ</button></div></div>`).join('')}
+$('#inbox').addEventListener('click',async e=>{const row=e.target.closest('.b');if(!row)return;const b=inbox.find(x=>x.id===row.dataset.id);if(!b)return;
+  if(e.target.classList.contains('ib-del')){if(!e.target.dataset.sure){e.target.dataset.sure=1;e.target.textContent='ยืนยันลบ';return}store.deleteInbox(b.id).catch(()=>toast('ลบไม่สำเร็จ'));return}
+  if(e.target.classList.contains('ib-open')){
+    if(items.length&&!editingBill&&fromInbox!==b.id&&!e.target.dataset.sure){e.target.dataset.sure=1;e.target.textContent='มีบิลค้างอยู่ กดอีกครั้งเพื่อแทนที่';return}
+    items=b.items.map(i=>({id:uid(),raw:i.raw||i.name,pid:i.pid||null,name:i.name,qty:i.qty,unit:i.unit||'ลัง',price:i.price===undefined?'':i.price,sure:i.pid?.9:0}));
+    editingBill=null;fromInbox=b.id;$('#cust').value=b.customer||'';$('#docno').value=settings.nextDoc;$('#cust').dispatchEvent(new Event('change'));renderItems();
+    toast('เปิดบิลจาก LINE แล้ว ตรวจแล้วกดพิมพ์บิล',3500);$('#items').scrollIntoView({behavior:'smooth'})}});
+function renderLine(){const u=lineCfg.users||{};const ids=Object.keys(u);
+  const live=lineCfg.pairCode&&lineCfg.pairUntil>Date.now();
+  $('#lineCode').innerHTML=live?`ส่งข้อความนี้ในแชท LINE ของบอท: <b style="font-size:22px">เชื่อม ${esc(lineCfg.pairCode)}</b> <span class="small">(ใช้ได้ 15 นาที)</span>`:'';
+  $('#lineUsers').innerHTML=ids.length?ids.map(k=>`<div class="b" data-k="${esc(k)}"><div><b>${esc(u[k].name||'LINE')}</b></div><button class="l-del">เอาออก</button></div>`).join(''):'<p class="small">ยังไม่มีใครเชื่อม LINE</p>'}
+$('#linePair').onclick=async()=>{const code=String(Math.floor(100000+Math.random()*900000));
+  await store.saveLine({pairCode:code,pairUntil:Date.now()+15*60000}).then(()=>toast('สร้างรหัสแล้ว')).catch(()=>toast('สร้างรหัสไม่สำเร็จ'))};
+$('#lineUsers').addEventListener('click',e=>{if(!e.target.classList.contains('l-del'))return;const b=e.target;if(!b.dataset.sure){b.dataset.sure=1;b.textContent='ยืนยันเอาออก';return}
+  store.removeLineUser(b.closest('.b').dataset.k).then(()=>toast('เอาออกแล้ว')).catch(()=>toast('เอาออกไม่สำเร็จ'))});
 /* ---------- users ---------- */
 let members=[];
 function renderMembers(){const me=store.myUid&&store.myUid();
