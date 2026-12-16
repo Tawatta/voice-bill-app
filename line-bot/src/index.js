@@ -84,18 +84,34 @@ function helpText() {
 
 /* ---------------- reading an order ---------------- */
 async function order(env, db, ev, who, input) {
+  const uid = ev.source.userId;
   const [cat, line] = await Promise.all([db.get('config/catalog'), db.get('config/line')]);
   const products = parseCatalog(cat && cat.list);
   const customers = (cat && cat.customers) || [];
+  const byId = new Map(products.map(p => [p.id, p]));
   // Step 1: photos and voice become plain text first, so step 2 always reads the same kind of input.
   let text = input.text || '', heard = '';
   if (input.media) {
     heard = text = (await transcribe(env, input)).trim();
     if (!text) return reply(env, ev.replyToken, [{ type: 'text', text: input.kind === 'image' ? 'อ่านตัวหนังสือในรูปไม่ออก ลองถ่ายใหม่ให้ชัด ตรง ไม่เอียง หรือพิมพ์/พูดมาแทนได้' : 'ฟังเสียงไม่ออก ลองพูดใหม่ใกล้ๆ ไมค์ หรือพิมพ์มาแทนได้' }]);
   }
-  // Step 2: match the text against the shop's products.
-  const r = await gemini(env, { text, kind: input.kind }, shortlist(products, text), customers);
-  const byId = new Map(products.map(p => [p.id, p]));
+  // A typed or spoken message right after a draft may be a correction of that draft ("อายิ500ไม่ใช่1000").
+  let draft = null, draftId = null;
+  if (input.kind !== 'image') {
+    const last = await db.get('lineLast/' + uid).catch(() => null);
+    if (last && last.id && Date.now() - (+last.at || 0) < 60 * 60 * 1000) {
+      const d = await db.get('inbox/' + last.id).catch(() => null);
+      if (d && d.status === 'draft') { draft = d; draftId = last.id; }
+    }
+  }
+  // Step 2: match the text against the shop's products (the draft's products always included).
+  let list = shortlist(products, text + (draft ? ' ' + draft.items.map(i => i.raw + ' ' + i.name).join(' ') : ''));
+  if (draft) {
+    const have = new Set(list.map(p => p.id));
+    draft.items.forEach(i => { const p = i.pid && byId.get(i.pid); if (p && !have.has(p.id)) list.push(p); });
+  }
+  const r = await gemini(env, { text, kind: input.kind }, list, customers, draft);
+  const isEdit = !!draft && r.mode === 'edit';
   const items = (r.items || []).filter(x => x && (x.id || x.said)).map(x => {
     const p = x.id && byId.get(String(x.id));
     return {
@@ -112,10 +128,46 @@ async function order(env, db, ev, who, input) {
   if (!items.length) {
     return reply(env, ev.replyToken, [{ type: 'text', text: 'อ่านรายการไม่ออก' + (heard ? `\nอ่าน/ได้ยินว่า: ${short(heard)}` : '') + '\nลองพิมพ์หรือพูดใหม่ เช่น เจ๊หนิง อายิ500 2 ลัง' }]);
   }
+  const msgs = [];
+  if (isEdit) {
+    // Remember corrections: the words they wrote now mean the product they corrected it to.
+    const learned = await learnAliases(db, cat, products, draft.items, items).catch(e => { console.log('learn', e); return []; });
+    if (learned.length) msgs.push({ type: 'text', text: 'จำแล้ว: ' + learned.map(x => `"${x.raw}" = ${x.name}`).join(', ') + '\nครั้งหน้าจะเลือกให้ถูกเอง' });
+    await db.del('inbox/' + draftId).catch(() => {});
+  }
   const id = 'L' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  const bill = { customer: String(r.customer || '').trim(), items, by: who, from: 'line', status: 'draft', heard: input.kind === 'audio' ? short(heard) : '', at: Date.now() };
+  const customer = String(r.customer || '').trim() || (isEdit ? draft.customer || '' : '');
+  const bill = { customer, items, by: who, uid, from: 'line', status: 'draft', heard: input.kind === 'audio' ? short(heard) : '', at: Date.now() };
   await db.set('inbox/' + id, bill);
-  return reply(env, ev.replyToken, [billFlex(id, bill, (line && line.shop) || '')]);
+  await db.set('lineLast/' + uid, { id, at: Date.now() }).catch(() => {});
+  msgs.unshift(billFlex(id, bill, (line && line.shop) || '', isEdit));
+  return reply(env, ev.replyToken, msgs);
+}
+
+async function learnAliases(db, cat, products, before, after) {
+  const byId = new Map(products.map(p => [p.id, p]));
+  const out = [];
+  for (const n of after) {
+    if (!n.pid || !n.raw) continue;
+    const o = before.find(b => b.raw && norm(b.raw) === norm(n.raw));
+    if (!o || o.pid === n.pid) continue;
+    const p = byId.get(n.pid);
+    if (!p || norm(p.name) === norm(n.raw) || p.aliases.some(a => norm(a) === norm(n.raw))) continue;
+    const alias = n.raw.replace(/[|\n/]/g, ' ').trim();
+    if (!alias || alias.length > 40) continue;
+    await db.arrayAdd('products/' + p.id, 'aliases', alias);
+    p.aliases.push(alias);
+    // the bad match should not keep the alias either
+    const bad = o.pid && byId.get(o.pid);
+    if (bad) { const i = bad.aliases.findIndex(a => norm(a) === norm(alias)); if (i >= 0) { bad.aliases.splice(i, 1); await db.arrayRemove('products/' + bad.id, 'aliases', alias).catch(() => {}); } }
+    out.push({ raw: alias, name: p.name });
+  }
+  if (out.length && cat) {
+    // keep the bot's copy of the product list in step until the app rewrites it
+    const list = products.map(p => [p.id, p.name, p.unit || '', p.aliases.join('/')].join('|')).join('\n');
+    await db.patch('config/catalog', { list }, ['list']);
+  }
+  return out;
 }
 
 async function postback(env, db, ev, who) {
@@ -142,7 +194,7 @@ async function postback(env, db, ev, who) {
   }
 }
 
-function billFlex(id, b, shop) {
+function billFlex(id, b, shop, edited) {
   const row = i => ({
     type: 'box', layout: 'horizontal', spacing: 'sm', contents: [
       { type: 'text', text: String(i.qty), flex: 1, size: 'sm' },
@@ -158,7 +210,7 @@ function billFlex(id, b, shop) {
       type: 'bubble',
       body: {
         type: 'box', layout: 'vertical', spacing: 'sm', contents: [
-          { type: 'text', text: 'บิลเงินสด (ร่าง)', weight: 'bold', size: 'lg' },
+          { type: 'text', text: edited ? 'บิลเงินสด (ร่าง แก้แล้ว)' : 'บิลเงินสด (ร่าง)', weight: 'bold', size: 'lg' },
           ...(shop ? [{ type: 'text', text: shop, size: 'xs', color: '#888888' }] : []),
           { type: 'text', text: 'ลูกค้า: ' + (b.customer || '(ไม่ได้บอก)'), size: 'md', weight: 'bold', wrap: true },
           { type: 'separator', margin: 'md' },
@@ -166,6 +218,7 @@ function billFlex(id, b, shop) {
           { type: 'separator', margin: 'md' },
           { type: 'text', text: `[Total Unit ${units}]`, size: 'sm' },
           ...(unknown ? [{ type: 'text', text: `สีแดง = ไม่แน่ใจว่าเป็นสินค้าไหน ${unknown} รายการ แก้ในแอปก่อนพิมพ์ได้`, size: 'xs', color: '#C0392B', wrap: true }] : []),
+          { type: 'text', text: 'ผิดตรงไหน พิมพ์หรือพูดแก้ได้เลย เช่น "อายิ500 ไม่ใช่ 1000" "เพิ่มน้ำปลา 2 ลัง"', size: 'xs', color: '#888888', wrap: true, margin: 'md' },
           ...(b.heard ? [{ type: 'text', text: 'ได้ยินว่า: ' + b.heard, size: 'xs', color: '#888888', wrap: true }] : []),
         ],
       },
@@ -362,11 +415,11 @@ async function transcribe(env, input) {
 }
 
 // Step 2: turn the order text into {customer, items} using the shop's product list.
-async function gemini(env, input, products, customers) {
+async function gemini(env, input, products, customers, draft) {
   const cat = products.map(p => `${p.id}|${p.name}|${p.unit}|${p.aliases.join('/')}`).join('\n');
   const what = input.kind === 'image' ? 'ข้อความด้านล่างคัดลอกมาจากรูปใบสั่งของหรือบิล'
     : input.kind === 'audio' ? 'ข้อความด้านล่างถอดมาจากเสียงพูดสั่งของรวบเดียว (อาจสะกดผิดตามเสียง)' : 'ข้อความด้านล่างเป็นออเดอร์ที่พิมพ์มา';
-  const prompt = `คุณช่วยร้านขายส่งของชำในไทยลงบิล ${what} อาจมีชื่อลูกค้าอยู่ต้น เช่น "เจ๊หนิง เอา..." แล้วตามด้วยสินค้า จำนวน หน่วย และอาจมีราคา
+  let prompt = `คุณช่วยร้านขายส่งของชำในไทยลงบิล ${what} อาจมีชื่อลูกค้าอยู่ต้น เช่น "เจ๊หนิง เอา..." แล้วตามด้วยสินค้า จำนวน หน่วย และอาจมีราคา
 รายการสินค้าของร้าน (id|ชื่อ|หน่วยหลัก|ชื่อเรียกอื่น):
 ${cat || '(ยังไม่มี)'}
 
@@ -384,10 +437,20 @@ ${input.text}
   said (คำที่พูดหรือเขียนถึงสินค้านั้น), id (id สินค้าที่ตรงที่สุดจากรายการ ถ้าไม่มั่นใจให้เป็น ""), qty (จำนวน), unit (หน่วย ถ้าไม่ได้บอกให้เป็น ""),
   each (ราคาต่อหน่วย เช่น "@800" "ลังละ 800" หรือตัวเลขเดี่ยวๆ ท้ายบรรทัดที่ไม่ได้บอกว่าเป็นยอดรวม ถ้าไม่มีให้เป็น 0),
   total (ยอดรวมของบรรทัด เฉพาะที่เขียนไว้ชัดว่าเป็นยอดรวม เช่น "=2400" หรือคอลัมน์ขวาของบิลที่พิมพ์ ถ้าไม่มีให้เป็น 0 ไม่ต้องคำนวณเอง)
-ระวัง: ขนาด เช่น 500 กรัม หรือ 1 ลิตร เป็นส่วนของชื่อสินค้า ไม่ใช่จำนวน คำพ้องเสียงที่มักฟังผิด เช่น "ไอ" อาจหมายถึง "อายิ" ให้ดูจากรายการสินค้าประกอบ`;
+ระวัง: ขนาด เช่น 500 กรัม หรือ 1 ลิตร เป็นส่วนของชื่อสินค้า ไม่ใช่จำนวน และขนาดที่สั่งต้องตรงกับขนาดในชื่อสินค้า (สั่ง 500 ห้ามเลือกสินค้า 1000g) "ชูรส" = ผงชูรส (อายิโนะโมะโต๊ะ/อายิ) คำพ้องเสียงที่มักฟังผิด เช่น "ไอ" อาจหมายถึง "อายิ" ให้ดูจากรายการสินค้าประกอบ`;
+  if (draft) prompt += `
+
+สำคัญ: เพิ่งส่งบิลร่างนี้ให้ลูกค้าดู
+ลูกค้า: ${draft.customer || '(ว่าง)'}
+รายการ (said|id|ชื่อ|qty|unit|each|total):
+${draft.items.map(i => [i.raw, i.pid || '', i.name, i.qty, i.unit, i.each || 0, (i.each ? 0 : i.price) || 0].join('|')).join('\n')}
+ข้อความออเดอร์ข้างบนอาจเป็นการแก้บิลร่างนี้ (เช่น "อายิ500ไม่ใช่1000" "เพิ่มน้ำปลา 2 ลัง" "ลบมาม่า" "น้ำมัน 3 ลัง" "ลูกค้าชื่อเจ๊หนิง" "ราคา 800") หรือเป็นออเดอร์ใหม่ของลูกค้าอีกคน
+- mode: "edit" ถ้าเป็นการแก้ แล้วตอบ customer และ items เป็นบิลทั้งใบหลังแก้ รายการที่ไม่ได้พูดถึงให้คงไว้เหมือนเดิมทุกช่อง (said เดิม id เดิม) รายการที่แก้ให้คง said เดิมไว้ แล้วเปลี่ยนเฉพาะช่องที่บอก
+- mode: "new" ถ้าเป็นออเดอร์ใหม่ (มีรายการสินค้าหลายอย่างหรือชื่อลูกค้าใหม่) แล้วตอบเฉพาะออเดอร์ใหม่`;
   const schema = {
     type: 'OBJECT',
     properties: {
+      mode: { type: 'STRING', enum: ['edit', 'new'] },
       customer: { type: 'STRING' },
       items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { said: { type: 'STRING' }, id: { type: 'STRING' }, qty: { type: 'NUMBER' }, unit: { type: 'STRING' }, each: { type: 'NUMBER' }, total: { type: 'NUMBER' } }, required: ['said', 'id', 'qty', 'unit', 'each', 'total'] } },
     },
@@ -464,11 +527,21 @@ function fs(env) {
     if (!res.ok) throw new Error('ฐานข้อมูล ' + res.status + ' ' + (j.error && j.error.message || ''));
     return j;
   };
+  const xf = async (path, field, op, v) => {
+    const root = `projects/${env.PROJECT_ID}/databases/(default)/documents`;
+    const res = await fetch(`https://firestore.googleapis.com/v1/${root}:commit`, {
+      method: 'POST', headers: { authorization: 'Bearer ' + (await idToken(env)), 'content-type': 'application/json' },
+      body: JSON.stringify({ writes: [{ transform: { document: `${root}/${path}`, fieldTransforms: [{ fieldPath: field, [op]: { values: [toVal(v)] } }] }, currentDocument: { exists: true } }] }),
+    });
+    if (!res.ok) throw new Error('ฐานข้อมูล ' + res.status);
+  };
   return {
     async get(path) { const d = await call('GET', path); return d ? fromFields(d.fields || {}) : null; },
     set(path, obj) { return call('PATCH', path, { fields: toFields(obj) }); },
     patch(path, obj, keys) { return call('PATCH', path, { fields: toFields(obj) }, '?' + keys.map(k => 'updateMask.fieldPaths=' + encodeURIComponent(k)).join('&')); },
     del(path) { return call('DELETE', path); },
+    arrayAdd(path, field, v) { return xf(path, field, 'appendMissingElements', v); },
+    arrayRemove(path, field, v) { return xf(path, field, 'removeAllFromArray', v); },
   };
 }
 function toVal(v) {
