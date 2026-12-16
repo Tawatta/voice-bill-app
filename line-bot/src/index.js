@@ -660,7 +660,7 @@ async function typhoonOCR(env, media) {
 }
 
 async function transcribe(env, input) {
-  if (input.kind === 'image' && env.TYPHOON_KEY) {
+  if (input.kind === 'image' && env.TYPHOON_KEY && env.USE_TYPHOON === '1') { // off: misread handwritten slips in the first real test (2026-12-16)
     try {
       const t = await typhoonOCR(env, input.media);
       if (t.length > 5) { input.ocr = 'typhoon'; return t; }
