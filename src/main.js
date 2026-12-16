@@ -152,11 +152,17 @@ function aiItems(r){
     const it=toItem({raw:String(x.said||'').trim()||'?',qty:+x.qty||1,unit:x.unit?unitOf(String(x.unit)):'',price:x.price==null||x.price===''||!(+x.price)?'':+x.price},ok?String(x.id):null);
     if(ok)it.sure=.9;return it})}
 function knownCustomers(){return [...new Set([...Object.values(prices).map(p=>p.customer),...bills.map(b=>b.customer)].filter(Boolean))]}
+/* For typed/heard text, send the AI only the products that look like the words (smaller request = faster answer). */
+function shortlist(text,max=150){
+  if(products.length<=max)return products;
+  const T=new Set(grams(norm(text)));
+  const sc=products.map(p=>{let best=0;for(const c of [p.name,...(p.aliases||[])]){const g=grams(norm(c));let n=0;g.forEach(x=>{if(T.has(x))n++});best=Math.max(best,n/g.length+n*0.01)}return [best,p]});
+  sc.sort((a,b)=>b[0]-a[0]);return sc.slice(0,max).map(x=>x[1])}
 async function parseNow(audio){
   const text=$('#txt').value.trim();if(!text&&!audio){toast('ยังไม่มีข้อความ');return}
   const btn=$('#go');btn.disabled=true;btn.textContent='AI กำลังอ่าน…';$('#mic').disabled=true;
   let got=null,cust='';
-  if(aiReady()){try{const r=await readOrder({text,audio,products,customers:knownCustomers(),units:UNITS});
+  if(aiReady()){try{const r=await readOrder({text,audio,products:audio?products:shortlist(text),customers:knownCustomers(),units:UNITS});
       got=aiItems(r);cust=String(r.customer||'').trim();if(audio&&r.heard)$('#txt').value=String(r.heard)}
     catch(e){console.error(e);toast('AI อ่านไม่สำเร็จ ('+String(e&&e.message||e).slice(0,80)+') ใช้วิธีอ่านแบบเดิมแทน',6000);got=null}}
   if(!got){const t=$('#txt').value.trim();got=t?localParse(t).map(x=>toItem(x)):[]}
@@ -193,18 +199,31 @@ async function aiMic(){
   if(recording){const r=recording;recording=null;setMic(false);$('#micHint').textContent='AI กำลังอ่าน…';let wav=null;try{wav=await r.stop()}catch(e){console.error(e);setHint();toast('อัดเสียงไม่สำเร็จ: '+(e&&e.message||e),6000);return}setHint();parseNow(wav);return}
   try{recording=await startRecording();setMic(true);$('#micHint').textContent='กำลังฟัง… พูดชื่อลูกค้าและรายการได้เลย พูดจบแล้วกดไมค์อีกครั้ง'}
   catch(e){console.error(e);recording=null;setMic(false);toast('เปิดไมค์ไม่ได้ ไปอนุญาตไมค์ในตั้งค่าเบราว์เซอร์ ('+(e&&e.name||e)+')',6000)}}
-function setHint(){$('#micHint').textContent=aiReady()?'กดไมค์แล้วพูดรวบเดียว เช่น "เจ๊หนิง เอาอายิ 500 กรัม 2 ลัง น้ำมะขาม 1 ลัง" พูดจบกดไมค์อีกครั้ง AI จะลงบิลให้ตรวจ':(SR?'กดไมค์สีเขียวแล้วพูด ชื่อสินค้า จำนวน หน่วย':'แตะช่องข้อความ แล้วกดไมค์บนคีย์บอร์ดเพื่อพูด จากนั้นกด "ลงบิล"')}
+function setHint(){$('#micHint').textContent=aiReady()?'กดไมค์แล้วพูดรวบเดียว เช่น "เจ๊หนิง เอาอายิ 500 กรัม 2 ลัง น้ำมะขาม 1 ลัง" คำที่พูดจะขึ้นในช่อง พูดจบกดไมค์อีกครั้ง AI จะลงบิลให้ตรวจ':(SR?'กดไมค์สีเขียวแล้วพูด ชื่อสินค้า จำนวน หน่วย':'แตะช่องข้อความ แล้วกดไมค์บนคีย์บอร์ดเพื่อพูด จากนั้นกด "ลงบิล"')}
+/* Mic: with live speech-to-text the words appear in the box while speaking; when speaking stops the AI reads the text.
+   Without live speech-to-text (or if it fails) the voice is recorded and the AI listens to the audio. */
+let srAI=false,srGot=false,srStopAsked=false;
 $('#mic').onclick=()=>{
-  if(aiReady()&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia){aiMic();return}
-  if(!SR){$('#txt').focus();toast('เครื่องนี้ใช้ไมค์ในแอปไม่ได้ กดไมค์บนคีย์บอร์ดแล้วพูดแทน',4200);return}
-  if(listening){rec&&rec.stop();return}
+  if(listening&&rec){srStopAsked=true;rec.stop();return}
+  if(recording){aiMic();return}
+  if(!SR){if(aiReady()&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia){aiMic();return}
+    $('#txt').focus();toast('เครื่องนี้ใช้ไมค์ในแอปไม่ได้ กดไมค์บนคีย์บอร์ดแล้วพูดแทน',4200);return}
   rec=new SR();rec.lang='th-TH';rec.continuous=true;rec.interimResults=true;
-  base=$('#txt').value;
+  base=$('#txt').value;srAI=aiReady();srGot=false;srStopAsked=false;let failed='';
+  $('#micHint').textContent=srAI?'กำลังฟัง… คำที่พูดจะขึ้นในช่องด้านล่าง พูดจบกดไมค์อีกครั้ง (หรือหยุดพูดสักครู่)':'กำลังฟัง…';
   rec.onresult=e=>{let fin='',part='';for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i];if(r.isFinal)fin+=r[0].transcript;else part+=r[0].transcript}
-    if(fin)base=joinTxt(base,fin.trim());$('#txt').value=part?joinTxt(base,part.trim()):base};
-  rec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed')toast('ไม่ได้รับอนุญาตใช้ไมค์ ไปเปิดสิทธิ์ไมค์ในตั้งค่าเบราว์เซอร์',4200);else if(e.error!=='no-speech'&&e.error!=='aborted')toast('ไมค์มีปัญหา: '+e.error)};
-  rec.onend=()=>setMic(false);
-  try{rec.start();setMic(true)}catch(e){setMic(false)}};
+    if(fin)base=joinTxt(base,fin.trim());const v=part?joinTxt(base,part.trim()):base;$('#txt').value=v;if(v.trim())srGot=true;
+    $('#txt').scrollTop=$('#txt').scrollHeight};
+  rec.onerror=e=>{failed=e.error;if(e.error==='not-allowed'||e.error==='service-not-allowed')toast('ไม่ได้รับอนุญาตใช้ไมค์ ไปเปิดสิทธิ์ไมค์ในตั้งค่าเบราว์เซอร์',4200);else if(e.error!=='no-speech'&&e.error!=='aborted'&&!srAI)toast('ไมค์มีปัญหา: '+e.error)};
+  rec.onend=()=>{setMic(false);rec=null;setHint();
+    if(!srAI)return;
+    if(srGot&&$('#txt').value.trim()){parseNow(null);return}
+    // live speech-to-text gave nothing: fall back to recording the voice for the AI
+    if(failed&&failed!=='not-allowed'&&failed!=='no-speech'&&failed!=='aborted'&&navigator.mediaDevices){toast('ใช้วิธีอัดเสียงแทน กดไมค์แล้วพูดอีกครั้ง',3500);useRecorder=true}
+    else if(!srStopAsked&&failed==='no-speech')toast('ไม่ได้ยินเสียง ลองกดไมค์แล้วพูดอีกครั้ง',3000)};
+  if(useRecorder&&srAI&&navigator.mediaDevices){rec=null;aiMic();return}
+  try{rec.start();setMic(true)}catch(e){setMic(false);rec=null;if(srAI)aiMic()}};
+let useRecorder=false;
 
 /* ---------- products view ---------- */
 function renderProducts(){
