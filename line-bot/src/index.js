@@ -104,6 +104,10 @@ async function order(env, db, ev, who, input) {
       if (d && d.status === 'draft') { draft = d; draftId = last.id; }
     }
   }
+  if (draft && input.kind === undefined) {
+    const pairs = parseIsLines(text);
+    if (pairs) return nameItems(env, db, ev, who, pairs, draft, draftId, cat, products, line);
+  }
   // Step 2: match the text against the shop's products (the draft's products always included).
   let list = shortlist(products, text + (draft ? ' ' + draft.items.map(i => i.raw + ' ' + i.name).join(' ') : ''));
   if (draft) {
@@ -192,6 +196,74 @@ function fixItems(items, text, draft, isEdit) {
     for (const o of old) if (!about(o, text) && !out.some(n => norm(n.raw) === norm(o.raw))) out.push({ ...o });
   }
   return out;
+}
+
+// "เผ่ากลางมันคือพริกเผากลางน้ำไทย" (one or more lines): name the product for a red line, without the AI.
+function parseIsLines(text) {
+  const lines = String(text).split(/\n+/).map(l => l.trim()).filter(Boolean);
+  const out = [];
+  for (const l of lines) {
+    const m = l.match(/^(.+?)\s*(?:มัน|อัน)?\s*(?:คือ|=|ก็คือ|หมายถึง)\s*(.+)$/);
+    if (!m || !m[1].trim() || !m[2].trim()) return null;
+    out.push({ x: m[1].trim(), y: m[2].trim() });
+  }
+  return out.length ? out : null;
+}
+function dice(a, b) {
+  const A = grams(norm(a)), B = grams(norm(b));
+  const S = new Map(); B.forEach(g => S.set(g, (S.get(g) || 0) + 1));
+  let c = 0; A.forEach(g => { const n = S.get(g); if (n) { c++; S.set(g, n - 1); } });
+  return (2 * c) / (A.length + B.length);
+}
+// how much of the product's name (sizes left out) is in what they typed
+function cover(name, y) {
+  const n = norm(name).replace(/\d+(?:\.\d+)?(?:ml|l|g|kg|บ)?/g, '');
+  if (n.length < 3) return 0;
+  const T = new Set(grams(norm(y)));
+  const g = grams(n);
+  return g.filter(x => T.has(x)).length / g.length;
+}
+function rankProducts(products, y) {
+  return products.map(p => {
+    let s = 0;
+    for (const c of [p.name, ...p.aliases]) s = Math.max(s, dice(y, c), 0.95 * cover(c, y), norm(c) === norm(y) ? 2 : 0);
+    if (!sizeOk(y, p)) s *= 0.5;
+    return [s, p];
+  }).sort((a, b) => b[0] - a[0]);
+}
+async function nameItems(env, db, ev, who, pairs, draft, draftId, cat, products, line) {
+  const uid = ev.source.userId;
+  const items = draft.items.map(i => ({ ...i }));
+  const done = [], ask = [];
+  for (const { x, y } of pairs) {
+    const targets = items.filter(i => i.raw && (norm(i.raw) === norm(x) || mentioned(x, i.raw) || mentioned(x, i.name)));
+    if (!targets.length) { ask.push({ x, y, none: true }); continue; }
+    const ranked = rankProducts(products, y);
+    const [s1, p1] = ranked[0] || [0, null];
+    const s2 = ranked[1] ? ranked[1][0] : 0;
+    if (p1 && (s1 >= 2 || (s1 >= 0.7 && s1 - s2 >= 0.08))) {
+      targets.forEach(t => { t.pid = p1.id; t.name = p1.name; });
+      done.push({ x, p: p1 });
+    } else ask.push({ x, y, cands: ranked.slice(0, 4).filter(r => r[0] > 0.2).map(r => r[1]) });
+  }
+  const msgs = [];
+  if (done.length) {
+    const learned = await learnAliases(db, cat, products, draft.items, items).catch(e => { console.log('learn', e); return []; });
+    await db.del('inbox/' + draftId).catch(() => {});
+    const id = 'L' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const bill = { ...draft, items, at: Date.now() };
+    await db.set('inbox/' + id, bill);
+    await db.set('lineLast/' + uid, { id, at: Date.now() }).catch(() => {});
+    msgs.push(billFlex(id, bill, (line && line.shop) || '', true));
+    msgs.push({ type: 'text', text: 'จำแล้ว: ' + (learned.length ? learned.map(l => `"${l.raw}" = ${l.name}`) : done.map(d => `"${d.x}" = ${d.p.name}`)).join('\n') + '\nครั้งหน้าจะเลือกให้ถูกเอง' });
+  }
+  for (const a of ask.slice(0, 2)) {
+    if (a.none) { msgs.push({ type: 'text', text: `ไม่เจอ "${a.x}" ในบิลร่าง ลองพิมพ์ชื่อให้ตรงกับในบิล` }); continue; }
+    const m = { type: 'text', text: a.cands.length ? `หา "${a.y}" ไม่เจอตรงๆ ในรายการสินค้า ใช่ตัวไหนครับ (กดเลือกด้านล่าง)` : `หา "${a.y}" ไม่เจอในรายการสินค้า ลองพิมพ์ชื่อตามที่อยู่ในแอป หน้าสินค้า` };
+    if (a.cands.length) m.quickReply = { items: a.cands.map(p => ({ type: 'action', action: { type: 'message', label: p.name.slice(0, 20), text: `${a.x} คือ ${p.name}`.slice(0, 300) } })) };
+    msgs.push(m);
+  }
+  return reply(env, ev.replyToken, msgs.slice(0, 5));
 }
 
 function mentioned(name, text) {
