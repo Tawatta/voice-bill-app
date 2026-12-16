@@ -9,7 +9,12 @@ const UNITS = ['ลัง', 'แพ็ค', 'โหล', 'กระสอบ', '
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
-    if (req.method === 'GET') return new Response('chokchu line bot ok');
+    if (req.method === 'GET') {
+      const m = url.pathname.match(/^\/r\/([A-Za-z0-9]+)$/);
+      if (m) return receiptPage(env, m[1], url.searchParams.get('k') || '');
+      return new Response('chokchu line bot ok');
+    }
+    env.ORIGIN = url.origin;
     if (req.method !== 'POST' || url.pathname !== '/webhook') return new Response('not found', { status: 404 });
     const body = await req.text();
     if (!(await validSignature(body, req.headers.get('x-line-signature') || '', env.LINE_CHANNEL_SECRET))) {
@@ -74,7 +79,7 @@ async function pair(env, db, ev, uid, code) {
 }
 
 function helpText() {
-  return { type: 'text', text: 'ส่งออเดอร์มาได้ 3 แบบ:\n• พิมพ์ เช่น เจ๊หนิง อายิ500 2 ลัง น้ำมะขามใหญ่ 1 ลัง\n• กดไมค์ส่งข้อความเสียง พูดแบบเดียวกัน\n• ถ่ายรูปใบสั่งที่เขียนมือ\nบอทจะส่งบิลกลับมาให้ตรวจ กด "ยืนยัน" แล้วบิลจะไปรอพิมพ์ในแอป' };
+  return { type: 'text', text: 'ส่งออเดอร์มาได้ 3 แบบ:\n• พิมพ์ เช่น เจ๊หนิง อายิ500 2 ลัง น้ำมะขามใหญ่ 1 ลัง\n• กดไมค์ส่งข้อความเสียง พูดแบบเดียวกัน\n• ถ่ายรูปใบสั่งที่เขียนมือ\nบอทจะส่งบิลกลับมาให้ตรวจ กด "ยืนยัน" จะได้ใบเสร็จพร้อมปุ่มพิมพ์' };
 }
 
 /* ---------------- reading an order ---------------- */
@@ -112,9 +117,17 @@ async function postback(env, db, ev, who) {
   if (!b) return reply(env, ev.replyToken, [{ type: 'text', text: 'ไม่พบบิลนี้แล้ว (อาจพิมพ์หรือยกเลิกไปแล้ว)' }]);
   if (act === 'ok') {
     if (b.status !== 'draft') return reply(env, ev.replyToken, [{ type: 'text', text: 'บิลนี้ยืนยันไปแล้ว' }]);
-    await db.patch('inbox/' + id, { status: 'new', okBy: who, okAt: Date.now() }, ['status', 'okBy', 'okAt']);
-    return reply(env, ev.replyToken, [{ type: 'text', text: `ส่งบิล${b.customer ? ' ' + b.customer : ''} ไปรอพิมพ์ในแอปแล้วครับ ✅` }]);
+    // confirm = a real bill: next bill number, saved to history, receipt with a print button
+    const settings = (await db.get('config/settings')) || {};
+    const n = await nextDocNo(env, db, +settings.nextDoc || 1);
+    const now = Date.now();
+    const items = (b.items || []).map(i => ({ name: i.name, qty: i.qty, unit: i.unit, price: i.price === undefined ? '' : i.price, pid: i.pid || null }));
+    const bill = { doc: String(n), customer: b.customer || '', date: now, created: now, items, total: items.reduce((a, i) => a + (+i.price || 0), 0), by: who, from: 'line', key: rnd(16) };
+    await db.set('bills/' + id, bill);
+    await db.del('inbox/' + id).catch(() => {});
+    return reply(env, ev.replyToken, [receiptFlex(id, bill, settings, env)]);
   }
+  if (act === 'pr') return; // print buttons are links; nothing to do
   if (act === 'no') {
     await db.del('inbox/' + id);
     return reply(env, ev.replyToken, [{ type: 'text', text: 'ยกเลิกบิลแล้ว ส่งออเดอร์ใหม่ได้เลย' }]);
@@ -156,6 +169,106 @@ function billFlex(id, b, shop) {
       },
     },
   };
+}
+
+function rnd(n) { const a = new Uint8Array(n); crypto.getRandomValues(a); return [...a].map(x => 'abcdefghijkmnpqrstuvwxyz23456789'[x % 32]).join(''); }
+const money = n => Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function thDate(ms) {
+  const d = new Date(ms + 7 * 3600e3); const p = n => String(n).padStart(2, '0'); // Thailand time
+  return `${d.getUTCDate()}/${d.getUTCMonth() + 1}/${d.getUTCFullYear() + 543} (${p(d.getUTCHours())}:${p(d.getUTCMinutes())})`;
+}
+function printUrl(env, id, b) { return `${env.ORIGIN}/r/${id}?k=${b.key}&openExternalBrowser=1`; }
+
+// Receipt-looking bubble, same layout as the printed cash bill.
+function receiptFlex(id, b, s, env) {
+  const T = (text, o = {}) => ({ type: 'text', text: String(text || ' '), size: 'sm', wrap: true, ...o });
+  const C = (text, o = {}) => T(text, { align: 'center', ...o });
+  const hasP = b.items.some(i => i.price !== '');
+  const units = b.items.reduce((a, i) => a + (+i.qty || 0), 0);
+  const lines = String(s.lines || '').split('\n').filter(x => x.trim());
+  const foot = String(s.foot || '').split('\n').filter(x => x.trim());
+  const kv = (k, v) => ({ type: 'box', layout: 'horizontal', contents: [T(k, { flex: 4 }), T(v, { flex: 7 })] });
+  return {
+    type: 'flex', altText: `บิล ${b.doc} ${b.customer || ''} พร้อมพิมพ์`,
+    contents: {
+      type: 'bubble', size: 'mega',
+      body: {
+        type: 'box', layout: 'vertical', spacing: 'xs', contents: [
+          C(s.title || 'บิลเงินสด', { weight: 'bold', size: 'md' }),
+          ...(s.shop ? [C(s.shop)] : []), ...lines.map(l => C(l, { size: 'xs' })),
+          C('พนักงานขาย : ' + (s.staff || 'Admin'), { size: 'xs' }),
+          { type: 'separator', margin: 'sm', color: '#000000' },
+          kv('Doc No.', b.doc), kv('วันที่ (เวลา)', thDate(b.date)),
+          { type: 'separator', margin: 'sm', color: '#000000' },
+          T('ชื่อลูกค้า : ' + (b.customer || '')),
+          { type: 'separator', margin: 'sm', color: '#000000' },
+          T('รายการสินค้า  (Product Description)'),
+          ...b.items.map(i => ({ type: 'box', layout: 'horizontal', contents: [
+            T(String(i.qty), { flex: 1 }), T(`${i.name} (${i.unit})`, { flex: 7, color: i.pid ? '#000000' : '#C0392B' }),
+            T(i.price === '' ? '.........' : money(i.price), { flex: 4, align: 'end' })] })),
+          { type: 'separator', margin: 'sm', color: '#000000' },
+          T(`[Total Unit ${units}]`),
+          { type: 'box', layout: 'horizontal', contents: [T('รวมทั้งสิ้น (Grand total)', { weight: 'bold', flex: 7 }), T(hasP ? money(b.total) : '..............', { weight: 'bold', flex: 4, align: 'end' })] },
+          { type: 'separator', margin: 'sm', color: '#000000' },
+          ...foot.map(l => C(l, { size: 'xs', weight: 'bold' })),
+        ],
+      },
+      footer: {
+        type: 'box', layout: 'vertical', spacing: 'sm', contents: [
+          { type: 'button', style: 'primary', color: '#111111', action: { type: 'uri', label: '🖨 พิมพ์บิล', uri: printUrl(env, id, b) } },
+          T('บันทึกในประวัติแล้ว แก้ไขหรือพิมพ์ซ้ำได้ในแอป', { size: 'xxs', color: '#888888', align: 'center' }),
+        ],
+      },
+    },
+  };
+}
+
+// Printable 80mm receipt page (opened from the LINE button in the phone's normal browser).
+async function receiptPage(env, id, key) {
+  const db = fs(env);
+  const [b, s] = await Promise.all([db.get('bills/' + id), db.get('config/settings')]);
+  if (!b || !b.key || b.key !== key) return new Response('ไม่พบบิล', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+  const st = s || {};
+  const e = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const hasP = b.items.some(i => i.price !== '');
+  const units = b.items.reduce((a, i) => a + (+i.qty || 0), 0);
+  const lines = String(st.lines || '').split('\n').filter(x => x.trim()).map(l => `<div class="c">${e(l)}</div>`).join('');
+  const html = `<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>บิล ${e(b.doc)}</title>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
+<style>@page{size:80mm auto;margin:0}body{margin:0;background:#eee;color:#000}
+.rc{width:72mm;margin:0 auto;background:#fff;padding:3mm 4mm 8mm;font:13px/1.45 Sarabun,Tahoma,sans-serif}
+.c{text-align:center}.t{font-weight:700;font-size:16px}hr{border:0;border-top:1px solid #111;margin:6px 0}
+.l{display:flex;justify-content:space-between;gap:8px}.l span:last-child{white-space:nowrap}.kv{display:flex;gap:14px}.kv span:first-child{min-width:7.2em}
+.q{display:inline-block;min-width:1.6em}.big{font-weight:700;font-size:15.5px}.big span{white-space:nowrap}
+.ft{white-space:pre-line;text-align:center;margin-top:6px;font-size:15px;font-weight:600;line-height:1.55}
+.bar{text-align:center;padding:14px;font:16px Tahoma,sans-serif}.bar button{font-size:20px;padding:12px 30px;border-radius:12px;border:0;background:#111;color:#fff}
+@media print{body{background:#fff}.bar{display:none}.rc{margin:0}}</style></head><body>
+<div class="bar"><button onclick="print()">🖨 พิมพ์บิลนี้</button><div style="margin-top:8px;font-size:13px;color:#555">เลือกเครื่องพิมพ์ใบเสร็จ แล้วกดพิมพ์</div></div>
+<div class="rc"><div class="c t">${e(st.title || 'บิลเงินสด')}</div><div class="c">${e(st.shop)}</div>${lines}<div class="c">พนักงานขาย&nbsp; : ${e(st.staff || 'Admin')}</div><hr>
+<div class="kv"><span>Doc No.</span><span>${e(b.doc)}</span></div><div class="kv"><span>วันที่ (เวลา)</span><span>${e(thDate(b.date))}</span></div><hr>
+<div>ชื่อลูกค้า : ${e(b.customer)}</div><hr><div>รายการสินค้า&nbsp; (Product Description)</div>
+${b.items.map(i => `<div class="l"><span><span class="q">${e(i.qty)}</span>${e(i.name)}${i.unit ? ` (${e(i.unit)})` : ''}</span><span>${i.price === '' ? '.........' : e(money(i.price))}</span></div>`).join('')}
+<hr><div>[Total Unit ${units}]</div><div class="l big"><span>รวมทั้งสิ้น (Grand total)</span><span>${hasP ? e(money(b.total)) : '..............'}</span></div><hr>
+${st.foot ? `<div class="ft">${e(st.foot)}</div>` : ''}</div>
+<script>document.fonts&&document.fonts.ready.then(()=>setTimeout(()=>print(),300))</script></body></html>`;
+  return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+}
+
+// Unique bill number shared with the app (config/counter), via a Firestore transaction.
+async function nextDocNo(env, db, suggest) {
+  const root = `projects/${env.PROJECT_ID}/databases/(default)/documents`;
+  const api = `https://firestore.googleapis.com/v1/${root}`;
+  const h = async () => ({ authorization: 'Bearer ' + (await idToken(env)), 'content-type': 'application/json' });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const t = await (await fetch(api + ':beginTransaction', { method: 'POST', headers: await h(), body: '{}' })).json();
+    if (!t.transaction) break;
+    const r = await fetch(`${api}/config/counter?transaction=${encodeURIComponent(t.transaction)}`, { headers: await h() });
+    const cur = r.ok ? fromFields((await r.json()).fields || {}) : {};
+    const n = Math.max(+cur.next || 1, +suggest || 0);
+    const c = await fetch(api + ':commit', { method: 'POST', headers: await h(), body: JSON.stringify({ transaction: t.transaction, writes: [{ update: { name: `${root}/config/counter`, fields: toFields({ next: n + 1 }) } }] }) });
+    if (c.ok) return n;
+  }
+  throw new Error('ออกเลขบิลไม่สำเร็จ');
 }
 
 /* ---------------- product list ---------------- */
