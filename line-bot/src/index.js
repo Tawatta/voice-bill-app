@@ -105,7 +105,7 @@ async function order(env, db, ev, who, input) {
     }
   }
   if (draft && input.kind === undefined) {
-    const pairs = parseIsLines(text);
+    const pairs = parseIsLines(text, draft.items);
     if (pairs) return nameItems(env, db, ev, who, pairs, draft, draftId, cat, products, line);
   }
   // Step 2: match the text against the shop's products (the draft's products always included).
@@ -199,15 +199,30 @@ function fixItems(items, text, draft, isEdit) {
 }
 
 // "เผ่ากลางมันคือพริกเผากลางน้ำไทย" (one or more lines): name the product for a red line, without the AI.
-function parseIsLines(text) {
-  const lines = String(text).split(/\n+/).map(l => l.trim()).filter(Boolean);
-  const out = [];
-  for (const l of lines) {
-    const m = l.match(/^(.+?)\s*(?:มัน|อัน)?\s*(?:คือ|=|ก็คือ|หมายถึง)\s*(.+)$/);
-    if (!m || !m[1].trim() || !m[2].trim()) return null;
-    out.push({ x: m[1].trim(), y: m[2].trim() });
+// "เผ่ากลางมันคือพริกเผากลางน้ำไทย น้ำใสมันคือฟ้าไทยน้ำใส ..." (lines or one run-on line): pairs of draft line -> product.
+function parseIsLines(text, items) {
+  let t = ' ' + String(text) + ' ';
+  t = t.replace(/ส่วน|แล้วก็มี|แล้วก็|แล้ว|และ/g, '\n').replace(/ไม่ใช่/g, ' ').replace(/(ครับ|ค่ะ|คับ|นะ|อะ|อ่ะ)(?=\s|$)/g, ' ');
+  const segs = t.split(/\s*(?:มัน|อัน)?\s*(?:ก็)?\s*(?:คือ|หมายถึง|=)\s*/);
+  if (segs.length < 2) return null;
+  const score = x => Math.max(0, ...items.map(i => Math.max(dice(x, i.raw || ''), i.raw && mentioned(x, i.raw) ? 0.8 : 0)));
+  const pairs = [];
+  let x = segs[0].split('\n').map(s => s.trim()).filter(Boolean).pop() || '';
+  for (let n = 1; n < segs.length; n++) {
+    const seg = segs[n];
+    let y = seg, nx = '';
+    if (n < segs.length - 1) {
+      const lines = seg.split('\n').map(s => s.trim()).filter(Boolean);
+      if (lines.length > 1) { y = lines[0]; nx = lines[lines.length - 1]; }
+      else {
+        const s = seg.trim(); let best = -1;
+        for (let k = 2; k <= s.length - 2; k++) { const sc = score(s.slice(k)); if (sc > best + 0.001) { best = sc; y = s.slice(0, k); nx = s.slice(k); } }
+      }
+    } else y = seg.split('\n').map(s => s.trim()).filter(Boolean)[0] || '';
+    if (x.trim() && y.trim()) pairs.push({ x: x.trim(), y: y.trim() });
+    x = nx;
   }
-  return out.length ? out : null;
+  return pairs.length ? pairs : null;
 }
 function dice(a, b) {
   const A = grams(norm(a)), B = grams(norm(b));
@@ -223,10 +238,15 @@ function cover(name, y) {
   const g = grams(n);
   return g.filter(x => T.has(x)).length / g.length;
 }
-function rankProducts(products, y) {
+function rankProducts(products, y, not) {
   return products.map(p => {
     let s = 0;
-    for (const c of [p.name, ...p.aliases]) s = Math.max(s, dice(y, c), 0.95 * cover(c, y), norm(c) === norm(y) ? 2 : 0);
+    const al = p.aliases.filter(a => !not || norm(a) !== norm(not)); // the nickname being corrected does not count
+    [p.name, ...al].forEach((c, k) => {
+      const w = k ? 0.9 : 1;
+      const lc = norm(c).length, ly = Math.max(1, norm(y).length);
+      s = Math.max(s, w * dice(y, c), w * cover(c, y) * Math.min(1, Math.sqrt(lc / ly)), w * cover(y, c) * Math.min(1, Math.sqrt(ly / Math.max(1, lc))), norm(c) === norm(y) ? 2 : 0);
+    });
     if (!sizeOk(y, p)) s *= 0.5;
     return [s, p];
   }).sort((a, b) => b[0] - a[0]);
@@ -236,9 +256,11 @@ async function nameItems(env, db, ev, who, pairs, draft, draftId, cat, products,
   const items = draft.items.map(i => ({ ...i }));
   const done = [], ask = [];
   for (const { x, y } of pairs) {
-    const targets = items.filter(i => i.raw && (norm(i.raw) === norm(x) || mentioned(x, i.raw) || mentioned(x, i.name)));
+    const sc = i => Math.max(dice(x, i.raw || ''), i.raw && mentioned(x, i.raw) ? 0.8 : 0, 0.7 * dice(x, i.name || ''));
+    const top = Math.max(0, ...items.map(sc));
+    const targets = top >= 0.5 ? items.filter(i => sc(i) >= top - 0.001) : [];
     if (!targets.length) { ask.push({ x, y, none: true }); continue; }
-    const ranked = rankProducts(products, y);
+    const ranked = rankProducts(products, y, x);
     const [s1, p1] = ranked[0] || [0, null];
     const s2 = ranked[1] ? ranked[1][0] : 0;
     if (p1 && (s1 >= 2 || (s1 >= 0.7 && s1 - s2 >= 0.08))) {
@@ -297,9 +319,39 @@ async function learnAliases(db, cat, products, before, after) {
   return out;
 }
 
+// Tap a line in the draft -> buttons with the closest products -> tap one to set it (and remember the nickname).
+async function fixLine(env, db, ev, act, parts) {
+  const [id, idxS, ...rest] = parts;
+  const idx = +idxS;
+  const b = await db.get('inbox/' + id);
+  if (!b || b.status !== 'draft') return reply(env, ev.replyToken, [{ type: 'text', text: 'ไม่พบบิลร่างนี้แล้ว (อาจยืนยันหรือยกเลิกไปแล้ว)' }]);
+  const it = b.items[idx];
+  if (!it) return;
+  const [cat, line] = await Promise.all([db.get('config/catalog'), db.get('config/line')]);
+  const products = parseCatalog(cat && cat.list);
+  const said = it.raw || it.name;
+  if (act === 'fx') {
+    const ranked = rankProducts(products, said).filter(r => r[0] > 0.15).slice(0, 12);
+    const m = { type: 'text', text: ranked.length ? `"${said}" คือสินค้าไหนครับ กดเลือกด้านล่าง\nถ้าไม่มีในปุ่ม พิมพ์ว่า "${said} คือ ชื่อสินค้า"` : `หาสินค้าที่ใกล้กับ "${said}" ไม่เจอ พิมพ์ว่า "${said} คือ ชื่อสินค้า" ตามชื่อในแอป` };
+    if (ranked.length) m.quickReply = { items: ranked.map(([, p]) => ({ type: 'action', action: { type: 'postback', label: p.name.slice(0, 20), data: `st:${id}:${idx}:${p.id}`, displayText: `${said} = ${p.name}`.slice(0, 300) } })) };
+    return reply(env, ev.replyToken, [m]);
+  }
+  const p = products.find(x => x.id === rest.join(':'));
+  if (!p) return reply(env, ev.replyToken, [{ type: 'text', text: 'ไม่พบสินค้านี้แล้ว' }]);
+  const items = b.items.map(i => ({ ...i }));
+  items.forEach(i => { if (i === items[idx] || (i.raw && norm(i.raw) === norm(said) && !i.pid)) { i.pid = p.id; i.name = p.name; } });
+  const learned = await learnAliases(db, cat, products, b.items, items).catch(e => { console.log('learn', e); return []; });
+  const bill = { ...b, items };
+  await db.set('inbox/' + id, bill);
+  const msgs = [billFlex(id, bill, (line && line.shop) || '', true)];
+  if (learned.length) msgs.push({ type: 'text', text: 'จำแล้ว: ' + learned.map(l => `"${l.raw}" = ${l.name}`).join('\n') + '\nครั้งหน้าจะเลือกให้ถูกเอง' });
+  return reply(env, ev.replyToken, msgs);
+}
+
 async function postback(env, db, ev, who) {
-  const [act, id] = String(ev.postback.data || '').split(':');
+  const [act, id, ...more] = String(ev.postback.data || '').split(':');
   if (!id) return;
+  if (act === 'fx' || act === 'st') return fixLine(env, db, ev, act, [id, ...more]);
   const b = await db.get('inbox/' + id);
   if (!b) return reply(env, ev.replyToken, [{ type: 'text', text: 'ไม่พบบิลนี้แล้ว (อาจพิมพ์หรือยกเลิกไปแล้ว)' }]);
   if (act === 'ok') {
@@ -322,8 +374,8 @@ async function postback(env, db, ev, who) {
 }
 
 function billFlex(id, b, shop, edited) {
-  const row = i => ({
-    type: 'box', layout: 'horizontal', spacing: 'sm', contents: [
+  const row = (i, n) => ({
+    type: 'box', layout: 'horizontal', spacing: 'sm', action: { type: 'postback', label: 'แก้', data: `fx:${id}:${n}`, displayText: `แก้ ${i.raw || i.name}`.slice(0, 300) }, contents: [
       { type: 'text', text: String(i.qty), flex: 1, size: 'sm' },
       { type: 'text', text: `${i.name} ${uDesc(i)}`, flex: 7, size: 'sm', wrap: true, color: i.pid ? '#111111' : '#C0392B' },
       { type: 'text', text: i.price === '' ? '-' : Number(i.price).toLocaleString('en-US'), flex: 3, size: 'sm', align: 'end' },
@@ -341,11 +393,11 @@ function billFlex(id, b, shop, edited) {
           ...(shop ? [{ type: 'text', text: shop, size: 'xs', color: '#888888' }] : []),
           { type: 'text', text: 'ลูกค้า: ' + (b.customer || '(ไม่ได้บอก)'), size: 'md', weight: 'bold', wrap: true },
           { type: 'separator', margin: 'md' },
-          ...b.items.map(row),
+          ...b.items.map((i, n) => row(i, n)),
           { type: 'separator', margin: 'md' },
           { type: 'text', text: `[Total Unit ${units}]`, size: 'sm' },
-          ...(unknown ? [{ type: 'text', text: `สีแดง = ไม่แน่ใจว่าเป็นสินค้าไหน หรือไม่มีขนาดนี้ในรายการ ${unknown} รายการ พิมพ์บอกได้ เช่น "รสดีหมู105 คือ ..."`, size: 'xs', color: '#C0392B', wrap: true }] : []),
-          { type: 'text', text: 'ผิดตรงไหน พิมพ์หรือพูดแก้ได้เลย เช่น "อายิ500 ไม่ใช่ 1000" "เพิ่มน้ำปลา 2 ลัง"', size: 'xs', color: '#888888', wrap: true, margin: 'md' },
+          ...(unknown ? [{ type: 'text', text: `สีแดง = ไม่แน่ใจว่าเป็นสินค้าไหน หรือไม่มีขนาดนี้ในรายการ ${unknown} รายการ แตะที่รายการเพื่อเลือกสินค้าที่ถูก`, size: 'xs', color: '#C0392B', wrap: true }] : []),
+          { type: 'text', text: 'สินค้าผิด แตะที่รายการนั้น หรือพิมพ์/พูดแก้ เช่น "อายิ500 ไม่ใช่ 1000" "เพิ่มน้ำปลา 2 ลัง"', size: 'xs', color: '#888888', wrap: true, margin: 'md' },
           ...(b.heard ? [{ type: 'text', text: 'ได้ยินว่า: ' + b.heard, size: 'xs', color: '#888888', wrap: true }] : []),
         ],
       },
