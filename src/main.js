@@ -209,14 +209,16 @@ function doPrint(b){
 let listening=false,base='';
 function joinTxt(a,b){return a?(a.replace(/\s+$/,'')+' '+b):b}
 function setMic(on){listening=on;$('#mic').classList.toggle('live',on);$('#mic').setAttribute('aria-label',on?'หยุดฟัง':'กดแล้วพูด')}
-const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+// Opera, Brave and app windows expose speech-to-text but it never works there: use recording + AI instead.
+const SR_BROKEN=/OPR\/|Opera|Electron|YaBrowser|Vivaldi/.test(navigator.userAgent)||!!window.opr||!!navigator.brave;
+const SR=SR_BROKEN?null:(window.SpeechRecognition||window.webkitSpeechRecognition);
 
 let recording=null;
 async function aiMic(){
   if(recording){const r=recording;recording=null;setMic(false);$('#micHint').textContent='AI กำลังอ่าน…';let wav=null;try{wav=await r.stop()}catch(e){console.error(e);setHint();toast('อัดเสียงไม่สำเร็จ: '+(e&&e.message||e),6000);return}setHint();parseNow(wav);return}
   try{recording=await startRecording();setMic(true);$('#micHint').textContent='กำลังฟัง… พูดชื่อลูกค้าและรายการได้เลย พูดจบแล้วกดไมค์อีกครั้ง'}
   catch(e){console.error(e);recording=null;setMic(false);toast(e&&e.name==='NotFoundError'?'ไม่พบไมค์ในเครื่องนี้ ต่อไมค์หรือหูฟังที่มีไมค์ก่อน':'เปิดไมค์ไม่ได้ ไปอนุญาตไมค์ในตั้งค่าเบราว์เซอร์ ('+(e&&e.name||e)+')',6000)}}
-function setHint(){$('#micHint').textContent=aiReady()?'กดไมค์แล้วพูดรวบเดียว เช่น "เจ๊หนิง เอาอายิ 500 กรัม 2 ลัง น้ำมะขาม 1 ลัง" คำที่พูดจะขึ้นในช่อง พูดจบกดไมค์อีกครั้ง AI จะลงบิลให้ตรวจ':(SR?'กดไมค์สีเขียวแล้วพูด ชื่อสินค้า จำนวน หน่วย':'แตะช่องข้อความ แล้วกดไมค์บนคีย์บอร์ดเพื่อพูด จากนั้นกด "ลงบิล"')}
+function setHint(){$('#micHint').textContent=aiReady()?'กดไมค์แล้วพูดรวบเดียว เช่น "เจ๊หนิง เอาอายิ 500 กรัม 2 ลัง น้ำมะขาม 1 ลัง" '+(SR?'คำที่พูดจะขึ้นในช่อง ':'')+'พูดจบกดไมค์อีกครั้ง AI จะลงบิลให้ตรวจ':(SR?'กดไมค์สีเขียวแล้วพูด ชื่อสินค้า จำนวน หน่วย':'แตะช่องข้อความ แล้วกดไมค์บนคีย์บอร์ดเพื่อพูด จากนั้นกด "ลงบิล"')}
 /* Mic: with live speech-to-text the words appear in the box while speaking; when speaking stops the AI reads the text.
    Without live speech-to-text (or if it fails) the voice is recorded and the AI listens to the audio. */
 let srAI=false,srGot=false,srStopAsked=false;
@@ -239,7 +241,9 @@ $('#mic').onclick=()=>{
     if(failed&&!['not-allowed','no-speech','aborted','audio-capture','service-not-allowed'].includes(failed)&&navigator.mediaDevices){toast('ใช้วิธีอัดเสียงแทน กดไมค์แล้วพูดอีกครั้ง',3500);useRecorder=true}
     else if(!srStopAsked&&failed==='no-speech')toast('ไม่ได้ยินเสียง ลองกดไมค์แล้วพูดอีกครั้ง',3000)};
   if(useRecorder&&srAI&&navigator.mediaDevices){rec=null;aiMic();return}
-  try{rec.start();setMic(true)}catch(e){setMic(false);rec=null;if(srAI)aiMic()}};
+  let started=false;rec.onaudiostart=rec.onstart=()=>{started=true};
+  try{rec.start();setMic(true)}catch(e){setMic(false);rec=null;if(srAI)aiMic();return}
+  const me=rec;setTimeout(()=>{if(!started&&rec===me&&srAI&&navigator.mediaDevices){useRecorder=true;srAI=false;try{me.abort()}catch{}rec=null;setMic(false);aiMic()}},2500)};
 let useRecorder=false;
 
 /* ---------- products view ---------- */
