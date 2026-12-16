@@ -21,7 +21,8 @@ export default {
       return new Response('bad signature', { status: 401 });
     }
     const data = JSON.parse(body);
-    ctx.waitUntil(Promise.all((data.events || []).map(ev => handle(ev, env).catch(async e => {
+    // LINE work must finish within ~30s, so each event gets a deadline and answers before it.
+    ctx.waitUntil(Promise.all((data.events || []).map(ev => handle(ev, { ...env, deadline: Date.now() + 23000 }).catch(async e => {
       console.error('event failed', e && e.stack || e);
       if (ev.replyToken) await reply(env, ev.replyToken, [{ type: 'text', text: 'ขอโทษครับ อ่านไม่สำเร็จ (' + String(e && e.message || e).slice(0, 120) + ') ลองส่งใหม่อีกครั้ง' }]).catch(() => {});
     }))));
@@ -554,13 +555,13 @@ async function modelsToTry(env) {
   if (!backupModels) {
     backupModels = [];
     try {
-      const j = await (await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': env.GEMINI_KEY } })).json();
+      const j = await (await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': env.GEMINI_KEY }, signal: AbortSignal.timeout(3000) })).json();
       backupModels = (j.models || [])
-        .filter(m => (m.supportedGenerationMethods || []).includes('generateContent') && /flash/.test(m.name) && !/image|tts|audio|live|embed|think|preview|exp/.test(m.name))
+        .filter(m => (m.supportedGenerationMethods || []).includes('generateContent') && /flash-lite/.test(m.name) && !/image|tts|audio|live|embed|think|preview|exp/.test(m.name))
         .map(m => m.name.replace(/^models\//, ''))
         .filter(n => n !== env.AI_MODEL)
         .sort((a, b) => (/lite/.test(b) - /lite/.test(a)) || b.localeCompare(a, 'en', { numeric: true }))
-        .slice(0, 3);
+        .slice(0, 2);
     } catch (e) { console.log('models', e); }
   }
   return [env.AI_MODEL, ...backupModels];
@@ -571,11 +572,17 @@ async function callGemini(env, parts, cfg) {
   const models = await modelsToTry(env);
   for (let i = 0; i < models.length; i++) {
     for (let attempt = 0; attempt < 2; attempt++) {
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${models[i]}:generateContent`, {
+      const left = (env.deadline || Date.now() + 23000) - Date.now();
+      if (left < 2500) throw last || new Error('AI ตอบช้าเกินไป');
+      let res;
+      try {
+        res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${models[i]}:generateContent`, {
+        signal: AbortSignal.timeout(left - 1500),
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_KEY },
         body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0, ...cfg } }),
-      });
+        });
+      } catch (e) { throw new Error('AI ตอบช้าเกินไป ลองส่งใหม่อีกครั้ง'); }
       const j = await res.json().catch(() => ({}));
       if (res.ok) {
         const c = j.candidates && j.candidates[0];
