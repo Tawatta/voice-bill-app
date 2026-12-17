@@ -42,6 +42,9 @@ function localStore() {
     async saveBill(b) { const a = all('bills').filter(x => x.id !== b.id); a.push(b); a.sort((x, y) => y.created - x.created); LS.set('bills', a.slice(0, 3000)); emit('bills', a.slice(0, 60)); },
     async loadRange(from, to) { return all('bills').filter(b => b.created >= from && b.created < to); },
     onPrices(cb) { subs.prices.push(cb); cb(all('prices')); },
+    onStock(cb) { (subs.stock = subs.stock || []).push(cb); cb(LS.get('stock', {}), LS.get('stockIn', [])); },
+    async saveStock(pid, d) { const o = LS.get('stock', {}); if (d) o[pid] = d; else delete o[pid]; LS.set('stock', o); (subs.stock || []).forEach(f => f(o, LS.get('stockIn', []))); },
+    async addStockIn(r) { const a = LS.get('stockIn', []); a.push(r); LS.set('stockIn', a); (subs.stock || []).forEach(f => f(LS.get('stock', {}), a)); },
     async savePrice(k, d) { const o = all('prices'); o[k] = d; LS.set('prices', o); emit('prices', o); },
     async nextDocNo(suggest) { const s = all('settings') || {}; const n = Math.max(+s.nextDoc || 1, +suggest || 0); LS.set('settings', { ...s, nextDoc: n + 1 }); return n; },
   };
@@ -101,6 +104,14 @@ function firebaseStore() {
       const s = await getDocs(query(collection(db, 'bills'), where('created', '>=', from), where('created', '<', to), orderBy('created', 'desc'), limit(2000)));
       return s.docs.map(d => ({ ...d.data(), id: d.id }));
     },
+    onStock(cb) {
+      let st = {}, ins = [], a = false, b = false;
+      const go = () => { if (a && b) cb(st, ins); };
+      watch(collection(db, 'stock'), s => { st = {}; s.docs.forEach(d => { st[d.id] = d.data(); }); a = true; go(); });
+      watch(collection(db, 'stockIn'), s => { ins = s.docs.map(d => ({ ...d.data(), id: d.id })); b = true; go(); });
+    },
+    saveStock(pid, d) { return d ? setDoc(doc(db, 'stock', pid), d) : deleteDoc(doc(db, 'stock', pid)); },
+    addStockIn(r) { const { id, ...rest } = r; return setDoc(doc(db, 'stockIn', id), rest); },
     onPrices(cb) { watch(collection(db, 'prices'), s => { const o = {}; s.docs.forEach(d => { o[d.id] = d.data(); }); cb(o); }); },
     savePrice(k, d) { return setDoc(doc(db, 'prices', k), d); },
     // Unique bill numbers across all devices; falls back to the suggestion when offline.

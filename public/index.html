@@ -104,6 +104,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 6px;
       <button data-v="prod">สินค้า</button>
       <button data-v="hist">ประวัติ</button>
       <button data-v="sum">ยอดขาย</button>
+      <button data-v="stk">สต็อก</button>
       <button data-v="set">ตั้งค่า</button>
     </nav>
     <div id="status">กำลังโหลดข้อมูล…</div>
@@ -193,6 +194,18 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 6px;
       <div style="align-self:end"><button class="pri" id="sumGo" style="width:100%">สรุป</button></div>
     </div>
     <div id="sumOut"></div>
+  </section>
+
+  <section class="view" id="v-stk">
+    <h2 style="margin-top:0">สต็อกสินค้า (แบบคร่าวๆ)</h2>
+    <p class="small">นับของตัวที่อยากติดตามครั้งเดียว แล้วกด "+ ของเข้า" ทุกครั้งที่ของมาส่ง บิลที่ขายจะหักออกเอง (หักเฉพาะบรรทัดที่หน่วยเดียวกับที่นับ)</p>
+    <div class="box filt">
+      <div style="flex:2"><label for="stkName">สินค้า</label><input id="stkName" list="stkNames" placeholder="พิมพ์ชื่อแล้วเลือก"><datalist id="stkNames"></datalist></div>
+      <div><label for="stkQty">มีอยู่ตอนนี้</label><input id="stkQty" type="number" inputmode="decimal" placeholder="จำนวน"></div>
+      <div style="align-self:end"><button class="pri" id="stkAdd" style="width:100%">ตั้งยอด</button></div>
+    </div>
+    <div style="display:flex;gap:10px;align-items:center;margin:14px 0 6px"><input id="stkQ" placeholder="ค้นหาในรายการที่ติดตาม" style="flex:1"><span class="small" id="stkSum"></span></div>
+    <div id="stkList"></div>
   </section>
 
   <section class="view" id="v-set">
