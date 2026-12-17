@@ -16,6 +16,8 @@ export default {
       const m = url.pathname.match(/^\/r\/([A-Za-z0-9]+)$/);
       if (m) return receiptPage(env, m[1], url.searchParams.get('k') || '', url.searchParams.get('o') === '1');
       if (url.pathname === '/o') return boardPage(env, url.searchParams.get('k') || '', url.searchParams.get('t') || 'todo', url.origin);
+      const mi = url.pathname.match(/^\/img\/([A-Za-z0-9_]+)$/);
+      if (mi) return srcImage(env, mi[1], url.searchParams.get('k') || '');
       const me = url.pathname.match(/^\/e\/([A-Za-z0-9_]+)$/);
       if (me) return editPage(env, me[1], url.searchParams.get('k') || '', url.origin);
       return new Response('chokchu line bot ok');
@@ -84,7 +86,7 @@ async function handle(ev, env) {
   }
   if (msg.type === 'audio' || msg.type === 'image') {
     const media = await lineContent(env, msg.id);
-    return order(env, db, ev, who, { media, kind: msg.type });
+    return order(env, db, ev, who, { media, kind: msg.type, msgId: msg.id });
   }
   return reply(env, ev.replyToken, [helpText()]);
 }
@@ -185,7 +187,17 @@ async function order(env, db, ev, who, input) {
   const customer = (isEdit && String(r.rename || '').trim()) || guess || (isEdit ? draft.customer || '' : '');
   const bill = { customer, items, by: who, uid, from: 'line', status: 'draft', heard: input.kind === 'audio' ? short(heard) : '', at: Date.now(),
     src: isEdit && draft && draft.src ? draft.src : (input.kind === 'image' ? '📷 ' : input.kind === 'audio' ? '🎤 ' : '') + short(String(input.kind === 'audio' ? heard : text || '')).slice(0, 160),
-    first: isEdit && draft ? (draft.first || draft.at || Date.now()) : Date.now(), urgent: !!(isEdit && draft && draft.urgent) };
+    first: isEdit && draft ? (draft.first || draft.at || Date.now()) : Date.now(), urgent: !!(isEdit && draft && draft.urgent),
+    // the original order, shown on top of the editor so nobody has to remember it
+    orig: isEdit && draft && draft.orig ? draft.orig : String(input.kind === 'audio' ? heard : text || '').slice(0, 2000),
+    origKind: isEdit && draft && draft.origKind ? draft.origKind : (input.kind || 'text') };
+  if (isEdit && draft && draft.imgId) { bill.imgId = draft.imgId; bill.imgKey = draft.imgKey; }
+  if (input.kind === 'image' && input.media) {
+    bill.imgId = id; bill.imgKey = await editKey(env, 'img:' + id);
+    const small = input.media.body.byteLength < 700000;
+    await db.set('srcImg/' + id, { msgId: String(input.msgId || ''), type: input.media.type, b64: small ? b64(input.media.body) : '', at: Date.now() }).catch(e => console.log('srcImg', e));
+    pruneImgs(db).catch(() => {});
+  }
   if (input.kind === 'audio') bill.clip = id + '_v';
   else if (isEdit && draft.clip) bill.clip = draft.clip;
   await db.set('inbox/' + id, bill);
@@ -456,7 +468,7 @@ async function editPage(env, id, key, origin) {
   if (!b || b.status !== 'draft') return htmlRes('<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><p style="font:18px sans-serif;padding:20px">บิลร่างนี้ยืนยันหรือยกเลิกไปแล้ว<br><br><a href="/o?k=' + await boardKey(env) + '&t=todo">← ไปหน้าออเดอร์</a></p>');
   const products = parseCatalog(cat && cat.list).map(p => [p.id, p.name, p.unit, p.aliases.join('/')]);
   const people = ((cat && cat.customers) || []).slice(0, 400);
-  const data = { id, key, customer: b.customer || '', items: (b.items || []).map(i => ({ pid: i.pid || '', name: i.name || '', raw: i.raw || '', qty: +i.qty || 1, unit: i.unit || 'ลัง', each: +i.each > 0 ? +i.each : '', price: i.price === undefined ? '' : i.price })) };
+  const data = { id, key, orig: b.orig || String(b.src || '').replace(/^[📷🎤] ?/u, ''), origKind: b.origKind || '', img: b.imgId && b.imgKey ? '/img/' + b.imgId + '?k=' + b.imgKey : '', customer: b.customer || '', items: (b.items || []).map(i => ({ pid: i.pid || '', name: i.name || '', raw: i.raw || '', qty: +i.qty || 1, unit: i.unit || 'ลัง', each: +i.each > 0 ? +i.each : '', price: i.price === undefined ? '' : i.price })) };
   const j = x => JSON.stringify(x).replace(/</g, '\\u003c');
   const boardHref = '/o?k=' + await boardKey(env) + '&t=todo';
   return htmlRes(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><title>แก้บิล</title>
@@ -470,8 +482,10 @@ button{font:inherit;font-weight:600;border:1px solid #cfdad4;background:#fff;bor
 .bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #dde6e1;padding:10px 12px calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px;align-items:center;box-shadow:0 -3px 14px rgba(0,0,0,.08)}
 .bar .t{flex:1;font-size:14px;color:#55605a}.bar .t b{display:block;font-size:19px;color:#0b0f0d}.pri{background:#0b7a55;color:#fff;border-color:#0b7a55;padding:0 14px}.sec{padding:0 12px}
 .nr{display:flex;gap:6px}.nr input{flex:1}.tg{font-size:18px;padding:0}.sug{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.sug:empty{display:none}.sug .h{font-size:12px;color:#55605a;width:100%}.sug button{min-height:38px;padding:4px 12px;border-radius:999px;font-weight:500;font-size:15px;text-align:left}.sug button.on{border-color:#0b7a55;box-shadow:inset 0 0 0 1px #0b7a55}
+.orig{margin-top:8px;border:1px solid #f0d58a;background:#fffbea;border-radius:12px;overflow:hidden}.orig summary{list-style:none;padding:7px 10px;font-size:14px;font-weight:700;color:#7a5b00;display:flex;justify-content:space-between;cursor:pointer}.orig summary::-webkit-details-marker{display:none}
+.orig .ob{max-height:30vh;overflow:auto;padding:0 10px 8px;font-size:15px;white-space:pre-wrap}.orig img{width:100%;display:block;border-radius:8px}.orig .zm{font-size:12px;color:#7a5b00;display:block;margin-top:4px}
 .msg{margin:10px;padding:12px;border-radius:12px;background:#e3f6ec;color:#0b5a40;display:none}.small{font-size:12px;color:#7a857f}</style></head><body>
-<header><h1 style="display:flex;justify-content:space-between;align-items:center">✏️ ตรวจ/แก้บิล <a href="${boardHref}" style="font-size:14px;color:#0b7a55;text-decoration:none;border:1px solid #cfdad4;border-radius:8px;padding:4px 10px;font-weight:600">← ออเดอร์ทั้งหมด</a></h1><label for="cust">ชื่อลูกค้า</label><input id="cust" autocomplete="off" placeholder="พิมพ์หรือแตะชื่อลูกค้าด้านล่าง"><div class="sug" id="csug"></div></header>
+<header><h1 style="display:flex;justify-content:space-between;align-items:center">✏️ ตรวจ/แก้บิล <a href="${boardHref}" style="font-size:14px;color:#0b7a55;text-decoration:none;border:1px solid #cfdad4;border-radius:8px;padding:4px 10px;font-weight:600">← ออเดอร์ทั้งหมด</a></h1><label for="cust">ชื่อลูกค้า</label><input id="cust" autocomplete="off" placeholder="พิมพ์หรือแตะชื่อลูกค้าด้านล่าง"><div class="sug" id="csug"></div><details class="orig" id="orig" open hidden><summary><span id="oh">📄 ต้นฉบับที่ส่งมา</span><span id="ot">ซ่อน ▴</span></summary><div class="ob" id="ob"></div></details></header>
 <div class="msg" id="msg"></div><div id="rows"></div><button class="add" id="add">+ เพิ่มรายการ</button>
 <p class="small" style="padding:0 14px">พิมพ์ชื่อสินค้าบางคำแล้วเลือกจากรายการที่ขึ้นมา · ราคา/หน่วยใส่แล้วคูณให้เอง</p>
 <div class="bar"><div class="t"><span id="cnt"></span><b id="tot"></b></div><button class="sec" id="save">บันทึก</button><button class="pri" id="ok">ยืนยัน+พิมพ์</button></div>
@@ -495,6 +509,9 @@ function custSug(){const q=norm($('#cust').value);const l=(q?C.filter(c=>norm(c)
 $('#cust').addEventListener('input',custSug);$('#cust').addEventListener('focus',custSug);
 $('#csug').addEventListener('click',e=>{const b=e.target.closest('.pc');if(!b)return;$('#cust').value=b.textContent;$('#csug').innerHTML=''});
 $('#cust').value=D.customer;let items=D.items;
+if(D.img||D.orig){const o=$('#orig');o.hidden=false;$('#oh').textContent=D.img?'📷 รูปต้นฉบับ':D.origKind==='audio'?'🎤 เสียงที่ได้ยิน':'📄 ข้อความต้นฉบับ';
+ $('#ob').innerHTML=(D.img?'<a href="'+esc(D.img)+'" target="_blank"><img src="'+esc(D.img)+'" alt="รูปใบสั่ง"><span class="zm">แตะรูปเพื่อดูใหญ่/ซูม</span></a>':'')+(!D.img&&D.orig?esc(D.orig):'');
+ o.addEventListener('toggle',()=>{$('#ot').textContent=o.open?'ซ่อน ▴':'ดู ▾'})}
 const money=n=>Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 function each(i){return +i.each>0?i.each:(+i.qty>0&&+i.price>0?r2(i.price/i.qty):'')}
 function render(){$('#rows').innerHTML=items.map((i,n)=>'<div class="row'+(i.pid?'':' bad')+'" data-n="'+n+'"><div class="top"><div><label>'+(n+1)+'. สินค้า'+(i.raw&&i.raw!==i.name?' <span class="small">(อ่านได้ว่า '+esc(i.raw)+')</span>':'')+'</label><div class="nr"><input class="nm" value="'+esc(i.name)+'" autocomplete="off"><button class="tg" aria-label="ดูสินค้าที่ใกล้เคียง">▾</button></div></div><button class="del" aria-label="ลบ">✕</button></div><div class="sug">'+((!i.pid||(i.raw&&i.raw!==i.name)||openRow===n)?sugHtml(i,null,openRow===n):'')+'</div>'
@@ -549,6 +566,23 @@ async function editSave(req, env, id, key) {
   }
   await db.set('inbox/' + id, bill);
   return out({ ok: true });
+}
+
+/* The photo an order came from: kept in Firestore (small ones) or fetched again from LINE by message id. */
+async function srcImage(env, id, key) {
+  if (!key || key !== await editKey(env, 'img:' + id)) return new Response('not found', { status: 404 });
+  const d = await fs(env).get('srcImg/' + id);
+  if (!d) return new Response('ไม่พบรูป', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+  let body, type = d.type || 'image/jpeg';
+  if (d.b64) body = Uint8Array.from(atob(d.b64), c => c.charCodeAt(0));
+  else if (d.msgId) { try { const m = await lineContent(env, d.msgId); body = m.body; type = m.type; } catch { return new Response('รูปหมดอายุใน LINE แล้ว', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } }); } }
+  else return new Response('ไม่พบรูป', { status: 404 });
+  return new Response(body, { headers: { 'content-type': type, 'cache-control': 'private, max-age=86400', 'access-control-allow-origin': '*' } });
+}
+// keep only about a week of order photos (free Firestore space)
+async function pruneImgs(db) {
+  const old = await db.query('srcImg', 'at', 'LESS_THAN', Date.now() - 7 * 864e5, ['at']);
+  for (const x of old.slice(0, 40)) await db.del('srcImg/' + x.id).catch(() => {});
 }
 
 /* ---------- orders board: the work queue inside LINE (what still needs checking / printing / money) ---------- */
@@ -614,7 +648,7 @@ async function boardPage(env, key, tab, origin) {
 <div class="tp"><span class="pill ${cl}">${lb}</span>${urg}</div>
 <div class="h"><b>${e(x.customer || '(ยังไม่มีชื่อลูกค้า)')}</b><em>${tot(x) ? e(money(tot(x))) : '-'}</em></div>
 <div class="s">${when} · ${(x.items || []).length} รายการ${x.by ? ' · ' + e(x.by) : ''}</div>
-${x.src && x._k === 'd' ? `<div class="src">ที่ส่งมา: ${e(x.src)}</div>` : ''}<div class="i">${e(its(x))}</div><div class="steps">${steps(x)}</div><div class="a">${btns}</div></div>`;
+${x._k === 'd' && x.imgId && x.imgKey ? `<img class="th" loading="lazy" src="/img/${e(x.imgId)}?k=${e(x.imgKey)}" alt="">` : ''}${x.src && x._k === 'd' ? `<div class="src">ที่ส่งมา: ${e(x.src)}</div>` : ''}<div class="i">${e(its(x))}</div><div class="steps">${steps(x)}</div><div class="a">${btns}</div></div>`;
   };
   const mark = x => ({ ...x, _k: 'b' });
   const list = (arr, kind, empty) => arr.length ? arr.map(x => card(x, kind)).join('') : `<p class="em">${empty}</p>`;
@@ -634,7 +668,7 @@ header{background:#fff;position:sticky;top:0;z-index:5;border-bottom:1px solid #
 .s{font-size:13px;color:#7a857f}.src{font-size:13px;color:#55605a;background:#f5f7f6;border-radius:8px;padding:4px 8px;margin-top:4px;white-space:pre-line;max-height:4.4em;overflow:hidden}.i{font-size:14px;margin:4px 0 6px;color:#333}
 .steps{font-size:12px;color:#9aa49f;margin:0 0 8px;display:flex;flex-wrap:wrap;gap:3px;align-items:center}.steps i{font-style:normal}.st{border-radius:6px;padding:1px 6px;background:#f0f2f1}.st.ok{background:#dcf3e8;color:#0b6a4a}.st.now{background:#fde2e2;color:#a8281b;font-weight:700}.k-o .st.now{background:#fdebd3;color:#a04000}.st.due{background:#fff4e5;color:#a04000}
 .a{display:flex;gap:8px}.b{flex:1;display:flex;align-items:center;justify-content:center;font:inherit;font-weight:600;font-size:15px;min-height:44px;border:1px solid #cfdad4;background:#fff;border-radius:10px;color:#0b0f0d;text-decoration:none}.b.g{background:#0b7a55;border-color:#0b7a55;color:#fff}
-.em{text-align:center;color:#7a857f;padding:30px 10px}.tot{background:#fff4e5;border-radius:12px;padding:10px 12px;margin:10px 0;font-weight:600}.hint{font-size:12px;color:#7a857f;margin:8px 2px 0}.busy{opacity:.5;pointer-events:none}</style></head><body>
+.em{text-align:center;color:#7a857f;padding:30px 10px}.tot{background:#fff4e5;border-radius:12px;padding:10px 12px;margin:10px 0;font-weight:600}.hint{font-size:12px;color:#7a857f;margin:8px 2px 0}.busy{opacity:.5;pointer-events:none}.th{float:right;width:64px;height:64px;object-fit:cover;border-radius:8px;margin:4px 0 4px 8px;border:1px solid #dde6e1}</style></head><body>
 <header><h1>📋 ออเดอร์ <a href="">↻ รีเฟรช</a></h1>
 <div class="cnt"><div class="r"><b>${d.drafts.length}</b>ต้องตรวจ</div><div class="o"><b>${d.waiting.length}</b>รอพิมพ์</div><div class="g"><b>${d.done.length}</b>เสร็จวันนี้</div><div><b style="font-size:15px;line-height:1.6">${e(money(d.todayTotal))}</b>ยอดวันนี้</div></div>
 <div class="tabs"><button data-t="todo">ต้องทำ<span class="n${d.todo.length ? ' r' : ''}">${d.todo.length}</span></button><button data-t="done">เสร็จวันนี้<span class="n">${d.done.length}</span></button><button data-t="un">ยังไม่จ่าย<span class="n${d.un.length ? ' r' : ''}">${d.un.length}</span></button></div></header>
@@ -1227,10 +1261,10 @@ function fs(env) {
     arrayAdd(path, field, v) { return xf(path, field, 'appendMissingElements', v); },
     arrayRemove(path, field, v) { return xf(path, field, 'removeAllFromArray', v); },
     async list(coll) { const d = await call('GET', coll, null, '?pageSize=300'); return ((d && d.documents) || []).map(x => ({ ...fromFields(x.fields || {}), id: x.name.split('/').pop() })); },
-    async query(coll, field, op, value) {
+    async query(coll, field, op, value, only) {
       const root = `projects/${env.PROJECT_ID}/databases/(default)/documents`;
       const res = await fetch(`https://firestore.googleapis.com/v1/${root}:runQuery`, { method: 'POST', headers: { authorization: 'Bearer ' + (await idToken(env)), 'content-type': 'application/json' },
-        body: JSON.stringify({ structuredQuery: { from: [{ collectionId: coll }], where: { fieldFilter: { field: { fieldPath: field }, op, value: toVal(value) } }, limit: 500 } }) });
+        body: JSON.stringify({ structuredQuery: { from: [{ collectionId: coll }], where: { fieldFilter: { field: { fieldPath: field }, op, value: toVal(value) } }, ...(only ? { select: { fields: only.map(f => ({ fieldPath: f })) } } : {}), limit: 500 } }) });
       if (!res.ok) throw new Error('ฐานข้อมูล ' + res.status);
       const j = await res.json(); return (Array.isArray(j) ? j : []).filter(r => r.document).map(r => ({ ...fromFields(r.document.fields || {}), id: r.document.name.split('/').pop() }));
     },

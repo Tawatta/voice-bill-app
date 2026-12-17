@@ -243,13 +243,21 @@ async function parseNow(audio){
   items.push(...got);$('#txt').value='';renderItems();
   const bad=got.filter(i=>!i.pid).length;toast((fresh?'เริ่มบิลใหม่ให้แล้ว · ':'')+`ลงแล้ว ${got.length} รายการ`+(cust?` ลูกค้า ${cust}`:'')+(bad?` (ไม่รู้จัก ${bad} รายการ ช่วยเลือกให้หน่อย)`:'')+' ตรวจก่อนพิมพ์นะ',4500)}
 $('#go').onclick=()=>parseNow(null);
+/* The original order (photo or text) stays on top of the bill while checking it, so nobody has to remember it. */
+function setSource(o){const box=$('#srcBox');if(!o||(!o.img&&!o.text)){box.hidden=true;$('#srcBody').innerHTML='';return}
+  $('#srcHead').textContent=o.img?'📷 รูปต้นฉบับ':o.kind==='audio'?'🎤 เสียงที่ได้ยิน':'📄 ข้อความต้นฉบับ';
+  $('#srcBody').innerHTML=o.img?`<img src="${esc(o.img)}" alt="รูปใบสั่ง"><div class="small">แตะรูปเพื่อขยาย/ย่อ</div>`:esc(o.text);box.open=true;box.hidden=false}
+$('#srcBox').addEventListener('toggle',()=>{$('#srcTog').textContent=$('#srcBox').open?'ซ่อน ▴':'ดู ▾'});
+$('#srcX').onclick=e=>{e.preventDefault();setSource(null)};
+$('#srcBody').addEventListener('click',e=>{if(e.target.tagName==='IMG')e.target.classList.toggle('big')});
+function inboxSource(b){return b.imgId&&b.imgKey&&lineCfg.botUrl?{img:lineCfg.botUrl+'/img/'+b.imgId+'?k='+b.imgKey}:(b.orig||b.src)?{text:b.orig||String(b.src).replace(/^[📷🎤] ?/u,''),kind:b.origKind}:null}
 /* Photo of a slip or bill: shrink it on the phone, the bot's server reads it like a LINE photo. */
 function shrinkImage(file,max=1600){return new Promise((ok,bad)=>{const img=new Image();img.onload=()=>{const s=Math.min(1,max/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(img.src);ok(c.toDataURL('image/jpeg',.85).split(',')[1])};img.onerror=()=>bad(new Error('เปิดรูปไม่ได้'));img.src=URL.createObjectURL(file)})}
 $('#photoIn').onchange=async e=>{const f=e.target.files&&e.target.files[0];e.target.value='';if(!f)return;
   if(!botReady()){toast('อ่านรูปต้องใช้บอท LINE: ส่งข้อความหาบอทหนึ่งครั้ง แล้วเปิดแอปใหม่',6000);return}
   const lb=$('#photoBtn');lb.style.opacity=.5;lb.style.pointerEvents='none';const old=lb.firstChild.textContent;lb.firstChild.textContent='AI กำลังอ่านรูป… ';
   const fresh=freshIfPrinted();
-  try{const img=await shrinkImage(f);const tok=await store.idToken();
+  try{const img=await shrinkImage(f);setSource({img:'data:image/jpeg;base64,'+img});const tok=await store.idToken();
     const res=await fetch(lineCfg.botUrl+'/api/read',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+tok},body:JSON.stringify({image:img}),signal:AbortSignal.timeout(35000)});
     const j=await res.json().catch(()=>({}));if(!res.ok)throw new Error(j.error||('bot '+res.status));
     const got=aiItems({items:(j.items||[]).map(i=>({id:i.pid||'',said:i.pid?i.raw||i.name:i.name,qty:i.qty,unit:i.unit,price:i.price,each:i.each}))});const cust=String(j.customer||'').trim();
@@ -266,9 +274,9 @@ $('#newBill').onclick=()=>{if(items.length&&!editingBill&&!$('#newBill').dataset
   delete $('#newBill').dataset.sure;$('#newBill').textContent='บิลใหม่';justPrinted=false;$('#paid').checked=false;items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;renderItems()};
 $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(receiptText(current()));toast('คัดลอกแล้ว วางในไลน์ได้เลย')}catch{toast('คัดลอกไม่ได้ในเครื่องนี้')}};
 if($('#dockPrint'))$('#dockPrint').onclick=()=>$('#print').click();
-if($('#dockNew'))$('#dockNew').onclick=()=>{justPrinted=false;$('#paid').checked=false;items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;renderItems();quick();window.scrollTo(0,0)};
+if($('#dockNew'))$('#dockNew').onclick=()=>{setSource(null);justPrinted=false;$('#paid').checked=false;items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;renderItems();quick();window.scrollTo(0,0)};
 
-function freshIfPrinted(){if(!justPrinted)return false;justPrinted=false;$('#paid').checked=false;items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;return true}
+function freshIfPrinted(){if(!justPrinted)return false;setSource(null);justPrinted=false;$('#paid').checked=false;items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;return true}
 let printing=false;
 $('#print').onclick=async()=>{
   if(printing)return;if(!items.length){toast('ยังไม่มีรายการ');return}
@@ -666,7 +674,7 @@ function syncCatalog(){if(!store.syncCatalog)return;clearTimeout(catTimer);catTi
   store.syncCatalog(list,knownCustomers().slice(0,500)).catch(e=>console.warn('catalog',e))},4000)}
 /* "✏️ แก้หลายรายการในแอป" in LINE opens ?inbox=<draft id>: load that draft into the bill editor. */
 function openInbox(b){items=(b.items||[]).map(i=>({id:uid(),raw:i.raw||i.name,pid:i.pid||null,name:i.name,qty:i.qty,unit:i.unit||'ลัง',price:i.price===undefined?'':i.price,each:+i.each>0?+i.each:'',sure:i.pid?.9:0}));
-  justPrinted=false;editingBill=null;fromInbox=b.id;$('#paid').checked=false;$('#cust').value=b.customer||'';$('#docno').value=settings.nextDoc;$('#cust').dispatchEvent(new Event('change'));renderItems();show('bill')}
+  justPrinted=false;editingBill=null;fromInbox=b.id;setSource(inboxSource(b));$('#paid').checked=false;$('#cust').value=b.customer||'';$('#docno').value=settings.nextDoc;$('#cust').dispatchEvent(new Event('change'));renderItems();show('bill')}
 async function openInboxFromLink(){const id=new URLSearchParams(location.search).get('inbox');if(!id)return;history.replaceState(null,'',location.pathname);
   if(!store.getInbox){toast('เปิดบิลจาก LINE ได้เมื่อเข้าสู่ระบบแล้ว');return}
   try{const b=await store.getInbox(id);if(!b){toast('ไม่พบบิลร่างนี้แล้ว (อาจยืนยันหรือยกเลิกไปแล้ว)',5000);return}openInbox(b);toast('เปิดบิลร่างจาก LINE แล้ว แก้ได้เลย ▾ เลือกสินค้า แล้วกดพิมพ์บิล',5000)}catch(e){console.error(e);toast('เปิดบิลจาก LINE ไม่ได้ ('+(e.code||'')+')',5000)}}
@@ -677,7 +685,7 @@ $('#inbox').addEventListener('click',async e=>{const row=e.target.closest('.b');
   if(e.target.classList.contains('ib-open')){
     if(items.length&&!editingBill&&fromInbox!==b.id&&!e.target.dataset.sure){e.target.dataset.sure=1;e.target.textContent='มีบิลค้างอยู่ กดอีกครั้งเพื่อแทนที่';return}
     items=b.items.map(i=>({id:uid(),raw:i.raw||i.name,pid:i.pid||null,name:i.name,qty:i.qty,unit:i.unit||'ลัง',price:i.price===undefined?'':i.price,each:+i.each>0?+i.each:'',sure:i.pid?.9:0}));
-    editingBill=null;fromInbox=b.id;$('#cust').value=b.customer||'';$('#docno').value=settings.nextDoc;$('#cust').dispatchEvent(new Event('change'));renderItems();
+    editingBill=null;fromInbox=b.id;setSource(inboxSource(b));$('#cust').value=b.customer||'';$('#docno').value=settings.nextDoc;$('#cust').dispatchEvent(new Event('change'));renderItems();
     toast('เปิดบิลจาก LINE แล้ว ตรวจแล้วกดพิมพ์บิล',3500);$('#items').scrollIntoView({behavior:'smooth'})}});
 function renderLine(){const u=lineCfg.users||{};const ids=Object.keys(u);
   const live=lineCfg.pairCode&&lineCfg.pairUntil>Date.now();

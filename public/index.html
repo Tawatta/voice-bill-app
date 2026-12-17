@@ -141,12 +141,15 @@ h2{font-size:20px}
   nav button{flex:1 1 0!important;flex-direction:column;gap:0;min-height:54px!important;padding:2px 0!important;font-size:11px!important;font-weight:600;border-radius:12px;color:var(--mute)}
   nav button .ic{font-size:21px;line-height:1.2;filter:grayscale(1);opacity:.75}
   nav button[aria-current=page]{background:light-dark(#e3f6ec,#0d3a26);color:var(--gd);border-color:transparent}nav button[aria-current=page] .ic{filter:none;opacity:1}
+  .srcbox.srcbox{position:sticky;top:0}
   main.wrap{padding-bottom:calc(130px + env(safe-area-inset-bottom))}
   #dock{bottom:calc(62px + env(safe-area-inset-bottom))!important}body.docked main.wrap{padding-bottom:calc(200px + env(safe-area-inset-bottom))}
   .toast{bottom:calc(84px + env(safe-area-inset-bottom))}body.docked .toast{bottom:calc(150px + env(safe-area-inset-bottom))}
   .printhelp{bottom:84px}
   body.easy nav{display:none}body.easy #dock{bottom:0!important}body.easy main.wrap{padding-bottom:calc(130px + env(safe-area-inset-bottom))}body.easy .toast{bottom:calc(90px + env(safe-area-inset-bottom))}
 }
+.srcbox{position:relative;z-index:6;margin:0 0 10px;border:1px solid #e5cf7a;background:light-dark(#fffbea,#2a2410);border-radius:12px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.08)}.srcbox[hidden]{display:none}.srcbox summary{list-style:none;display:flex;justify-content:space-between;align-items:center;padding:6px 10px;font-weight:700;font-size:14px;color:light-dark(#7a5b00,#f1d27a);cursor:pointer}.srcbox summary::-webkit-details-marker{display:none}.srcbox summary button{min-height:32px;min-width:36px;padding:0 8px;margin-left:6px}
+#srcBody{max-height:32vh;overflow:auto;padding:0 10px 10px;white-space:pre-wrap;font-size:15px}#srcBody img{width:100%;display:block;border-radius:8px;cursor:zoom-in}#srcBody img.big{max-width:none;width:200%}
 .inbox{border:2px solid var(--g);border-radius:14px;padding:6px 12px 12px;margin-bottom:14px;background:#f2fbf4}.inbox h2{margin:6px 0}
 .printhelp{position:fixed;left:12px;right:12px;bottom:16px;z-index:50;background:#fff;border:2px solid #222;border-radius:14px;padding:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;box-shadow:0 6px 24px #0003}.printhelp a{background:var(--g);color:#fff;font-weight:600;padding:10px 16px;border-radius:10px;text-decoration:none}
 @media print{@page{size:80mm auto;margin:0}body>*{display:none!important}#printArea{display:block!important;width:72mm;padding:3mm 4mm 8mm;font:13px/1.45 Sarabun,Tahoma,sans-serif;color:#000;background:#fff}#printArea hr{border-top-color:#000}}
@@ -198,6 +201,7 @@ h2{font-size:20px}
         <div id="topBox" hidden><h3 class="sm">แตะเพิ่มเร็ว (ขายบ่อย)</h3><div class="chips" id="topChips"></div></div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><h2>รายการในบิล</h2><label class="chk ok"><input type="checkbox" id="paid"> รับเงินแล้ว</label></div>
         <div class="acts" id="lastBox" style="display:none;margin:0 0 10px"><button id="useLast">ใช้ราคาครั้งก่อนของลูกค้านี้</button></div>
+        <details class="srcbox" id="srcBox" open hidden><summary><span id="srcHead">📷 ต้นฉบับ</span><span><span id="srcTog">ซ่อน ▴</span> <button type="button" id="srcX" aria-label="ปิดต้นฉบับ">✕</button></span></summary><div id="srcBody"></div></details>
         <div class="items" id="items"></div>
       </div>
       <div class="side">
