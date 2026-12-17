@@ -39,7 +39,7 @@ main{padding:20px 0 60px}
 #dock{position:fixed;left:0;right:0;bottom:0;z-index:8;display:flex;align-items:center;gap:12px;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line);box-shadow:0 -4px 16px rgba(0,0,0,.08)}#dock[hidden]{display:none}#dockInfo{flex:1;font-size:14px;line-height:1.35;color:var(--mute)}#dockInfo b{color:var(--ink);font-size:18px}#dockInfo b.red{color:#c0392b;font-size:14px}#dock button{min-width:130px}
 body.docked main{padding-bottom:110px}body.docked .toast{bottom:90px}
 @media(min-width:1000px){#dock{display:none!important}body.docked main{padding-bottom:60px}body.docked .toast{bottom:20px}}
-@media(max-width:600px){.top{padding:10px 12px;gap:8px}.top h1{font-size:20px}nav{flex-wrap:nowrap;overflow-x:auto;width:100%;scrollbar-width:none}nav::-webkit-scrollbar{display:none}nav button{flex:0 0 auto;min-height:38px;padding:4px 14px}#status,.who{font-size:12px}}
+@media(max-width:600px){.top{padding:10px 12px;gap:8px}.top h1{font-size:20px}nav{flex-wrap:nowrap;overflow-x:auto;width:100%;scrollbar-width:none}nav::-webkit-scrollbar{display:none}nav button{flex:1 0 auto;min-height:38px;padding:4px 8px;font-size:15px}nav{gap:4px}#status,.who{font-size:12px}}
 .view{display:none}.view.on{display:block}
 .grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:24px;align-items:start}
 @media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
@@ -82,16 +82,21 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 6px;
 .small{font-size:14px;color:var(--mute)}
 .filt{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}.filt .wide{grid-column:span 2}@media(max-width:420px){.filt .wide{grid-column:auto}}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:18px 0}
-.kpi{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px}.kpi b{display:block;font-size:30px;line-height:1.1;color:var(--gd)}.kpi span{font-size:14px;color:var(--mute)}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px}.kpi b{display:block;font-size:26px;line-height:1.1;color:var(--gd)}.kpi span{font-size:14px;color:var(--mute)}
 .bars{display:flex;flex-direction:column;gap:8px}.bar{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,2fr) auto;gap:10px;align-items:center;font-size:15px}
-.chart{overflow:hidden;margin:6px 0 4px}.chart .gl{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}.chart .ax{fill:var(--mute);font-size:24px}.chart .bk{fill:var(--g)}.chart .bk.hi{fill:var(--gd)}.chart g:hover .bk{fill:var(--gd)}
-.stack tr.cdet td{padding-inline-start:0!important}.stack tr.cdet td::before{content:none}tr.late td{background:var(--pk);color:var(--pkink)}.lnk{background:none;border:0;padding:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;min-height:0}
+.seg{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 0 14px;padding-bottom:2px}.seg::-webkit-scrollbar{display:none}.seg button{flex:0 0 auto;border-radius:999px;min-height:40px;padding:6px 16px;font-weight:600}.seg button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}.seg .ref{margin-left:auto;padding:0;min-width:40px}
+#v-sum .dsec{display:none}#v-sum[data-d=ov] .dsec[data-sec=ov],#v-sum[data-d=day] .dsec[data-sec=day],#v-sum[data-d=prod] .dsec[data-sec=prod],#v-sum[data-d=cust] .dsec[data-sec=cust],#v-sum[data-d=price] .dsec[data-sec=price]{display:block}
+.dsec h3{font-size:17px;margin:18px 0 4px}.cgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px 28px}.cgrid>div{min-width:0}
+.chart{overflow:hidden;margin:6px 0 4px;max-width:620px}.chart .gl{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}.chart .ax{fill:var(--mute);font-size:22px}.chart .bk{fill:var(--g)}.chart .bk.hi{fill:var(--gd)}.chart g:hover .bk{fill:var(--gd)}
+.stack tr.cdet td{padding-inline-start:0!important}.stack tr.cdet td::before{content:none}details.more{margin:0 0 10px}details.more>summary{cursor:pointer;font-weight:600;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card);list-style:none}details.more[open]>summary{margin-bottom:10px}
+tr.late td{background:var(--pk);color:var(--pkink)}.clist{display:flex;flex-direction:column;border-top:1px solid var(--line)}.crow{display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid var(--line)}.crow.late{background:var(--pk);color:var(--pkink)}.crow .lnk{flex:1;text-align:left;text-decoration:none;display:flex;flex-direction:column}.crow .lnk span{font-size:13px;opacity:.8}.crow em{font-style:normal;font-weight:700}.cdet{padding:8px 4px 14px;border-bottom:1px solid var(--line)}.lnk{background:none;border:0;padding:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;min-height:0}
 .bar i{display:block;height:14px;border-radius:7px;background:var(--g)}.bar em{font-style:normal;white-space:nowrap;font-weight:600}
 @media(max-width:600px){.bar{grid-template-columns:minmax(0,1fr) auto}.bar .tr{grid-column:1/-1;order:3}}
 .bills .b .amt{font-weight:700;white-space:nowrap}
 .bills .b{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .dlg{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;place-items:center;z-index:8;padding:16px}
 .dlg .box{background:var(--bg);max-width:420px;width:100%}
+@media(max-width:600px){.stack #pBody tr{grid-template-columns:minmax(0,1fr) 96px 52px;gap:6px;align-items:center;border-bottom:1px solid var(--line)}.stack #pBody td{padding:0;border:0}.stack #pBody td::before{content:none}.stack #pBody td:nth-child(3){grid-column:1/-1;grid-row:2}.stack #pBody td:nth-child(4){grid-row:1;grid-column:3}#pBody input,#pBody select{min-height:38px;padding:6px 8px;font-size:15px}#pBody .e-al{min-height:32px;font-size:13px;margin-top:0!important;border-style:dashed}#pBody .e-del{min-height:38px;padding:4px 8px;font-size:13px}}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:6em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:5.5em;margin-inline-start:-6em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
 .who{display:flex;gap:8px;align-items:center;font-size:14px;width:100%;flex-wrap:wrap}.who button{min-height:36px;padding:4px 12px;background:transparent;color:#fff;border-color:rgba(255,255,255,.5);font-size:14px}
 .login{position:fixed;inset:0;background:var(--g);display:grid;place-items:center;padding:16px;z-index:20}.login[hidden]{display:none}
@@ -161,19 +166,21 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 6px;
 
   <section class="view" id="v-prod">
     <h2 style="margin-top:0">รายการสินค้า</h2>
-    <p class="small">ใส่ชื่อเรียกอื่นได้หลายชื่อ คั่นด้วย / เวลาแก้สินค้าในบิล ระบบจะจำชื่อที่พูดไว้ให้เอง</p>
+    <p class="small">เวลาแก้สินค้าในบิล ระบบจะจำชื่อเรียกไว้ให้เอง ไม่ต้องมาเพิ่มที่นี่</p>
+    <input id="pSearch" type="search" placeholder="🔍 ค้นหาสินค้า หรือชื่อเรียก" autocomplete="off" style="margin:4px 0 10px">
+    <details class="more"><summary>+ เพิ่มสินค้าใหม่</summary>
     <div class="box pform">
       <div><label for="pName">ชื่อสินค้า (ตามที่พิมพ์ในบิล)</label><input id="pName" placeholder="เช่น อายิ500g"></div>
       <div><label for="pUnit">หน่วยหลัก</label><select id="pUnit"></select></div>
       <div><label for="pAl">ชื่อเรียกอื่น</label><input id="pAl" placeholder="เช่น ผงชูรส/อายิครึ่งโล"></div>
       <button class="pri" id="pAdd">เพิ่ม</button>
-    </div>
+    </div></details>
+    <details class="more"><summary>นำเข้า / คัดลอกรายการ</summary>
     <div class="acts">
-      <input id="pSearch" placeholder="ค้นหาสินค้า" style="max-width:360px">
       <button class="pri" id="xlsBtn">นำเข้าจาก Excel</button><input type="file" id="xlsFile" accept=".xlsx,.xls,.csv,.txt" hidden>
       <button id="bulkBtn">วางรายการทีละหลายตัว</button>
       <button id="exportBtn">คัดลอกรายการทั้งหมด</button>
-    </div>
+    </div></details>
     <p class="small" id="pCount"></p>
     <div class="scroll"><table class="stack"><thead><tr><th>ชื่อสินค้า</th><th>หน่วย</th><th>ชื่อเรียกอื่น</th><th></th></tr></thead><tbody id="pBody"></tbody></table></div>
   </section>
@@ -192,10 +199,13 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 6px;
     <div class="bills" id="bills"></div>
   </section>
 
-  <section class="view" id="v-sum">
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h2 style="margin:0">ภาพรวมร้าน</h2><button id="dashGo">รีเฟรช</button></div>
+  <section class="view" id="v-sum" data-d="ov">
+    <div class="seg" id="dashTabs" role="tablist" aria-label="เลือกดู">
+      <button data-d="ov" aria-selected="true">ภาพรวม</button><button data-d="day">ยอดรายวัน/เดือน</button><button data-d="prod">สินค้า</button><button data-d="cust">ลูกค้า</button><button data-d="price">ราคาย้อนหลัง</button>
+      <button id="dashGo" class="ref" aria-label="รีเฟรช" title="รีเฟรช">↻</button>
+    </div>
     <div id="dashOut"></div>
-    <h2>สรุปยอดขายตามวัน/เดือน</h2>
+    <div class="dsec" data-sec="day">
     <div class="box filt">
       <div><label for="sumKind">ดูแบบ</label><select id="sumKind"><option value="d">รายวัน</option><option value="m">รายเดือน</option></select></div>
       <div><label for="sumDay">วันที่</label><input type="date" id="sumDay"></div>
@@ -203,6 +213,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 6px;
       <div style="align-self:end"><button class="pri" id="sumGo" style="width:100%">สรุป</button></div>
     </div>
     <div id="sumOut"></div>
+    </div>
   </section>
 
   <section class="view" id="v-stk">

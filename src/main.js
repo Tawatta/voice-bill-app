@@ -483,20 +483,24 @@ async function runDash(){
     .filter(c=>c.visits>=2).sort((a,b)=>(b.late-a.late)||b.amt-a.amt).slice(0,30);
   const late=cust.filter(c=>c.late);
   DASH={cust,list:last90};
-  out.innerHTML=`<div class="kpis">
+  out.innerHTML=`<div class="dsec" data-sec="ov"><div class="kpis">
    <div class="kpi"><span>วันนี้</span><b>${esc(money(tToday))}</b><span>บาท · ${days[29].n} บิล</span></div>
    <div class="kpi"><span>เดือนนี้</span><b>${esc(money(tMonth))}</b><span>${pct==null?'ยังไม่มีข้อมูลเดือนก่อน':`${pct>=0?'▲':'▼'} ${Math.abs(pct)}% เทียบช่วงเดียวกันเดือนก่อน`}</span></div>
    <div class="kpi"><span>วันที่ขายดีสุดของสัปดาห์</span><b>${esc(best.v?best.k:'-')}</b><span>${best.v?'เฉลี่ย '+esc(money(best.v))+' บาท/วัน':'ยังมีข้อมูลน้อย'}</span></div>
-   <div class="kpi"><span>ลูกค้าที่หายไปนานกว่าปกติ</span><b>${late.length}</b><span>ราย (ดูด้านล่าง)</span></div></div>
-  <h2>ยอดขาย 30 วันล่าสุด</h2>${colChart(days,{label:r=>new Date(r.k).getDate()+'',tip:r=>thDay(new Date(r.k))+': '+money(r.v)+' บาท ('+r.n+' บิล)',hi:r=>r.k===today})}
-  <h2>ขายดีวันไหน (เฉลี่ยต่อวันที่เปิดขาย 90 วัน)</h2>${colChart(wdr,{h:120,tip:r=>r.k+': เฉลี่ย '+money(r.v)+' บาท ('+r.dn+' วัน)'})}
-  <h2>สินค้าขายดี 30 วัน (ตามยอดเงิน)</h2>${top.length?bars(top,x=>x.amt||x.qty,x=>(x.amt?money(x.amt)+' บ.':'-'),x=>x.qty.toLocaleString()+' '+x.unit):'<p class="small">ยังไม่มี</p>'}
-  <h2>เคยขาย แต่ 30 วันนี้ไม่มีใครซื้อ</h2>${gone.length?`<p class="small">${gone.map(p=>esc(p.k)).join(' · ')}</p>`:'<p class="small">ไม่มี</p>'}
-  <h2>ลูกค้าประจำ</h2><p class="small">แตะชื่อเพื่อดูของที่ลูกค้าคนนั้นสั่งประจำ · สีชมพู = หายไปนานกว่าปกติ</p>
-  <table class="stack"><thead><tr><th>ลูกค้า</th><th>ซื้อล่าสุด</th><th>ปกติสั่งทุก</th><th>ยอด 90 วัน</th></tr></thead><tbody>
-  ${cust.map((c,i)=>`<tr class="${c.late?'late':''}"><td data-l="ลูกค้า"><button class="lnk" data-c="${i}">${esc(c.k)}</button></td><td data-l="ซื้อล่าสุด">${c.since===0?'วันนี้':c.since+' วันก่อน'}</td><td data-l="ปกติสั่งทุก">${c.usual!=null?Math.max(1,Math.round(c.usual))+' วัน':'-'}</td><td data-l="ยอด 90 วัน">${esc(money(c.amt))}</td></tr><tr class="cdet" id="cdet${i}" hidden><td colspan="4"></td></tr>`).join('')||'<tr><td colspan="4" class="small">ยังไม่มีลูกค้าที่ซื้อมากกว่า 1 ครั้ง</td></tr>'}
-  </tbody></table>
-  <h2>ราคาสินค้าย้อนหลัง</h2><div class="box"><label for="ptQ">พิมพ์ชื่อสินค้า</label><input id="ptQ" list="ptList" placeholder="เช่น รสดี"><datalist id="ptList">${[...new Set(last90.flatMap(b=>(b.items||[]).map(i=>i.name)))].slice(0,800).map(n=>`<option value="${esc(n)}">`).join('')}</datalist><div id="ptOut"></div></div>`;
+   <div class="kpi"><span>ลูกค้าที่หายไปนานกว่าปกติ</span><b>${late.length}</b><span>ราย (ดูในหมวดลูกค้า)</span></div></div>
+  <div class="cgrid"><div><h3>ยอดขาย 30 วันล่าสุด</h3>${colChart(days,{label:r=>new Date(r.k).getDate()+'',tip:r=>thDay(new Date(r.k))+': '+money(r.v)+' บาท ('+r.n+' บิล)',h:120,hi:r=>r.k===today})}</div>
+  <div><h3>ขายดีวันไหน <span class="small">(เฉลี่ยต่อวัน 90 วัน)</span></h3>${colChart(wdr,{h:120,label:r=>({'อาทิตย์':'อา','จันทร์':'จ','อังคาร':'อ','พุธ':'พ','พฤหัสฯ':'พฤ','ศุกร์':'ศ','เสาร์':'ส'})[r.k]||r.k,tip:r=>r.k+': เฉลี่ย '+money(r.v)+' บาท ('+r.dn+' วัน)'})}</div></div>
+  ${top.length?`<h3>ขายดี 5 อันดับ (30 วัน)</h3>${bars(top.slice(0,5),x=>x.amt||x.qty,x=>(x.amt?money(x.amt)+' บ.':'-'),x=>x.qty.toLocaleString()+' '+x.unit)}`:''}
+  ${late.length?`<h3>ลูกค้าที่หายไปนานกว่าปกติ</h3><p class="small">${late.slice(0,8).map(c=>esc(c.k)+' ('+c.since+' วัน)').join(' · ')}</p>`:''}</div>
+  <div class="dsec" data-sec="prod">
+  <h3 style="margin-top:0">สินค้าขายดี 30 วัน (ตามยอดเงิน)</h3>${top.length?bars(top,x=>x.amt||x.qty,x=>(x.amt?money(x.amt)+' บ.':'-'),x=>x.qty.toLocaleString()+' '+x.unit):'<p class="small">ยังไม่มี</p>'}
+  <h3>เคยขาย แต่ 30 วันนี้ไม่มีใครซื้อ</h3>${gone.length?`<p class="small">${gone.map(p=>esc(p.k)).join(' · ')}</p>`:'<p class="small">ไม่มี</p>'}
+</div>
+  <div class="dsec" data-sec="cust"><h3 style="margin-top:0">ลูกค้าประจำ</h3><p class="small">แตะชื่อเพื่อดูของที่ลูกค้าคนนั้นสั่งประจำ · สีชมพู = หายไปนานกว่าปกติ</p>
+  <div class="clist">
+  ${cust.map((c,i)=>`<div class="crow${c.late?' late':''}"><button class="lnk" data-c="${i}"><b>${esc(c.k)}</b><span>ซื้อล่าสุด ${c.since===0?'วันนี้':c.since+' วันก่อน'}${c.usual!=null?' · ปกติทุก '+Math.max(1,Math.round(c.usual))+' วัน':''}</span></button><em>${esc(money(c.amt))}</em></div><div class="cdet" id="cdet${i}" hidden><div></div></div>`).join('')||'<p class="small">ยังไม่มีลูกค้าที่ซื้อมากกว่า 1 ครั้ง</p>'}
+  </div><p class="small">ตัวเลขขวา = ยอดซื้อ 90 วัน</p></div>
+  <div class="dsec" data-sec="price"><div class="box"><label for="ptQ">พิมพ์ชื่อสินค้า</label><input id="ptQ" list="ptList" placeholder="เช่น รสดี"><datalist id="ptList">${[...new Set(last90.flatMap(b=>(b.items||[]).map(i=>i.name)))].slice(0,800).map(n=>`<option value="${esc(n)}">`).join('')}</datalist><div id="ptOut"></div></div></div>`;
   out.querySelectorAll('.lnk').forEach(b=>b.onclick=()=>{const c=DASH.cust[+b.dataset.c];const row=$('#cdet'+b.dataset.c);row.hidden=!row.hidden;
     const its=[...c.items.values()].sort((a,b)=>b.n-a.n).slice(0,10);
     row.firstElementChild.innerHTML=`<div class="small">สั่งมา ${c.visits} ครั้ง · ของที่สั่งบ่อย:</div>`+bars(its.map(x=>({...x,v:x.n})),x=>x.n,x=>x.n+' ครั้ง',x=>'รวม '+x.qty.toLocaleString()+' '+x.unit)});
@@ -507,6 +511,7 @@ async function runDash(){
       :'<p class="small">ยังไม่มีบิลที่ใส่ราคาของสินค้านี้</p>'}}
 let DASH=null;
 $('#dashGo').onclick=runDash;
+$('#dashTabs').addEventListener('click',e=>{const b=e.target.closest('[data-d]');if(!b)return;$('#v-sum').dataset.d=b.dataset.d;$('#dashTabs').querySelectorAll('[data-d]').forEach(x=>x.setAttribute('aria-selected',x===b?'true':'false'));if(b.dataset.d==='day'&&!$('#sumOut').innerHTML)runSum()});
 
 /* ---------- stock (rough): count once, add what comes in, bills take it out ----------
    stock/{pid} {base, baseAt, low, unit}: the count at baseAt. stockIn/{id} {pid, qty, at}. Left = base + in after baseAt - sold after baseAt.
