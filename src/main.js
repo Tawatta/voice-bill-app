@@ -277,6 +277,7 @@ $('#print').onclick=async()=>{
   if(!editingBill){const sug=parseInt(b.doc,10);const n=await store.nextDocNo(isNaN(sug)?settings.nextDoc:sug);b.doc=String(n);$('#docno').value=b.doc;
     if(n>=settings.nextDoc){settings.nextDoc=n+1}}
   b.by=store.user()?.name||'';
+  b.printedAt=(editingBill&&editingBill.printedAt)||Date.now();
   $('#printArea').innerHTML=receipt(b);
   saveBill(b);savePrices(b);editingBill=b;
   if(fromInbox&&store.deleteInbox){store.deleteInbox(fromInbox).catch(()=>{});fromInbox=null}

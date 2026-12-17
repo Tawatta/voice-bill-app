@@ -14,8 +14,8 @@ export default {
     const url = new URL(req.url);
     if (req.method === 'GET') {
       const m = url.pathname.match(/^\/r\/([A-Za-z0-9]+)$/);
-      if (m) return receiptPage(env, m[1], url.searchParams.get('k') || '');
-      if (url.pathname === '/o') return boardPage(env, url.searchParams.get('k') || '', url.searchParams.get('t') || 'new', url.origin);
+      if (m) return receiptPage(env, m[1], url.searchParams.get('k') || '', url.searchParams.get('o') === '1');
+      if (url.pathname === '/o') return boardPage(env, url.searchParams.get('k') || '', url.searchParams.get('t') || 'todo', url.origin);
       const me = url.pathname.match(/^\/e\/([A-Za-z0-9_]+)$/);
       if (me) return editPage(env, me[1], url.searchParams.get('k') || '', url.origin);
       return new Response('chokchu line bot ok');
@@ -97,11 +97,12 @@ async function pair(env, db, ev, uid, code) {
   let name = 'LINE';
   try { const p = await lineApi(env, 'GET', '/v2/bot/profile/' + uid); name = p.displayName || name; } catch {}
   await db.patch('config/line', { users: { ...(line.users || {}), [uid]: { name, at: Date.now() } }, pairCode: '', pairUntil: 0 }, ['users', 'pairCode', 'pairUntil']);
+  await linkMenu(env, uid, line.richMenu === MENU_V && line.richMenuId);
   return reply(env, ev.replyToken, [{ type: 'text', text: `เชื่อมแล้วครับ คุณ${name}` }, helpText()]);
 }
 
 function helpText() {
-  return { type: 'text', text: 'ส่งออเดอร์มาได้ 3 แบบ:\n• พิมพ์ เช่น เจ๊หนิง อายิ500 2 ลัง น้ำมะขามใหญ่ 1 ลัง\n• กดไมค์ส่งข้อความเสียง พูดแบบเดียวกัน\n• ถ่ายรูปใบสั่งที่เขียนมือ\nบอทจะส่งบิลกลับมาให้ตรวจ กด "ยืนยัน" จะได้ใบเสร็จพร้อมปุ่มพิมพ์\nผิดหลายอย่าง กด ✏️ แก้บิลนี้ ในบิลร่าง\nเมนูด้านล่าง: ออเดอร์วันนี้ = ดูบิลทั้งหมดของวันนี้ ยืนยัน พิมพ์ และติ๊กจ่ายเงินได้ในหน้าเดียว' };
+  return { type: 'text', text: 'ส่งออเดอร์มาได้ 3 แบบ:\n• พิมพ์ เช่น เจ๊หนิง อายิ500 2 ลัง น้ำมะขามใหญ่ 1 ลัง\n• กดไมค์ส่งข้อความเสียง พูดแบบเดียวกัน\n• ถ่ายรูปใบสั่งที่เขียนมือ\nบอทจะส่งบิลกลับมาให้ตรวจ กด "ยืนยัน" จะได้ใบเสร็จพร้อมปุ่มพิมพ์\nผิดหลายอย่าง กด ✏️ แก้บิลนี้ ในบิลร่าง\nเมนูด้านล่าง "ออเดอร์วันนี้" = หน้ารวมงาน บอกว่าบิลไหน ①ต้องตรวจ ②รอพิมพ์ ③เสร็จแล้ว เรียงอันที่มาก่อนไว้บน กด ⚡ ให้อันด่วนขึ้นบนสุด แตะบิลเพื่อแก้' };
 }
 
 /* ---------------- reading an order ---------------- */
@@ -182,7 +183,9 @@ async function order(env, db, ev, who, input) {
   // only a name that is really in the message (photo text included); never one picked from old customers
   if (guess && !(isEdit && draft && guess === draft.customer) && !mentioned(guess, text)) guess = '';
   const customer = (isEdit && String(r.rename || '').trim()) || guess || (isEdit ? draft.customer || '' : '');
-  const bill = { customer, items, by: who, uid, from: 'line', status: 'draft', heard: input.kind === 'audio' ? short(heard) : '', at: Date.now() };
+  const bill = { customer, items, by: who, uid, from: 'line', status: 'draft', heard: input.kind === 'audio' ? short(heard) : '', at: Date.now(),
+    src: isEdit && draft && draft.src ? draft.src : (input.kind === 'image' ? '📷 ' : input.kind === 'audio' ? '🎤 ' : '') + short(String(input.kind === 'audio' ? heard : text || '')).slice(0, 160),
+    first: isEdit && draft ? (draft.first || draft.at || Date.now()) : Date.now(), urgent: !!(isEdit && draft && draft.urgent) };
   if (input.kind === 'audio') bill.clip = id + '_v';
   else if (isEdit && draft.clip) bill.clip = draft.clip;
   await db.set('inbox/' + id, bill);
@@ -431,7 +434,7 @@ async function confirmDraft(env, db, id, b, who) {
   const n = await nextDocNo(env, db, +settings.nextDoc || 1);
   const now = Date.now();
   const items = (b.items || []).map(i => ({ name: i.name, qty: i.qty, unit: i.unit, each: i.each || '', price: i.price === undefined ? '' : i.price, pid: i.pid || null }));
-  const bill = { doc: String(n), customer: b.customer || '', date: now, created: now, items, total: items.reduce((a, i) => a + (+i.price || 0), 0), by: who, from: 'line', key: rnd(16), unpaid: true };
+  const bill = { doc: String(n), customer: b.customer || '', date: now, created: now, items, total: items.reduce((a, i) => a + (+i.price || 0), 0), by: who, from: 'line', key: rnd(16), unpaid: true, got: b.first || b.at || now, urgent: !!b.urgent };
   await db.set('bills/' + id, bill);
   const said = (bill.customer ? bill.customer + ' ' : '') + items.map(i => `${i.name} ${i.qty} ${i.unit}${i.price ? ' ' + i.price : ''}`).join(' ');
   if (b.clip) await db.patch('voiceClips/' + b.clip, { final: said }, ['final']).catch(() => {});
@@ -450,11 +453,12 @@ async function editPage(env, id, key, origin) {
   if (!key || key !== await editKey(env, id)) return htmlRes('<meta charset="utf-8"><p style="font:18px sans-serif;padding:20px">ลิงก์ไม่ถูกต้อง</p>', 404);
   const db = fs(env);
   const [b, cat] = await Promise.all([db.get('inbox/' + id), db.get('config/catalog')]);
-  if (!b || b.status !== 'draft') return htmlRes('<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><p style="font:18px sans-serif;padding:20px">บิลร่างนี้ยืนยันหรือยกเลิกไปแล้ว ปิดหน้านี้แล้วกลับไปที่แชทได้เลย</p>');
+  if (!b || b.status !== 'draft') return htmlRes('<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><p style="font:18px sans-serif;padding:20px">บิลร่างนี้ยืนยันหรือยกเลิกไปแล้ว<br><br><a href="/o?k=' + await boardKey(env) + '&t=todo">← ไปหน้าออเดอร์</a></p>');
   const products = parseCatalog(cat && cat.list).map(p => [p.id, p.name, p.unit, p.aliases.join('/')]);
   const people = ((cat && cat.customers) || []).slice(0, 400);
   const data = { id, key, customer: b.customer || '', items: (b.items || []).map(i => ({ pid: i.pid || '', name: i.name || '', raw: i.raw || '', qty: +i.qty || 1, unit: i.unit || 'ลัง', each: +i.each > 0 ? +i.each : '', price: i.price === undefined ? '' : i.price })) };
   const j = x => JSON.stringify(x).replace(/</g, '\\u003c');
+  const boardHref = '/o?k=' + await boardKey(env) + '&t=todo';
   return htmlRes(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><title>แก้บิล</title>
 <style>*{box-sizing:border-box}body{margin:0;background:#f2f5f3;color:#0b0f0d;font:17px/1.45 -apple-system,"Sarabun",Tahoma,sans-serif;padding-bottom:150px}
 header{background:#fff;padding:12px 14px;border-bottom:1px solid #dde6e1;position:sticky;top:0;z-index:5}h1{font-size:19px;margin:0 0 8px;color:#0b7a55}
@@ -467,7 +471,7 @@ button{font:inherit;font-weight:600;border:1px solid #cfdad4;background:#fff;bor
 .bar .t{flex:1;font-size:14px;color:#55605a}.bar .t b{display:block;font-size:19px;color:#0b0f0d}.pri{background:#0b7a55;color:#fff;border-color:#0b7a55;padding:0 14px}.sec{padding:0 12px}
 .nr{display:flex;gap:6px}.nr input{flex:1}.tg{font-size:18px;padding:0}.sug{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.sug:empty{display:none}.sug .h{font-size:12px;color:#55605a;width:100%}.sug button{min-height:38px;padding:4px 12px;border-radius:999px;font-weight:500;font-size:15px;text-align:left}.sug button.on{border-color:#0b7a55;box-shadow:inset 0 0 0 1px #0b7a55}
 .msg{margin:10px;padding:12px;border-radius:12px;background:#e3f6ec;color:#0b5a40;display:none}.small{font-size:12px;color:#7a857f}</style></head><body>
-<header><h1>✏️ แก้บิลร่าง</h1><label for="cust">ชื่อลูกค้า</label><input id="cust" autocomplete="off" placeholder="พิมพ์หรือแตะชื่อลูกค้าด้านล่าง"><div class="sug" id="csug"></div></header>
+<header><h1 style="display:flex;justify-content:space-between;align-items:center">✏️ ตรวจ/แก้บิล <a href="${boardHref}" style="font-size:14px;color:#0b7a55;text-decoration:none;border:1px solid #cfdad4;border-radius:8px;padding:4px 10px;font-weight:600">← ออเดอร์ทั้งหมด</a></h1><label for="cust">ชื่อลูกค้า</label><input id="cust" autocomplete="off" placeholder="พิมพ์หรือแตะชื่อลูกค้าด้านล่าง"><div class="sug" id="csug"></div></header>
 <div class="msg" id="msg"></div><div id="rows"></div><button class="add" id="add">+ เพิ่มรายการ</button>
 <p class="small" style="padding:0 14px">พิมพ์ชื่อสินค้าบางคำแล้วเลือกจากรายการที่ขึ้นมา · ราคา/หน่วยใส่แล้วคูณให้เอง</p>
 <div class="bar"><div class="t"><span id="cnt"></span><b id="tot"></b></div><button class="sec" id="save">บันทึก</button><button class="pri" id="ok">ยืนยัน+พิมพ์</button></div>
@@ -515,7 +519,7 @@ async function send(act){const btns=[$('#save'),$('#ok')];btns.forEach(x=>x.disa
  try{const res=await fetch(location.pathname+location.search,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({act,customer:$('#cust').value.trim(),items:items.filter(i=>String(i.name).trim())})});const j=await res.json();
   if(!res.ok)throw new Error(j.error||res.status);
   if(act==='confirm'){location.href=j.print;return}
-  const m=$('#msg');m.style.display='block';m.textContent='บันทึกแล้ว ✓ ปิดหน้านี้แล้วกลับไปที่แชท จะเห็นบิลที่แก้แล้ว หรือกด ยืนยัน+พิมพ์ ได้เลย';scrollTo(0,0)}
+  location.href=${j(boardHref)};return}
  catch(e){alert('บันทึกไม่สำเร็จ: '+e.message)}finally{btns.forEach(x=>x.disabled=false)}}
 $('#save').onclick=()=>send('save');$('#ok').onclick=()=>{if(items.some(i=>!i.pid)&&!confirm('ยังมีสินค้าสีแดงที่ไม่รู้จัก ยืนยันเลยไหม?'))return;send('confirm')};
 render();
@@ -541,111 +545,170 @@ async function editSave(req, env, id, key) {
   await learnAliases(db, cat, products, b.items, items).catch(e => console.log('learn', e));
   if (body.act === 'confirm') {
     const { bill: done } = await confirmDraft(env, db, id, bill, b.by || 'LINE');
-    return out({ ok: true, print: (env.ORIGIN || '') + '/r/' + id + '?k=' + done.key });
+    return out({ ok: true, print: (env.ORIGIN || '') + '/r/' + id + '?k=' + done.key + '&o=1' });
   }
   await db.set('inbox/' + id, bill);
   return out({ ok: true });
 }
 
-/* ---------- orders board: everything of today in one page inside LINE ---------- */
+/* ---------- orders board: the work queue inside LINE (what still needs checking / printing / money) ---------- */
 const dayStart = () => { const d = 864e5, tz = 7 * 3600e3; return Math.floor((Date.now() + tz) / d) * d - tz; };
 async function boardKey(env) { return editKey(env, 'board'); }
+const boardUrl = async (env, t) => (env.ORIGIN || '') + '/o?k=' + await boardKey(env) + '&t=' + (t || 'todo');
+const gotAt = x => +(x.got || x.first || x.at || x.created || 0);
+const needsPrint = x => x.from === 'line' && !x.printedAt;
 async function boardData(env, db) {
   const t0 = dayStart();
   const [inbox, unpaid, today] = await Promise.all([db.list('inbox'), db.query('bills', 'unpaid', 'EQUAL', true), db.query('bills', 'created', 'GREATER_THAN_OR_EQUAL', t0)]);
-  const drafts = inbox.filter(x => x.status === 'draft').sort((a, b) => (b.at || 0) - (a.at || 0));
+  const drafts = inbox.filter(x => x.status === 'draft');
+  const waiting = today.filter(needsPrint);
+  // urgent first, then the order they came in (oldest first), so nothing waits forever
+  const todo = [...drafts.map(x => ({ ...x, _k: 'd' })), ...waiting.map(x => ({ ...x, _k: 'w' }))]
+    .sort((a, b) => (!!b.urgent - !!a.urgent) || (gotAt(a) - gotAt(b)));
+  const done = today.filter(x => !needsPrint(x)).sort((a, b) => (b.printedAt || b.created || 0) - (a.printedAt || a.created || 0));
   const un = unpaid.sort((a, b) => (b.created || 0) - (a.created || 0));
-  const paid = today.filter(x => !x.unpaid).sort((a, b) => (b.created || 0) - (a.created || 0));
-  return { drafts, un, paid, todayCount: today.length, todayTotal: today.reduce((a, x) => a + (+x.total || 0), 0) };
+  return { todo, drafts, waiting, done, un, todayCount: today.length, todayTotal: today.reduce((a, x) => a + (+x.total || 0), 0) };
 }
 async function boardSummary(env, db, ev, tab) {
   const d = await boardData(env, db);
-  const k = await boardKey(env);
   const sumUn = d.un.reduce((a, x) => a + (+x.total || 0), 0);
   const line = (label, n, color) => ({ type: 'box', layout: 'horizontal', contents: [{ type: 'text', text: label, size: 'md', flex: 5 }, { type: 'text', text: String(n), size: 'md', weight: 'bold', align: 'end', flex: 4, color }] });
   return reply(env, ev.replyToken, [{ type: 'flex', altText: 'ออเดอร์วันนี้', contents: { type: 'bubble', body: { type: 'box', layout: 'vertical', spacing: 'md', contents: [
     { type: 'text', text: 'ออเดอร์วันนี้', weight: 'bold', size: 'lg' },
-    line('รอยืนยัน (ร่าง)', d.drafts.length + ' บิล', d.drafts.length ? '#C0392B' : '#111111'),
+    line('① ต้องตรวจ', d.drafts.length + ' บิล', d.drafts.length ? '#C0392B' : '#111111'),
+    line('② รอพิมพ์', d.waiting.length + ' บิล', d.waiting.length ? '#D35400' : '#111111'),
+    line('③ เสร็จวันนี้', d.done.length + ' บิล', '#0B7A55'),
     line('ยังไม่จ่าย (ทุกวัน)', d.un.length + ' บิล · ' + money(sumUn), d.un.length ? '#C0392B' : '#111111'),
-    line('จ่ายแล้ววันนี้', d.paid.length + ' บิล', '#0B7A55'),
-    { type: 'separator' }, line('ยอดวันนี้', money(d.todayTotal) + ' บาท', '#111111'),
-  ] }, footer: { type: 'box', layout: 'vertical', contents: [{ type: 'button', style: 'primary', color: '#0B7A55', action: { type: 'uri', label: 'เปิดดูทั้งหมด', uri: (env.ORIGIN || '') + '/o?k=' + k + '&t=' + tab } }] } } }]);
+  ] }, footer: { type: 'box', layout: 'vertical', contents: [{ type: 'button', style: 'primary', color: '#0B7A55', action: { type: 'uri', label: 'เปิดหน้าออเดอร์', uri: await boardUrl(env, tab === 'un' ? 'un' : 'todo') } }] } } }]);
 }
 async function boardPage(env, key, tab, origin) {
   if (!key || key !== await boardKey(env)) return htmlRes('<meta charset="utf-8"><p style="font:18px sans-serif;padding:20px">ลิงก์ไม่ถูกต้อง</p>', 404);
   const db = fs(env);
   const d = await boardData(env, db);
   const e = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const tm = t => { const x = new Date(+t + 7 * 3600e3); return x.getUTCDate() + '/' + (x.getUTCMonth() + 1) + ' ' + String(x.getUTCHours()).padStart(2, '0') + ':' + String(x.getUTCMinutes()).padStart(2, '0'); };
-  const its = x => { const l = x.items || []; return l.slice(0, 3).map(i => `${i.name} ${i.qty} ${i.unit || ''}`).join(', ') + (l.length > 3 ? ` +อีก ${l.length - 3}` : ''); };
+  const hm = t => { const x = new Date(+t + 7 * 3600e3); return String(x.getUTCHours()).padStart(2, '0') + ':' + String(x.getUTCMinutes()).padStart(2, '0'); };
+  const tm = t => { const x = new Date(+t + 7 * 3600e3); return (+t >= dayStart() ? '' : x.getUTCDate() + '/' + (x.getUTCMonth() + 1) + ' ') + hm(t); };
+  const ago = t => { const m = Math.round((Date.now() - t) / 6e4); return m < 1 ? 'เมื่อกี้' : m < 60 ? m + ' นาทีที่แล้ว' : m < 1440 ? Math.floor(m / 60) + ' ชม.ที่แล้ว' : Math.floor(m / 1440) + ' วันที่แล้ว'; };
+  const its = x => { const l = x.items || []; return l.slice(0, 4).map(i => `${i.name} ${i.qty} ${i.unit || ''}`).join(', ') + (l.length > 4 ? ` +อีก ${l.length - 4}` : ''); };
   const tot = x => (x.items || []).reduce((a, i) => a + (+i.price || 0), 0);
-  const card = (x, kind) => `<div class="c" data-id="${e(x.id)}"><div class="h"><b>${e(x.customer || '(ไม่มีชื่อลูกค้า)')}</b><em>${tot(x) ? e(money(tot(x))) : '-'}</em></div>
-<div class="s">${kind === 'd' ? 'ร่าง · ' + e(tm(x.at || 0)) : '#' + e(x.doc) + ' · ' + e(tm(x.created || x.date || 0))} · ${(x.items || []).length} รายการ</div><div class="i">${e(its(x))}</div><div class="a">${
-  kind === 'd' ? `<button class="b" data-act="cancel" style="flex:0 0 64px;color:#c0392b">ลบ</button><a class="b" href="/e/${e(x.id)}?k=${EK[x.id]}">✏️ แก้</a><button class="b g" data-act="confirm">✓ ยืนยัน+พิมพ์</button>`
-  : kind === 'u' ? `<a class="b" href="/r/${e(x.id)}?k=${e(x.key || '')}">🖨 พิมพ์</a><button class="b g" data-act="paid">✓ จ่ายแล้ว</button>`
-  : `<a class="b" href="/r/${e(x.id)}?k=${e(x.key || '')}">🖨 พิมพ์</a><button class="b" data-act="unpaid">ยังไม่จ่าย</button>`}</div></div>`;
   const EK = {}; for (const x of d.drafts) EK[x.id] = await editKey(env, x.id);
+  const pr = x => `/r/${e(x.id)}?k=${e(x.key || '')}&o=1`;
+  // steps: ตรวจ -> ยืนยัน -> พิมพ์ -> จ่าย ; done steps green, the current one coloured
+  const steps = x => {
+    const n = x._k === 'd' ? 0 : needsPrint(x) ? 2 : 3;
+    const dots = ['ตรวจ', 'ยืนยัน', 'พิมพ์'].map((nm, i) => `<span class="st ${i < n ? 'ok' : i === n ? 'now' : ''}">${i < n ? '✓' : i + 1} ${nm}</span>`).join('<i>›</i>');
+    return dots + `<i>›</i><span class="st ${x._k === 'd' ? '' : x.unpaid ? 'due' : 'ok'}">${x._k !== 'd' && !x.unpaid ? '✓ จ่ายแล้ว' : '฿ ยังไม่จ่าย'}</span>`;
+  };
+  const label = x => x._k === 'd' ? ['ต้องตรวจ', 'r'] : needsPrint(x) ? ['ยืนยันแล้ว · รอพิมพ์', 'o'] : ['พิมพ์แล้ว', 'g'];
+  const card = (x, kind) => {
+    const [lb, cl] = label(x);
+    const href = x._k === 'd' ? `/e/${e(x.id)}?k=${EK[x.id]}` : pr(x);
+    const btns = x._k === 'd'
+      ? `<button class="b" data-act="cancel" style="flex:0 0 56px;color:#c0392b">ลบ</button><a class="b" href="${href}">✏️ ตรวจ/แก้</a><button class="b g" data-act="confirm">✓ ยืนยัน+พิมพ์</button>`
+      : kind === 'u' ? `<a class="b" href="${href}">🖨 ${needsPrint(x) ? 'พิมพ์' : 'พิมพ์ซ้ำ'}</a><button class="b g" data-act="paid">✓ จ่ายแล้ว</button>`
+      : needsPrint(x) ? `<button class="b" data-act="printed" style="flex:0 0 auto;padding:0 10px;font-size:13px">พิมพ์แล้ว ✓</button><a class="b g" href="${href}">🖨 พิมพ์</a>`
+      : `<a class="b" href="${href}">🖨 พิมพ์ซ้ำ</a>${x.unpaid ? '<button class="b g" data-act="paid">✓ จ่ายแล้ว</button>' : '<button class="b" data-act="unpaid">ยังไม่จ่าย</button>'}`;
+    const urg = kind === 't' ? `<button class="ug${x.urgent ? ' on' : ''}" data-act="urgent">${x.urgent ? '⚡ ด่วน ✓' : '⚡ ทำด่วน'}</button>` : '';
+    const when = x._k === 'd' ? 'รับมา ' + tm(gotAt(x)) + ' · ' + ago(gotAt(x)) : '#' + e(x.doc) + ' · ' + tm(x.created || x.date || 0) + (x.printedAt ? ' · พิมพ์ ' + hm(x.printedAt) : '');
+    return `<div class="c${x.urgent && kind === 't' ? ' urg' : ''} k-${cl}" data-id="${e(x.id)}" data-k="${x._k === 'd' ? 'd' : 'b'}" data-href="${href}">
+<div class="tp"><span class="pill ${cl}">${lb}</span>${urg}</div>
+<div class="h"><b>${e(x.customer || '(ยังไม่มีชื่อลูกค้า)')}</b><em>${tot(x) ? e(money(tot(x))) : '-'}</em></div>
+<div class="s">${when} · ${(x.items || []).length} รายการ${x.by ? ' · ' + e(x.by) : ''}</div>
+${x.src && x._k === 'd' ? `<div class="src">ที่ส่งมา: ${e(x.src)}</div>` : ''}<div class="i">${e(its(x))}</div><div class="steps">${steps(x)}</div><div class="a">${btns}</div></div>`;
+  };
+  const mark = x => ({ ...x, _k: 'b' });
   const list = (arr, kind, empty) => arr.length ? arr.map(x => card(x, kind)).join('') : `<p class="em">${empty}</p>`;
   const sumUn = d.un.reduce((a, x) => a + tot(x), 0);
+  const T = ['todo', 'done', 'un'].includes(tab) ? tab : (tab === 'un' ? 'un' : tab === 'paid' ? 'done' : 'todo');
   return htmlRes(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ออเดอร์</title>
 <style>*{box-sizing:border-box}body{margin:0;background:#f2f5f3;color:#0b0f0d;font:16px/1.45 -apple-system,"Sarabun",Tahoma,sans-serif;padding-bottom:30px}
-header{background:#fff;position:sticky;top:0;z-index:5;border-bottom:1px solid #dde6e1;padding:10px 12px 0}h1{font-size:19px;margin:0 0 4px;color:#0b7a55;display:flex;justify-content:space-between;align-items:center}h1 a{font-size:14px;color:#0b7a55;text-decoration:none;border:1px solid #cfdad4;border-radius:8px;padding:4px 10px}
-.sm{font-size:13px;color:#55605a;margin:0 0 8px}.tabs{display:flex;gap:4px}.tabs button{flex:1;font:inherit;font-size:14px;font-weight:600;border:0;background:none;padding:10px 2px;border-bottom:3px solid transparent;color:#55605a}.tabs button.on{color:#0b7a55;border-color:#0b7a55}
+header{background:#fff;position:sticky;top:0;z-index:5;border-bottom:1px solid #dde6e1;padding:10px 12px 0}h1{font-size:19px;margin:0 0 6px;color:#0b7a55;display:flex;justify-content:space-between;align-items:center}h1 a{font-size:14px;color:#0b7a55;text-decoration:none;border:1px solid #cfdad4;border-radius:8px;padding:4px 10px}
+.cnt{display:flex;gap:6px;margin:0 0 8px}.cnt div{flex:1;border-radius:10px;padding:5px 4px;text-align:center;font-size:12px;color:#55605a;background:#f2f5f3}.cnt b{display:block;font-size:20px;line-height:1.2;color:#0b0f0d}.cnt .r b{color:#c0392b}.cnt .o b{color:#d35400}.cnt .g b{color:#0b7a55}
+.tabs{display:flex;gap:4px}.tabs button{flex:1;font:inherit;font-size:14px;font-weight:600;border:0;background:none;padding:10px 2px;border-bottom:3px solid transparent;color:#55605a}.tabs button.on{color:#0b7a55;border-color:#0b7a55}
 .tabs .n{display:inline-block;min-width:22px;border-radius:999px;background:#e9efec;color:#333;font-size:12px;padding:0 6px;margin-left:3px}.tabs .n.r{background:#c0392b;color:#fff}
-.p{display:none;padding:4px 10px}.p.on{display:block}.c{background:#fff;border-radius:14px;padding:12px;margin:10px 0;box-shadow:0 1px 3px rgba(0,0,0,.06)}.h{display:flex;justify-content:space-between;gap:10px}.h em{font-style:normal;font-weight:700;white-space:nowrap}
-.s{font-size:13px;color:#7a857f}.i{font-size:14px;margin:4px 0 8px;color:#333}.a{display:flex;gap:8px}.b{flex:1;display:flex;align-items:center;justify-content:center;font:inherit;font-weight:600;font-size:15px;min-height:44px;border:1px solid #cfdad4;background:#fff;border-radius:10px;color:#0b0f0d;text-decoration:none}.b.g{background:#0b7a55;border-color:#0b7a55;color:#fff}
-.em{text-align:center;color:#7a857f;padding:30px 10px}.tot{background:#fff4e5;border-radius:12px;padding:10px 12px;margin:10px 0;font-weight:600}.done{opacity:.45;pointer-events:none}</style></head><body>
-<header><h1>📋 ออเดอร์วันนี้ <a href="">↻ รีเฟรช</a></h1><p class="sm">วันนี้ ${d.todayCount} บิล · ${e(money(d.todayTotal))} บาท</p>
-<div class="tabs"><button data-t="new">รอยืนยัน<span class="n${d.drafts.length ? ' r' : ''}">${d.drafts.length}</span></button><button data-t="un">ยังไม่จ่าย<span class="n${d.un.length ? ' r' : ''}">${d.un.length}</span></button><button data-t="paid">จ่ายแล้ววันนี้<span class="n">${d.paid.length}</span></button></div></header>
-<div class="p" id="p-new">${list(d.drafts, 'd', 'ไม่มีบิลร่างรอยืนยัน 👍')}</div>
-<div class="p" id="p-un">${d.un.length ? `<div class="tot">ค้างทั้งหมด ${e(money(sumUn))} บาท</div>` : ''}${list(d.un, 'u', 'ไม่มีบิลค้างจ่าย 🎉')}</div>
-<div class="p" id="p-paid">${list(d.paid, 'p', 'วันนี้ยังไม่มีบิลที่จ่ายแล้ว')}</div>
+.p{display:none;padding:4px 10px}.p.on{display:block}.c{background:#fff;border-radius:14px;padding:10px 12px 12px;margin:10px 0;box-shadow:0 1px 3px rgba(0,0,0,.06);border-left:5px solid #ccc;cursor:pointer}
+.c.k-r{border-left-color:#c0392b}.c.k-o{border-left-color:#e67e22}.c.k-g{border-left-color:#0b7a55}.c.urg{box-shadow:0 0 0 2px #f1c40f,0 1px 3px rgba(0,0,0,.06);background:#fffdf2}
+.tp{display:flex;gap:6px;align-items:center;margin-bottom:4px}.pill{font-size:12px;font-weight:700;border-radius:999px;padding:2px 9px}.pill.r{background:#fde2e2;color:#a8281b}.pill.o{background:#fdebd3;color:#a04000}.pill.g{background:#dcf3e8;color:#0b6a4a}.pill.u{background:#fff1a8;color:#7a5b00}
+.ug{margin-left:auto;font:inherit;font-size:14px;font-weight:700;border:1px solid #e5d68a;background:#fff;border-radius:999px;min-height:34px;min-width:44px;padding:0 10px;color:#7a5b00}.ug.on{background:#f1c40f;border-color:#f1c40f;color:#000}
+.h{display:flex;justify-content:space-between;gap:10px;font-size:17px}.h em{font-style:normal;font-weight:700;white-space:nowrap}
+.s{font-size:13px;color:#7a857f}.src{font-size:13px;color:#55605a;background:#f5f7f6;border-radius:8px;padding:4px 8px;margin-top:4px;white-space:pre-line;max-height:4.4em;overflow:hidden}.i{font-size:14px;margin:4px 0 6px;color:#333}
+.steps{font-size:12px;color:#9aa49f;margin:0 0 8px;display:flex;flex-wrap:wrap;gap:3px;align-items:center}.steps i{font-style:normal}.st{border-radius:6px;padding:1px 6px;background:#f0f2f1}.st.ok{background:#dcf3e8;color:#0b6a4a}.st.now{background:#fde2e2;color:#a8281b;font-weight:700}.k-o .st.now{background:#fdebd3;color:#a04000}.st.due{background:#fff4e5;color:#a04000}
+.a{display:flex;gap:8px}.b{flex:1;display:flex;align-items:center;justify-content:center;font:inherit;font-weight:600;font-size:15px;min-height:44px;border:1px solid #cfdad4;background:#fff;border-radius:10px;color:#0b0f0d;text-decoration:none}.b.g{background:#0b7a55;border-color:#0b7a55;color:#fff}
+.em{text-align:center;color:#7a857f;padding:30px 10px}.tot{background:#fff4e5;border-radius:12px;padding:10px 12px;margin:10px 0;font-weight:600}.hint{font-size:12px;color:#7a857f;margin:8px 2px 0}.busy{opacity:.5;pointer-events:none}</style></head><body>
+<header><h1>📋 ออเดอร์ <a href="">↻ รีเฟรช</a></h1>
+<div class="cnt"><div class="r"><b>${d.drafts.length}</b>ต้องตรวจ</div><div class="o"><b>${d.waiting.length}</b>รอพิมพ์</div><div class="g"><b>${d.done.length}</b>เสร็จวันนี้</div><div><b style="font-size:15px;line-height:1.6">${e(money(d.todayTotal))}</b>ยอดวันนี้</div></div>
+<div class="tabs"><button data-t="todo">ต้องทำ<span class="n${d.todo.length ? ' r' : ''}">${d.todo.length}</span></button><button data-t="done">เสร็จวันนี้<span class="n">${d.done.length}</span></button><button data-t="un">ยังไม่จ่าย<span class="n${d.un.length ? ' r' : ''}">${d.un.length}</span></button></div></header>
+<div class="p" id="p-todo"><p class="hint">เรียงอันที่ส่งมาก่อนอยู่บน · กด ⚡ ให้อันด่วนขึ้นบนสุด · แตะบิลเพื่อตรวจ/แก้</p>${list(d.todo, 't', 'ไม่มีงานค้าง ทำครบแล้ว 👍')}</div>
+<div class="p" id="p-done">${list(d.done.map(mark), 'p', 'วันนี้ยังไม่มีบิลที่พิมพ์แล้ว')}</div>
+<div class="p" id="p-un">${d.un.length ? `<div class="tot">ค้างทั้งหมด ${d.un.length} บิล · ${e(money(sumUn))} บาท</div>` : ''}${list(d.un.map(mark), 'u', 'ไม่มีบิลค้างจ่าย 🎉')}</div>
 <script>
-const K=${JSON.stringify(key)};function show(t){document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));document.querySelectorAll('.p').forEach(p=>p.classList.toggle('on',p.id==='p-'+t));history.replaceState(null,'','?k='+K+'&t='+t)}
-document.querySelector('.tabs').onclick=e=>{const b=e.target.closest('[data-t]');if(b)show(b.dataset.t)};show(${JSON.stringify(['new', 'un', 'paid'].includes(tab) ? tab : 'new')});
-document.querySelector('h1 a').href=location.pathname+'?k='+K+'&t='+(new URLSearchParams(location.search).get('t')||'new');
-document.body.addEventListener('click',async e=>{const b=e.target.closest('button[data-act]');if(!b)return;const c=b.closest('.c');if(b.dataset.act==='cancel'&&!confirm('ลบบิลร่างนี้?'))return;b.disabled=true;
- try{const r=await fetch('/o?k='+K,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({act:b.dataset.act,id:c.dataset.id})});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);
-  if(j.print){location.href=j.print;return}c.classList.add('done');b.textContent='✓ เรียบร้อย'}catch(err){alert('ไม่สำเร็จ: '+err.message);b.disabled=false}});
+const K=${JSON.stringify(key)};let T=${JSON.stringify(T)};function show(t){T=t;document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));document.querySelectorAll('.p').forEach(p=>p.classList.toggle('on',p.id==='p-'+t));history.replaceState(null,'','?k='+K+'&t='+t);document.querySelector('h1 a').href='?k='+K+'&t='+t}
+document.querySelector('.tabs').onclick=e=>{const b=e.target.closest('[data-t]');if(b)show(b.dataset.t)};show(T);
+addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+document.body.addEventListener('click',async e=>{const c=e.target.closest('.c');if(!c)return;const b=e.target.closest('button[data-act]');
+ if(!b){if(!e.target.closest('a'))location.href=c.dataset.href;return}
+ if(b.dataset.act==='cancel'&&!confirm('ลบบิลร่างนี้ทิ้ง?'))return;c.classList.add('busy');
+ try{const r=await fetch('/o?k='+K,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({act:b.dataset.act,id:c.dataset.id,kind:c.dataset.k})});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);
+  if(j.print){location.href=j.print;return}location.reload()}catch(err){alert('ไม่สำเร็จ: '+err.message);c.classList.remove('busy')}});
 </script></body></html>`);
 }
 async function boardAct(req, env, key) {
   const out = (x, s = 200) => new Response(JSON.stringify(x), { status: s, headers: { 'content-type': 'application/json' } });
   if (!key || key !== await boardKey(env)) return out({ error: 'ลิงก์ไม่ถูกต้อง' }, 403);
   const db = fs(env);
-  const { act, id } = await req.json().catch(() => ({}));
+  const { act, id, kind } = await req.json().catch(() => ({}));
   if (!id || !/^[A-Za-z0-9_]+$/.test(id)) return out({ error: 'ไม่พบบิล' }, 400);
   if (act === 'confirm') {
     const b = await db.get('inbox/' + id);
     if (!b || b.status !== 'draft') return out({ error: 'บิลร่างนี้ยืนยันหรือยกเลิกไปแล้ว' }, 409);
     const { bill } = await confirmDraft(env, db, id, b, b.by || 'LINE');
-    return out({ ok: true, print: (env.ORIGIN || '') + '/r/' + id + '?k=' + bill.key });
+    return out({ ok: true, print: (env.ORIGIN || '') + '/r/' + id + '?k=' + bill.key + '&o=1' });
   }
   if (act === 'cancel') { await db.del('inbox/' + id).catch(() => {}); return out({ ok: true }); }
-  if (act === 'paid' || act === 'unpaid') {
-    const b = await db.get('bills/' + id);
+  if (act === 'urgent') {
+    const path = (kind === 'd' ? 'inbox/' : 'bills/') + id;
+    const b = await db.get(path);
     if (!b) return out({ error: 'ไม่พบบิล' }, 404);
+    await db.patch(path, { urgent: !b.urgent }, ['urgent']);
+    return out({ ok: true });
+  }
+  const b = await db.get('bills/' + id);
+  if (!b) return out({ error: 'ไม่พบบิล' }, 404);
+  if (act === 'printed') { await db.patch('bills/' + id, { printedAt: Date.now() }, ['printedAt']); return out({ ok: true }); }
+  if (act === 'paid' || act === 'unpaid') {
     await db.patch('bills/' + id, { unpaid: act === 'unpaid', paidAt: act === 'paid' ? Date.now() : null }, ['unpaid', 'paidAt']);
     return out({ ok: true });
   }
   return out({ error: 'ไม่รู้จักคำสั่ง' }, 400);
 }
-/* Rich menu: three fixed buttons under the chat (ออเดอร์วันนี้ / ยังไม่จ่าย / วิธีใช้). Made once. */
+/* Rich menu under the chat: ออเดอร์วันนี้ and ยังไม่จ่าย open the board page straight away, วิธีใช้ sends help.
+   Linked only to paired staff, so people who just add the OA don't get the board link. */
+const MENU_V = 'v2';
 async function ensureMenu(env) {
   const db = fs(env);
   const line = (await db.get('config/line')) || {};
-  if (line.richMenu === 'v1') return;
+  if (line.richMenu === MENU_V || !env.ORIGIN) return;
   const H = { authorization: 'Bearer ' + env.LINE_TOKEN };
-  const area = (x, text) => ({ bounds: { x, y: 0, width: 400, height: 405 }, action: { type: 'message', text } });
-  const r = await fetch('https://api.line.me/v2/bot/richmenu', { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ size: { width: 1200, height: 405 }, selected: true, name: 'main v1', chatBarText: 'เมนู', areas: [area(0, 'ออเดอร์วันนี้'), area(400, 'ยังไม่จ่าย'), area(800, 'วิธีใช้')] }) });
+  const area = (x, action) => ({ bounds: { x, y: 0, width: 400, height: 405 }, action });
+  const r = await fetch('https://api.line.me/v2/bot/richmenu', { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ size: { width: 1200, height: 405 }, selected: true, name: 'main ' + MENU_V, chatBarText: 'เมนู',
+    areas: [area(0, { type: 'uri', label: 'ออเดอร์วันนี้', uri: await boardUrl(env, 'todo') }), area(400, { type: 'uri', label: 'ยังไม่จ่าย', uri: await boardUrl(env, 'un') }), area(800, { type: 'message', text: 'วิธีใช้' })] }) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.richMenuId) throw new Error('richmenu ' + r.status + ' ' + JSON.stringify(j).slice(0, 200));
   const png = Uint8Array.from(atob(MENU_PNG), c => c.charCodeAt(0));
   const u = await fetch('https://api-data.line.me/v2/bot/richmenu/' + j.richMenuId + '/content', { method: 'POST', headers: { ...H, 'content-type': 'image/png' }, body: png });
   if (!u.ok) throw new Error('richmenu image ' + u.status + ' ' + (await u.text()).slice(0, 200));
-  const s = await fetch('https://api.line.me/v2/bot/user/all/richmenu/' + j.richMenuId, { method: 'POST', headers: H });
-  if (!s.ok) throw new Error('richmenu default ' + s.status);
-  await db.patch('config/line', { richMenu: 'v1', richMenuId: j.richMenuId }, ['richMenu', 'richMenuId']);
+  await fetch('https://api.line.me/v2/bot/user/all/richmenu', { method: 'DELETE', headers: H }).catch(() => {});
+  const ids = Object.keys(line.users || {});
+  for (let i = 0; i < ids.length; i += 500) {
+    const s = await fetch('https://api.line.me/v2/bot/richmenu/bulk/link', { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ richMenuId: j.richMenuId, userIds: ids.slice(i, i + 500) }) });
+    if (!s.ok) throw new Error('richmenu link ' + s.status + ' ' + (await s.text()).slice(0, 200));
+  }
+  if (line.richMenuId) await fetch('https://api.line.me/v2/bot/richmenu/' + line.richMenuId, { method: 'DELETE', headers: H }).catch(() => {});
+  await db.patch('config/line', { richMenu: MENU_V, richMenuId: j.richMenuId }, ['richMenu', 'richMenuId']);
+}
+async function linkMenu(env, uid, menuId) {
+  if (!menuId) return;
+  await fetch('https://api.line.me/v2/bot/user/' + uid + '/richmenu/' + menuId, { method: 'POST', headers: { authorization: 'Bearer ' + env.LINE_TOKEN } }).catch(e => console.log('linkMenu', e));
 }
 
 async function postback(env, db, ev, who) {
@@ -692,7 +755,7 @@ async function billFlex(id, b, shop, edited, env) {
           { type: 'separator', margin: 'md' },
           { type: 'text', text: `[Total Unit ${units}]`, size: 'sm' },
           ...(unknown ? [{ type: 'text', text: `สีแดง = ไม่แน่ใจว่าเป็นสินค้าไหน หรือไม่มีขนาดนี้ในรายการ ${unknown} รายการ แตะที่รายการเพื่อเลือกสินค้าที่ถูก`, size: 'xs', color: '#C0392B', wrap: true }] : []),
-          { type: 'text', text: 'แก้หลายอย่าง กดปุ่ม ✏️ แก้บิลนี้ | ผิดตัวเดียว แตะที่รายการนั้น หรือพิมพ์/พูดแก้ เช่น "อายิ500 ไม่ใช่ 1000" "เพิ่มน้ำปลา 2 ลัง"', size: 'xs', color: '#888888', wrap: true, margin: 'md' },
+          { type: 'text', text: 'แก้หลายอย่าง กดปุ่ม ✏️ แก้บิลนี้ | ผิดตัวเดียว แตะที่รายการนั้น หรือพิมพ์/พูดแก้ เช่น "อายิ500 ไม่ใช่ 1000" "เพิ่มน้ำปลา 2 ลัง"\nบิลค้างทั้งหมด ดูที่เมนู 📋 ออเดอร์วันนี้', size: 'xs', color: '#888888', wrap: true, margin: 'md' },
           ...(ek && env.ORIGIN ? [{ type: 'button', style: 'primary', color: '#0B7A55', height: 'sm', margin: 'md', action: { type: 'uri', label: '✏️ แก้บิลนี้ (จำนวน/สินค้า/ราคา)', uri: env.ORIGIN + '/e/' + id + '?k=' + ek } }] : []),
           ...(b.heard ? [{ type: 'text', text: 'ได้ยินว่า: ' + b.heard, size: 'xs', color: '#888888', wrap: true }] : []),
         ],
@@ -764,10 +827,13 @@ function receiptFlex(id, b, s, env) {
 }
 
 // Printable 80mm receipt page (opened from the LINE button in the phone's normal browser).
-async function receiptPage(env, id, key) {
+async function receiptPage(env, id, key, back) {
   const db = fs(env);
   const [b, s] = await Promise.all([db.get('bills/' + id), db.get('config/settings')]);
   if (!b || !b.key || b.key !== key) return new Response('ไม่พบบิล', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+  // opening the print page counts as printed, so the board moves it out of "รอพิมพ์"
+  if (!b.printedAt) await db.patch('bills/' + id, { printedAt: Date.now() }, ['printedAt']).catch(e => console.log('printedAt', e));
+  const backA = back ? `<div style="margin-top:12px"><a href="/o?k=${await boardKey(env)}&t=todo" style="font-size:16px;color:#0b7a55">← กลับหน้าออเดอร์</a></div>` : '';
   const st = s || {};
   const e = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const hasP = b.items.some(i => i.price !== '');
@@ -783,7 +849,7 @@ async function receiptPage(env, id, key) {
 .ft{white-space:pre-line;text-align:center;margin-top:6px;font-size:15px;font-weight:600;line-height:1.55}
 .bar{text-align:center;padding:14px;font:16px Tahoma,sans-serif}.bar button{font-size:20px;padding:12px 30px;border-radius:12px;border:0;background:#111;color:#fff}
 @media print{body{background:#fff}.bar{display:none}.rc{margin:0}}</style></head><body>
-<div class="bar"><button onclick="print()">🖨 พิมพ์บิลนี้</button><div style="margin-top:8px;font-size:13px;color:#555">เลือกเครื่องพิมพ์ใบเสร็จ แล้วกดพิมพ์</div></div>
+<div class="bar"><button onclick="print()">🖨 พิมพ์บิลนี้</button><div style="margin-top:8px;font-size:13px;color:#555">เลือกเครื่องพิมพ์ใบเสร็จ แล้วกดพิมพ์</div>${backA}</div>
 <div class="rc"><div class="c t">${e(st.title || 'บิลเงินสด')}</div><div class="c">${e(st.shop)}</div>${lines}<div class="c">พนักงานขาย&nbsp; : ${e(st.staff || 'Admin')}</div><hr>
 <div class="kv"><span>Doc No.</span><span>${e(b.doc)}</span></div><div class="kv"><span>วันที่ (เวลา)</span><span>${e(thDate(b.date))}</span></div><hr>
 <div>ชื่อลูกค้า : ${e(b.customer)}</div><hr><div>รายการสินค้า&nbsp; (Product Description)</div>
