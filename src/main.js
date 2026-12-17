@@ -687,6 +687,18 @@ $('#linePair').onclick=async()=>{const code=String(Math.floor(100000+Math.random
   await store.saveLine({pairCode:code,pairUntil:Date.now()+15*60000}).then(()=>toast('สร้างรหัสแล้ว')).catch(()=>toast('สร้างรหัสไม่สำเร็จ'))};
 $('#lineUsers').addEventListener('click',e=>{if(!e.target.classList.contains('l-del'))return;const b=e.target;if(!b.dataset.sure){b.dataset.sure=1;b.textContent='ยืนยันเอาออก';return}
   store.removeLineUser(b.closest('.b').dataset.k).then(()=>toast('เอาออกแล้ว')).catch(()=>toast('เอาออกไม่สำเร็จ'))});
+/* ---------- reset test data (owner only; backup file first) ---------- */
+const OWNER_UID='0ih9Gp5pqPdz1uKCPAFHueytriA3';
+function showReset(){$('#resetBox').hidden=!(!cloud||(store.myUid&&store.myUid()===OWNER_UID))}
+$('#rsWord').addEventListener('input',()=>{$('#rsGo').disabled=$('#rsWord').value.trim()!=='ลบ'});
+$('#rsGo').onclick=async()=>{if($('#rsWord').value.trim()!=='ลบ')return;
+  const opt={prices:$('#rsPrices').checked,clips:$('#rsClips').checked},msg=$('#rsMsg');$('#rsGo').disabled=true;
+  try{msg.textContent='กำลังสำรองข้อมูล…';const bk=await store.backupData();
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(bk)],{type:'application/json'}));a.download=`chokchu-backup-${new Date().toISOString().slice(0,10)}.json`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500);
+    msg.textContent='กำลังลบ…';await store.resetData(opt,(n)=>{msg.textContent='กำลังลบ… '+n+' รายการ'});
+    try{localStorage.removeItem('draftBill')}catch{}
+    msg.textContent='ล้างเสร็จแล้ว เริ่มเลขบิลที่ 1 · กำลังโหลดใหม่';setTimeout(()=>location.reload(),1500)}
+  catch(e){console.error(e);msg.textContent='ล้างไม่สำเร็จ: '+(e.message||e);$('#rsGo').disabled=false}};
 /* ---------- users ---------- */
 let members=[];
 function renderMembers(){const me=store.myUid&&store.myUid();
@@ -705,7 +717,7 @@ store.onAuth(u=>{
   $('#login').hidden=!!u&&u.member!==false;
   if(u&&u.member===false){$('#lErr').textContent='บัญชีนี้ยังไม่ได้รับอนุญาต ให้คนที่ใช้แอปอยู่แล้วเพิ่มชื่อให้ในหน้าตั้งค่า';store.logout();return}
   if(!u){$('#who').style.visibility='hidden';return}
-  $('#whoName').textContent='ผู้ใช้: '+u.name;$('#who').style.visibility='visible';$('#logout').hidden=!cloud;
+  $('#whoName').textContent='ผู้ใช้: '+u.name;showReset();$('#who').style.visibility='visible';$('#logout').hidden=!cloud;
   startData()});
 $('#loginForm').addEventListener('submit',async e=>{e.preventDefault();$('#lErr').textContent='กำลังเข้าใช้…';
   try{await store.login($('#lUser').value,$('#lPass').value);$('#lErr').textContent=''}catch(err){$('#lErr').textContent='ชื่อผู้ใช้หรือรหัสผ่านไม่ถูก'}});

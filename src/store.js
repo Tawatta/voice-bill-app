@@ -48,6 +48,12 @@ function localStore() {
     async saveStock(pid, d) { const o = LS.get('stock', {}); if (d) o[pid] = d; else delete o[pid]; LS.set('stock', o); (subs.stock || []).forEach(f => f(o, LS.get('stockIn', []))); },
     async addStockIn(r) { const a = LS.get('stockIn', []); a.push(r); LS.set('stockIn', a); (subs.stock || []).forEach(f => f(LS.get('stock', {}), a)); },
     async savePrice(k, d) { const o = all('prices'); o[k] = d; LS.set('prices', o); emit('prices', o); },
+    async backupData() { const o = {}; for (const k of ['bills', 'prices', 'stock', 'stockIn', 'settings']) o[k] = LS.get(k, null); return o; },
+    async resetData(opt = {}) {
+      LS.set('bills', []); LS.set('stock', {}); LS.set('stockIn', []);
+      if (opt.prices) LS.set('prices', {});
+      const s = all('settings') || {}; LS.set('settings', { ...s, nextDoc: 1 });
+    },
     async nextDocNo(suggest) { const s = all('settings') || {}; const n = Math.max(+s.nextDoc || 1, +suggest || 0); LS.set('settings', { ...s, nextDoc: n + 1 }); return n; },
   };
 }
@@ -132,6 +138,33 @@ function firebaseStore() {
           new Promise((_, rej) => setTimeout(() => rej(new Error('offline')), 6000)),
         ]);
       } catch { return suggest; }
+    },
+    /* Reset test data. Products, settings text, users and LINE links stay. */
+    async backupData(opt = {}) {
+      const o = { at: Date.now() };
+      for (const c of ['bills', 'inbox', 'stock', 'stockIn', 'prices']) {
+        const q = await getDocs(collection(db, c)); o[c] = q.docs.map(d => ({ id: d.id, ...d.data() }));
+      }
+      const ctr = await getDoc(doc(db, 'config', 'counter')); o.counter = ctr.exists() ? ctr.data() : null;
+      return o;
+    },
+    async resetData(opt = {}, onProgress) {
+      const cols = ['bills', 'inbox', 'stock', 'stockIn', 'lineLast', 'lineFix'];
+      if (opt.prices) cols.push('prices');
+      if (opt.clips) cols.push('voiceClips');
+      let n = 0;
+      for (const c of cols) {
+        for (;;) {
+          const q = await getDocs(query(collection(db, c), limit(300)));
+          if (q.empty) break;
+          const b = writeBatch(db); q.docs.forEach(d => b.delete(d.ref)); await b.commit();
+          n += q.size; onProgress && onProgress(n, c);
+          if (q.size < 300) break;
+        }
+      }
+      await setDoc(doc(db, 'config', 'counter'), { next: 1 });
+      await setDoc(doc(db, 'config', 'settings'), { nextDoc: 1 }, { merge: true });
+      return n;
     },
     onCounter(cb) { watch(doc(db, 'config', 'counter'), s => cb(s.exists() ? +s.data().next || 1 : null)); },
     /* ---- LINE bot ---- */
