@@ -188,6 +188,21 @@ async function parseNow(audio){
   items.push(...got);$('#txt').value='';renderItems();
   const bad=got.filter(i=>!i.pid).length;toast(`ลงแล้ว ${got.length} รายการ`+(cust?` ลูกค้า ${cust}`:'')+(bad?` (ไม่รู้จัก ${bad} รายการ ช่วยเลือกให้หน่อย)`:'')+' ตรวจก่อนพิมพ์นะ',4500)}
 $('#go').onclick=()=>parseNow(null);
+/* Photo of a slip or bill: shrink it on the phone, the bot's server reads it like a LINE photo. */
+function shrinkImage(file,max=1600){return new Promise((ok,bad)=>{const img=new Image();img.onload=()=>{const s=Math.min(1,max/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(img.src);ok(c.toDataURL('image/jpeg',.85).split(',')[1])};img.onerror=()=>bad(new Error('เปิดรูปไม่ได้'));img.src=URL.createObjectURL(file)})}
+$('#photoIn').onchange=async e=>{const f=e.target.files&&e.target.files[0];e.target.value='';if(!f)return;
+  if(!botReady()){toast('อ่านรูปต้องใช้บอท LINE: ส่งข้อความหาบอทหนึ่งครั้ง แล้วเปิดแอปใหม่',6000);return}
+  const lb=$('#photoBtn');lb.style.opacity=.5;lb.style.pointerEvents='none';const old=lb.firstChild.textContent;lb.firstChild.textContent='AI กำลังอ่านรูป… ';
+  try{const img=await shrinkImage(f);const tok=await store.idToken();
+    const res=await fetch(lineCfg.botUrl+'/api/read',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+tok},body:JSON.stringify({image:img}),signal:AbortSignal.timeout(35000)});
+    const j=await res.json().catch(()=>({}));if(!res.ok)throw new Error(j.error||('bot '+res.status));
+    const got=aiItems({items:(j.items||[]).map(i=>({id:i.pid||'',said:i.pid?i.raw||i.name:i.name,qty:i.qty,unit:i.unit,price:i.price}))});const cust=String(j.customer||'').trim();
+    if(cust&&!$('#cust').value.trim()){$('#cust').value=cust;$('#cust').dispatchEvent(new Event('change'))}
+    if(!got.length){toast('อ่านรายการในรูปไม่ออก ลองถ่ายใหม่ให้ชัดและตรง',5000);return}
+    items.push(...got);renderItems();const bad=got.filter(i=>!i.pid).length;
+    toast(`อ่านรูปได้ ${got.length} รายการ`+(cust?` ลูกค้า ${cust}`:'')+(bad?` (ไม่รู้จัก ${bad} รายการ)`:'')+' ตรวจก่อนพิมพ์นะ',5000)}
+  catch(err){console.error(err);toast('อ่านรูปไม่สำเร็จ ('+String(err&&err.message||err).slice(0,80)+')',6000)}
+  finally{lb.style.opacity='';lb.style.pointerEvents='';lb.firstChild.textContent=old}};
 $('#addRow').onclick=()=>{items.push({id:uid(),raw:'',pid:null,name:'',qty:1,unit:'ลัง',price:'',sure:0});renderItems();const ins=document.querySelectorAll('.f-name');ins[ins.length-1]?.focus()};
 $('#clearTxt').onclick=()=>{$('#txt').value=''};
 ['#cust','#docno'].forEach(s=>$(s).addEventListener('input',renderPaper));

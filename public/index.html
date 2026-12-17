@@ -20,6 +20,7 @@
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Anuphan,"Sarabun",Tahoma,sans-serif;overflow-x:clip}
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;border:0;border-radius:12px;min-height:44px;padding:8px 16px;background:var(--card);border:1px solid var(--line);font-weight:600}
+label.btn{border-radius:12px;min-height:44px;padding:8px 16px;background:var(--card);border:1px solid var(--line);box-sizing:border-box}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--g);outline-offset:2px}
 button.pri{background:var(--g);color:#fff;border-color:var(--g)}
 button.blk{background:var(--ink);color:var(--bg);border-color:var(--ink)}
@@ -130,6 +131,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 6px;
         </div>
         <div class="acts">
           <button class="pri" id="go">ลงบิล</button>
+          <label class="btn" id="photoBtn" style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer;font-size:inherit;color:inherit;font-weight:600">📷 ส่งรูปบิล<input type="file" id="photoIn" accept="image/*" hidden></label>
           <button id="addRow">+ เพิ่มบรรทัดเอง</button>
           <button id="clearTxt">ล้างข้อความ</button>
         </div>

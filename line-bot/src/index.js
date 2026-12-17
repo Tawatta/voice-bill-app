@@ -589,7 +589,8 @@ async function apiRead(req, env) {
     if (!(await db.get('members/' + uid))) return out({ error: 'not a member' }, 403);
     const b = await req.json();
     const env2 = { ...env, deadline: Date.now() + 25000 };
-    const input = b.audio ? { kind: 'audio', heardHint: String(b.text || '').slice(0, 1000), media: { type: 'audio/wav', body: Uint8Array.from(atob(b.audio), c => c.charCodeAt(0)).buffer } } : { text: String(b.text || '').slice(0, 4000) };
+    if (b.image && String(b.image).length > 8000000) return out({ error: 'รูปใหญ่เกินไป' }, 413);
+    const input = b.image ? { kind: 'image', media: { type: 'image/jpeg', body: Uint8Array.from(atob(b.image), c => c.charCodeAt(0)).buffer } } : b.audio ? { kind: 'audio', heardHint: String(b.text || '').slice(0, 1000), media: { type: 'audio/wav', body: Uint8Array.from(atob(b.audio), c => c.charCodeAt(0)).buffer } } : { text: String(b.text || '').slice(0, 4000) };
     return out(await readOnly(env2, db, input));
   } catch (e) {
     console.log('api/read', e && e.stack || e);
