@@ -43,6 +43,22 @@ function score(q,p){
     let s=dice(nq,nc);if(nq===nc)s=1;else if(nc.includes(nq)||nq.includes(nc))s=Math.max(s,.72+.2*Math.min(nq.length,nc.length)/Math.max(nq.length,nc.length));
     best=Math.max(best,s)}
   return best}
+/* Closest products for a line, best first: what was read and what is in the box both count, and a shared head word ("รสดีไก่") ranks the whole family. */
+function headOf(s){return norm(s).replace(/[0-9].*$/,'')}
+function rankFor(qs,max=8){
+  qs=qs.filter(q=>norm(q));if(!qs.length)return [];
+  const heads=qs.map(headOf).filter(h=>h.length>=3);
+  const sc=products.map(p=>{let s=0;for(const q of qs)s=Math.max(s,score(q,p));
+    const np=norm(p.name);for(const h of heads)if(np.includes(h))s=Math.max(s,.55+.3*h.length/Math.max(np.length,1)+Math.min(.1,score(qs[0],p)/10));
+    return [s,p]}).filter(x=>x[0]>=.35);
+  sc.sort((a,b)=>b[0]-a[0]||a[1].name.length-b[1].name.length);return sc.slice(0,max).map(x=>x[1])}
+let sugOpen=null;
+function sugHtml(it,q){const qs=q!=null?[q]:[it.raw,it.name];const list=rankFor(qs);if(q==null&&list.length===1&&list[0].id===it.pid)return '';
+  if(!list.length)return q?'<span class="small">ไม่พบสินค้าที่คล้าย ลองพิมพ์คำอื่น</span>':'';
+  return '<span class="small">ใช่ตัวไหน แตะเลือก:</span>'+list.map(p=>`<button type="button" class="pick${p.id===it.pid?' on':''}" data-pid="${esc(p.id)}">${esc(p.name)}</button>`).join('')}
+function setProduct(it,p){const was=it.pid;it.pid=p.id;it.name=p.name;it.sure=1;
+  const learn=it.raw&&norm(it.raw)!==norm(p.name)&&!(p.aliases||[]).some(a=>norm(a)===norm(it.raw))&&was!==p.id;
+  if(!it.unit)it.unit=p.unit;return learn?saveProduct({...p,aliases:[...(p.aliases||[]),it.raw]}).then(()=>toast(`จำแล้ว: "${it.raw}" = ${p.name}`)):null}
 function match(q){let best=null,bs=0;for(const p of products){const s=score(q,p);if(s>bs){bs=s;best=p}}return bs>=.5?{p:best,s:bs}:null}
 
 /* Thai number words just before a unit or after "ราคา" */
@@ -88,12 +104,13 @@ function renderItems(){
   box.innerHTML=items.map((it,i)=>{
     const bad=!it.pid;const weak=it.pid&&it.sure<.75&&norm(it.raw)!==norm(it.name);
     return `<div class="it${bad?' bad':''}" data-i="${i}">
-      <div class="pn"><label for="n${it.id}">${i+1}. สินค้า</label><input id="n${it.id}" class="f-name" list="plist" value="${esc(it.name)}" autocomplete="off"></div>
+      <div class="pn"><label for="n${it.id}">${i+1}. สินค้า</label><div class="nrow"><input id="n${it.id}" class="f-name" value="${esc(it.name)}" autocomplete="off" enterkeyhint="done"><button type="button" class="f-sug" aria-label="ดูสินค้าที่ใกล้เคียง" title="ดูสินค้าที่ใกล้เคียง">▾</button></div></div>
       <div><label for="q${it.id}">จำนวน</label><input id="q${it.id}" class="f-qty" type="number" inputmode="decimal" min="0" step="any" value="${esc(it.qty)}"></div>
       <div><label for="u${it.id}">หน่วย</label><select id="u${it.id}" class="f-unit">${unitOpts(it.unit)}</select></div>
       <div><label for="p${it.id}">ราคา</label><input id="p${it.id}" class="f-price" type="number" inputmode="decimal" min="0" step="any" value="${esc(it.price)}" placeholder="${(()=>{const l=lastFor(it);return l?'ครั้งก่อน '+esc(money(l.u*(+it.qty||1))):'เว้นไว้'})()}"></div>
       <button class="del" aria-label="ลบบรรทัด" title="ลบ">×</button>
-      ${bad?`<p class="note">ไม่รู้จัก "${esc(it.raw)}" พิมพ์หรือเลือกชื่อสินค้าที่ถูก แล้วระบบจะจำไว้<button class="f-new">เพิ่มเป็นสินค้าใหม่</button></p>`:weak?`<p class="note" style="color:var(--mute)">ได้ยินว่า "${esc(it.raw)}" ถ้าไม่ใช่ ให้เปลี่ยนชื่อสินค้า</p>`:''}
+      ${bad?`<p class="note">ไม่รู้จัก "${esc(it.raw)}" พิมพ์หรือเลือกชื่อสินค้าที่ถูก แล้วระบบจะจำไว้<button class="f-new">เพิ่มเป็นสินค้าใหม่</button></p>`:weak?`<p class="note" style="color:var(--mute)">ได้ยินว่า "${esc(it.raw)}" ถ้าไม่ใช่ แตะเลือกตัวที่ถูกข้างล่าง</p>`:''}
+      ${(bad||weak||sugOpen===it.id)?`<div class="sug">${sugHtml(it)}</div>`:''}
     </div>`}).join('');
   renderPaper()}
 function rowOf(el){const r=el.closest('.it');return r?items[+r.dataset.i]:null}
@@ -103,19 +120,20 @@ $('#items').addEventListener('change',async e=>{
   else if(c.contains('f-unit'))it.unit=e.target.value;
   else if(c.contains('f-price'))it.price=e.target.value===''?'':+e.target.value;
   else if(c.contains('f-name')){
-    const v=e.target.value.trim();const p=products.find(x=>x.name===v)||products.find(x=>norm(x.name)===norm(v));
+    const v=e.target.value.trim();if(v===it.name)return;const p=products.find(x=>x.name===v)||products.find(x=>norm(x.name)===norm(v));
     it.name=v;
-    if(p){const was=it.pid;it.pid=p.id;it.name=p.name;it.sure=1;
-      if(it.raw&&norm(it.raw)!==norm(p.name)&&!(p.aliases||[]).some(a=>norm(a)===norm(it.raw))&&was!==p.id){
-        await saveProduct({...p,aliases:[...(p.aliases||[]),it.raw]});toast(`จำแล้ว: "${it.raw}" = ${p.name}`)}
-      if(!it.unit)it.unit=p.unit}
-    else{it.pid=null;it.raw=v}
+    if(p){sugOpen=null;await setProduct(it,p)}
+    else{it.pid=null;it.raw=v;sugOpen=it.id}
     renderItems();return}
   renderPaper()});
 $('#items').addEventListener('input',e=>{const it=rowOf(e.target);if(!it)return;const c=e.target.classList;
+  if(c.contains('f-name')){const r=e.target.closest('.it');let s=r.querySelector('.sug');if(!s){s=document.createElement('div');s.className='sug';r.appendChild(s)}s.innerHTML=sugHtml(it,e.target.value);return}
   if(c.contains('f-qty'))it.qty=+e.target.value||0;else if(c.contains('f-price'))it.price=e.target.value===''?'':+e.target.value;else return;renderPaper()});
 $('#items').addEventListener('click',async e=>{
   const it=rowOf(e.target);if(!it)return;
+  const pk=e.target.closest('.pick');
+  if(pk){const p=products.find(x=>x.id===pk.dataset.pid);if(p){sugOpen=null;const w=setProduct(it,p);renderItems();await w}return}
+  if(e.target.classList.contains('f-sug')){sugOpen=sugOpen===it.id?null:it.id;renderItems();return}
   if(e.target.classList.contains('del')){items=items.filter(x=>x!==it);renderItems()}
   else if(e.target.classList.contains('f-new')){
     const name=it.name||it.raw;if(!name)return;
@@ -135,7 +153,10 @@ function receipt(b){
 ${b.items.map(i=>`<div class="l"><span><span class="q">${esc(i.qty)}</span>${esc(i.name)} ${esc(uLabel(i))}</span><span>${i.price===''?'.........':esc(money(i.price))}</span></div>`).join('')}
 <hr><div>[Total Unit ${esc(units)}]</div><div class="l big"><span>รวมทั้งสิ้น (Grand total)</span><span>${hasP?esc(money(tot)):'..............'}</span></div><hr>
 ${s.foot?`<div class="ft">${esc(s.foot)}</div>`:''}`}
-function renderPaper(){$('#paper').innerHTML=receipt(current());$('#lastBox').style.display=items.some(i=>i.price===''&&lastFor(i))?'flex':'none'}
+function renderDock(){const d=$('#dock');if(!d)return;const on=items.length&&$('#v-bill').classList.contains('on');d.hidden=!on;document.body.classList.toggle('docked',!!on);if(!on)return;
+  const tot=items.reduce((a,i)=>a+(+i.price||0),0);const bad=items.filter(i=>!i.pid).length;
+  $('#dockInfo').innerHTML=`${items.length} รายการ${bad?` · <b class="red">ต้องเลือก ${bad}</b>`:''}<br><b>${items.some(i=>i.price!=='')?money(tot)+' บาท':'ยังไม่ใส่ราคา'}</b>`}
+function renderPaper(){renderDock();$('#paper').innerHTML=receipt(current());$('#lastBox').style.display=items.some(i=>i.price===''&&lastFor(i))?'flex':'none'}
 /* ---------- last price per customer ---------- */
 function hkey(str){let h=2166136261;for(const ch of norm(str)){h^=ch.codePointAt(0);h=Math.imul(h,16777619)>>>0}return h.toString(36)}
 const ckey=c=>'c'+hkey(c);const ikey=i=>i.pid?('p'+String(i.pid).replace(/[^A-Za-z0-9_-]/g,'')):('n'+hkey(i.name));
@@ -210,6 +231,7 @@ $('#clearTxt').onclick=()=>{$('#txt').value=''};
 $('#newBill').onclick=()=>{if(items.length&&!editingBill&&!$('#newBill').dataset.sure){$('#newBill').dataset.sure=1;$('#newBill').textContent='กดอีกครั้งเพื่อล้าง';setTimeout(()=>{delete $('#newBill').dataset.sure;$('#newBill').textContent='บิลใหม่'},3000);return}
   delete $('#newBill').dataset.sure;$('#newBill').textContent='บิลใหม่';items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;renderItems()};
 $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(receiptText(current()));toast('คัดลอกแล้ว วางในไลน์ได้เลย')}catch{toast('คัดลอกไม่ได้ในเครื่องนี้')}};
+if($('#dockPrint'))$('#dockPrint').onclick=()=>$('#print').click();
 $('#print').onclick=async()=>{
   if(!items.length){toast('ยังไม่มีรายการ');return}
   const b=current();
@@ -523,7 +545,7 @@ function fillSettings(){$('#sTitle').value=settings.title||'';$('#sShop').value=
 $('#sSave').onclick=async()=>{Object.assign(settings,{title:$('#sTitle').value,shop:$('#sShop').value,lines:$('#sLines').value,staff:$('#sStaff').value,foot:$('#sFoot').value});await saveSettings();renderPaper();toast('บันทึกแล้ว')};
 
 /* ---------- nav ---------- */
-function show(v){document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));document.querySelectorAll('nav button').forEach(x=>{if(x.dataset.v===v)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});window.scrollTo(0,0)}
+function show(v){setTimeout(renderDock);document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));document.querySelectorAll('nav button').forEach(x=>{if(x.dataset.v===v)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});window.scrollTo(0,0)}
 document.querySelector('nav').addEventListener('click',e=>{const v=e.target.dataset.v;if(!v)return;show(v);if(v==='sum'){runDash();runSum()}if(v==='stk'){fillStockNames();refreshSold()}});
 
 $('#pUnit').innerHTML=unitOpts('ลัง');
