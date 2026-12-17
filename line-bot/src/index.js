@@ -97,6 +97,13 @@ function helpText() {
 }
 
 /* ---------------- reading an order ---------------- */
+/* พี่ต่าย's skewer orders: a line "7-5" means ไม้7 อ้วน 5 ลัง, and "6 -" with no number means none. */
+const MAI_LINE = /^\s*(\d{1,2})\s*[-–—]\s*(\d{0,3})\s*$/;
+function maiLines(text) {
+  const lines = String(text || '').split('\n');
+  if (!/พี่ต่าย|ไม้/.test(text) || !lines.some(l => MAI_LINE.test(l))) return text;
+  return lines.map(l => { const m = l.match(MAI_LINE); if (!m) return l; return +m[2] > 0 ? `ไม้${m[1]} อ้วน ${m[2]} ลัง` : null; }).filter(l => l !== null).join('\n');
+}
 async function order(env, db, ev, who, input) {
   const uid = ev.source.userId;
   const [cat, line] = await Promise.all([db.get('config/catalog'), db.get('config/line')]);
@@ -111,6 +118,7 @@ async function order(env, db, ev, who, input) {
     heard = text = (await transcribe(env, input)).trim();
     if (!text) return reply(env, ev.replyToken, [{ type: 'text', text: input.kind === 'image' ? 'อ่านตัวหนังสือในรูปไม่ออก ลองถ่ายใหม่ให้ชัด ตรง ไม่เอียง หรือพิมพ์/พูดมาแทนได้' : 'ฟังเสียงไม่ออก ลองพูดใหม่ใกล้ๆ ไมค์ หรือพิมพ์มาแทนได้' }]);
   }
+  text = maiLines(text);
   // A typed or spoken message right after a draft may be a correction of that draft ("อายิ500ไม่ใช่1000").
   let draft = null, draftId = null;
   if (input.kind !== 'image') {
@@ -611,6 +619,7 @@ async function readOnly(env, db, input) {
     heard = text = (await transcribe(env, input)).trim();
     if (!text) return { customer: '', items: [], heard: '' };
   }
+  text = maiLines(text);
   const list = products.length <= 1200 ? products : shortlist(products, text);
   const r = await gemini(env, { text, kind: input.kind }, list, customers, null);
   const items0 = (r.items || []).filter(x => x && (x.id || x.said)).map(x => {
@@ -793,7 +802,7 @@ ${input.text}
   calc (ถ้าท้ายบรรทัดเขียนเป็นสูตรคูณ เช่น "20*76" "97x30" ให้ใส่สูตรตามที่เขียน เช่น "20*76" ไม่งั้นเป็น "") สูตรนี้คูณแล้วได้ยอดรวมของบรรทัด เช่น น้ำหนัก×ราคาต่อโล หรือ ราคาต่อแพ็ค×จำนวนแพ็คในลัง ("เห็ดหอม 1 ลัง 225*12" = qty 1 ลัง calc "225*12") ตัวเลขในสูตรไม่ใช่จำนวน เช่น "6/11 เด็ก 1 ลูก 20*76" = said "6/11 เด็ก" qty 1 unit "ลูก" calc "20*76" (1 ลูกหนัก 20 โล โลละ 76 รวม 1520) และ each เป็น 0
 จำนวน: ตัวเลขไทยหรือคำ เช่น หนึ่ง สอง สาม ห้า สิบ = 1 2 3 5 10 ตัวเลขที่อยู่หลังหน่วยคือราคา ไม่ใช่จำนวน ("สามหิ้ว380" = 3 หิ้ว ราคา 380) จำนวนไม่ควรเกิน 100 ถ้าเกินน่าจะเป็นราคา บางบรรทัดเขียนราคาก่อนจำนวน ("840 1 ห่อ" = 1 ห่อ @840)
 ขนาดแบบ "6/11" "3/5" ในชื่อสินค้า = "6*11" "3*5" (ไม่ใช่วันที่)
-ระวัง: ขนาด เช่น 500 กรัม 105บ 1 ลิตร เป็นส่วนของชื่อสินค้า ไม่ใช่จำนวน และขนาดที่สั่งต้องตรงกับขนาดในชื่อสินค้า (สั่ง 500 ห้ามเลือก 1000g, สั่ง 105บ ห้ามเลือก 63บ) ถ้าในรายการไม่มีขนาดที่ตรง ให้ id เป็น "" ห้ามเดาขนาดอื่น "ชูรส" = ผงชูรส (อายิโนะโมะโต๊ะ/อายิ) คำพ้องเสียงที่มักฟังผิด เช่น "ไอ" อาจหมายถึง "อายิ" ให้ดูจากรายการสินค้าประกอบ`;
+ระวัง: ขนาด เช่น 500 กรัม 105บ 1 ลิตร เป็นส่วนของชื่อสินค้า ไม่ใช่จำนวน และขนาดที่สั่งต้องตรงกับขนาดในชื่อสินค้า (สั่ง 500 ห้ามเลือก 1000g, สั่ง 105บ ห้ามเลือก 63บ) ถ้าในรายการไม่มีขนาดที่ตรง ให้ id เป็น "" ห้ามเดาขนาดอื่น "ไม้7" "ไม้8" (ไม้เสียบ) ถ้าไม่บอกชนิด ให้เลือกแบบอ้วน "ชูรส" = ผงชูรส (อายิโนะโมะโต๊ะ/อายิ) คำพ้องเสียงที่มักฟังผิด เช่น "ไอ" อาจหมายถึง "อายิ" ให้ดูจากรายการสินค้าประกอบ`;
   if (input.ocr) prompt += `\n\nข้อความนี้มาจากเครื่องอ่านตัวหนังสือ (OCR) ซึ่งคัดลอกทั้งรูปมา:
 - ไม่เอา ชื่อร้าน (โชคชู) ที่อยู่ เบอร์โทร เลขที่บิล Doc No วันที่ หัวตาราง Total Unit ยอดรวมทั้งบิล ข้อความท้ายบิล หรือคำว่า รอ/โอน
 - บิลเงินสดที่พิมพ์: ลูกค้าคือค่าในช่อง "ชื่อลูกค้า" ข้อความลายมือด้านบนบิลไม่ใช่ลูกค้า แต่ละบรรทัดคือ "จำนวน ชื่อสินค้า (ราคาต่อหน่วย/หน่วย) ยอดรวม"
