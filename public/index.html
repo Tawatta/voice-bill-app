@@ -116,6 +116,36 @@ tr.late td{background:var(--pk);color:var(--pkink)}.clist{display:flex;flex-dire
 .login{position:fixed;inset:0;background:var(--g);display:grid;place-items:center;padding:16px;z-index:20}.login[hidden]{display:none}
 .login form{background:var(--bg);width:min(100%,380px);display:grid;gap:14px;padding:24px}.login h1{margin:0;font-size:30px;color:var(--gd)}
 #printArea{display:none}
+/* ---- look v2: light page, white cards, slim header, bottom tab bar on phones ---- */
+:root{--page:light-dark(#f2f5f3,#03100a);--surf:light-dark(#ffffff,#0a2218);--shadow:0 1px 2px rgba(16,40,28,.06),0 4px 14px rgba(16,40,28,.06)}
+body{background:var(--page)}
+header{background:var(--surf);color:var(--ink);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:20}
+.top h1{font-size:22px;color:var(--gd);display:flex;align-items:center;gap:8px}.top h1 small{font-size:14px;color:var(--mute);font-weight:600}.logo{font-size:24px}
+nav button{background:transparent;color:var(--ink);border:1px solid transparent;display:inline-flex;align-items:center;gap:6px;border-radius:999px}
+nav button:hover{background:var(--card)}
+nav button[aria-current=page]{background:var(--g);color:#fff;border-color:var(--g)}
+#status{color:var(--mute);opacity:1;width:auto!important;flex:1 1 auto;order:3;font-size:13px}.top .who{order:4;font-size:13px;display:flex;align-items:center;gap:6px}.top{row-gap:4px}.top nav{order:2}.who{color:var(--mute)}.who button{min-height:34px;padding:2px 12px;font-size:14px}
+#easyBtn{background:var(--g)!important;color:#fff!important;border-color:var(--g)!important}
+.box,.kpi,.it,.paper,.clist,.inbox{background:var(--surf);box-shadow:var(--shadow);border-color:light-dark(#e3ebe6,#1d3a2d)}
+.it{border-radius:16px}.box{border-radius:20px}
+input,select,textarea{background:var(--surf)}
+button{background:var(--surf)}button.pri,.prow .p-yes{background:var(--g)}
+h2{font-size:20px}
+.prow,.crow{background:var(--surf)}.pday{border-bottom:0;margin-top:20px}
+#net{position:fixed;top:0;left:0;right:0;z-index:60;background:#b45309;color:#fff;text-align:center;font-size:14px;padding:6px 10px}#net[hidden]{display:none}
+@media(max-width:760px){
+  header{position:static}
+  .top{padding:10px 14px}.top h1{font-size:20px}#status{font-size:12px}
+  nav{position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--surf);border-top:1px solid var(--line);display:flex;flex-wrap:nowrap;gap:0;overflow:visible!important;padding:4px 2px calc(4px + env(safe-area-inset-bottom));width:auto!important;box-shadow:0 -2px 12px rgba(0,0,0,.06)}
+  nav button{flex:1 1 0!important;flex-direction:column;gap:0;min-height:54px!important;padding:2px 0!important;font-size:11px!important;font-weight:600;border-radius:12px;color:var(--mute)}
+  nav button .ic{font-size:21px;line-height:1.2;filter:grayscale(1);opacity:.75}
+  nav button[aria-current=page]{background:light-dark(#e3f6ec,#0d3a26);color:var(--gd);border-color:transparent}nav button[aria-current=page] .ic{filter:none;opacity:1}
+  main{padding-bottom:90px}
+  #dock{bottom:calc(62px + env(safe-area-inset-bottom))!important}body.docked main{padding-bottom:170px}
+  .toast{bottom:84px}body.docked .toast{bottom:150px}
+  .printhelp{bottom:84px}
+  body.easy nav{display:none}body.easy #dock{bottom:0!important}body.easy main{padding-bottom:110px}body.easy .toast{bottom:90px}
+}
 .inbox{border:2px solid var(--g);border-radius:14px;padding:6px 12px 12px;margin-bottom:14px;background:#f2fbf4}.inbox h2{margin:6px 0}
 .printhelp{position:fixed;left:12px;right:12px;bottom:16px;z-index:50;background:#fff;border:2px solid #222;border-radius:14px;padding:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;box-shadow:0 6px 24px #0003}.printhelp a{background:var(--g);color:#fff;font-weight:600;padding:10px 16px;border-radius:10px;text-decoration:none}
 @media print{@page{size:80mm auto;margin:0}body>*{display:none!important}#printArea{display:block!important;width:72mm;padding:3mm 4mm 8mm;font:13px/1.45 Sarabun,Tahoma,sans-serif;color:#000;background:#fff}#printArea hr{border-top-color:#000}}
@@ -125,15 +155,15 @@ tr.late td{background:var(--pk);color:var(--pkink)}.clist{display:flex;flex-dire
 <body>
 <header>
   <div class="wrap top">
-    <h1>ลงบิลด้วยเสียง</h1>
+    <h1><span class="logo" aria-hidden="true">🧾</span>ลงบิล <small>โชคชู</small></h1>
     <nav>
-      <button data-v="bill" aria-current="page">บิล</button>
-      <button data-v="pay">เก็บเงิน</button>
-      <button data-v="prod">สินค้า</button>
-      <button data-v="hist">ประวัติ</button>
-      <button data-v="sum">ยอดขาย</button>
-      <button data-v="stk">สต็อก</button>
-      <button data-v="set">ตั้งค่า</button>
+      <button data-v="bill" aria-current="page"><span class="ic" aria-hidden="true">🧾</span><span>ลงบิล</span></button>
+      <button data-v="pay"><span class="ic" aria-hidden="true">💰</span><span>เก็บเงิน</span></button>
+      <button data-v="hist"><span class="ic" aria-hidden="true">🕘</span><span>ประวัติ</span></button>
+      <button data-v="sum"><span class="ic" aria-hidden="true">📊</span><span>ยอดขาย</span></button>
+      <button data-v="prod"><span class="ic" aria-hidden="true">📦</span><span>สินค้า</span></button>
+      <button data-v="stk"><span class="ic" aria-hidden="true">📋</span><span>สต็อก</span></button>
+      <button data-v="set"><span class="ic" aria-hidden="true">⚙️</span><span>ตั้งค่า</span></button>
     </nav>
     <div id="status">กำลังโหลดข้อมูล…</div>
     <div id="who" class="who"><span id="whoName"></span> <button id="logout">ออกจากระบบ</button> <button id="install" hidden>ติดตั้งแอป</button> <button id="easyBtn">โหมดง่าย</button></div>
@@ -283,6 +313,7 @@ tr.late td{background:var(--pk);color:var(--pkink)}.clist{display:flex;flex-dire
     </div>
   </section>
 </main>
+<div id="net" hidden>⚠ ไม่มีอินเทอร์เน็ต · ลงบิลต่อได้ บิลจะส่งขึ้นเองเมื่อเน็ตกลับมา</div>
 <div id="dock" hidden><div id="dockInfo"></div><button id="dockNew" hidden>บิลใหม่</button><button class="blk" id="dockPrint">พิมพ์บิล</button></div>
 
 <div class="dlg" id="bulkDlg"><div class="box">
