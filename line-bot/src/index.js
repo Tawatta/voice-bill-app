@@ -189,8 +189,8 @@ async function order(env, db, ev, who, input) {
     src: isEdit && draft && draft.src ? draft.src : (input.kind === 'image' ? '📷 ' : input.kind === 'audio' ? '🎤 ' : '') + short(String(input.kind === 'audio' ? heard : text || '')).slice(0, 160),
     first: isEdit && draft ? (draft.first || draft.at || Date.now()) : Date.now(), urgent: !!(isEdit && draft && draft.urgent),
     // the original order, shown on top of the editor so nobody has to remember it
-    orig: isEdit && draft && draft.orig ? draft.orig : String(input.kind === 'audio' ? heard : text || '').slice(0, 2000),
-    origKind: isEdit && draft && draft.origKind ? draft.origKind : (input.kind || 'text') };
+    orig: isEdit && draft && draft.orig && input.kind !== 'image' ? draft.orig : String(input.kind === 'audio' ? heard : text || '').slice(0, 2000),
+    origKind: isEdit && draft && draft.origKind && input.kind !== 'image' ? draft.origKind : (input.kind || 'text') };
   if (isEdit && draft && draft.imgId) { bill.imgId = draft.imgId; bill.imgKey = draft.imgKey; }
   if (input.kind === 'image' && input.media) {
     bill.imgId = id; bill.imgKey = await editKey(env, 'img:' + id);
@@ -468,7 +468,7 @@ async function editPage(env, id, key, origin) {
   if (!b || b.status !== 'draft') return htmlRes('<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><p style="font:18px sans-serif;padding:20px">บิลร่างนี้ยืนยันหรือยกเลิกไปแล้ว<br><br><a href="/o?k=' + await boardKey(env) + '&t=todo">← ไปหน้าออเดอร์</a></p>');
   const products = parseCatalog(cat && cat.list).map(p => [p.id, p.name, p.unit, p.aliases.join('/')]);
   const people = ((cat && cat.customers) || []).slice(0, 400);
-  const data = { id, key, orig: b.orig || String(b.src || '').replace(/^[📷🎤] ?/u, ''), origKind: b.origKind || '', img: b.imgId && b.imgKey ? '/img/' + b.imgId + '?k=' + b.imgKey : '', customer: b.customer || '', items: (b.items || []).map(i => ({ pid: i.pid || '', name: i.name || '', raw: i.raw || '', qty: +i.qty || 1, unit: i.unit || 'ลัง', each: +i.each > 0 ? +i.each : '', price: i.price === undefined ? '' : i.price })) };
+  const data = { id, key, orig: b.orig || String(b.src || '').replace(/^[📷🎤] ?/u, ''), origKind: b.origKind || (/^📷/u.test(b.src || '') ? 'image' : /^🎤/u.test(b.src || '') ? 'audio' : ''), img: b.imgId && b.imgKey ? '/img/' + b.imgId + '?k=' + b.imgKey : '', customer: b.customer || '', items: (b.items || []).map(i => ({ pid: i.pid || '', name: i.name || '', raw: i.raw || '', qty: +i.qty || 1, unit: i.unit || 'ลัง', each: +i.each > 0 ? +i.each : '', price: i.price === undefined ? '' : i.price })) };
   const j = x => JSON.stringify(x).replace(/</g, '\\u003c');
   const boardHref = '/o?k=' + await boardKey(env) + '&t=todo';
   return htmlRes(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><title>แก้บิล</title>
@@ -509,7 +509,7 @@ function custSug(){const q=norm($('#cust').value);const l=(q?C.filter(c=>norm(c)
 $('#cust').addEventListener('input',custSug);$('#cust').addEventListener('focus',custSug);
 $('#csug').addEventListener('click',e=>{const b=e.target.closest('.pc');if(!b)return;$('#cust').value=b.textContent;$('#csug').innerHTML=''});
 $('#cust').value=D.customer;let items=D.items;
-if(D.img||D.orig){const o=$('#orig');o.hidden=false;$('#oh').textContent=D.img?'📷 รูปต้นฉบับ':D.origKind==='audio'?'🎤 เสียงที่ได้ยิน':'📄 ข้อความต้นฉบับ';
+if(D.img||D.orig){const o=$('#orig');o.hidden=false;$('#oh').textContent=D.img?'📷 รูปต้นฉบับ':D.origKind==='image'?'📷 บอทอ่านจากรูป (บิลนี้ไม่ได้เก็บรูปไว้)':D.origKind==='audio'?'🎤 เสียงที่ได้ยิน':'📄 ข้อความต้นฉบับ';
  $('#ob').innerHTML=(D.img?'<a href="'+esc(D.img)+'" target="_blank"><img src="'+esc(D.img)+'" alt="รูปใบสั่ง"><span class="zm">แตะรูปเพื่อดูใหญ่/ซูม</span></a>':'')+(!D.img&&D.orig?esc(D.orig):'');
  o.addEventListener('toggle',()=>{$('#ot').textContent=o.open?'ซ่อน ▴':'ดู ▾'})}
 const money=n=>Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
