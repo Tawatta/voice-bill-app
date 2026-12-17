@@ -9,7 +9,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const uid=()=>Math.random().toString(36).slice(2,10)+Date.now().toString(36);
 let rec=null;
 let products=[],settings={...DEF_SET},bills=[],prices={},hist=null;
-let items=[],editingBill=null;
+let items=[],editingBill=null,justPrinted=false;
 
 function toast(m,ms=2600){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',ms)}
 function status(m){$('#status').textContent=m}
@@ -163,7 +163,7 @@ ${b.items.map(i=>`<div class="l"><span><span class="q">${esc(i.qty)}</span>${esc
 ${s.foot?`<div class="ft">${esc(s.foot)}</div>`:''}`}
 function renderDock(){const d=$('#dock');if(!d)return;const on=items.length&&$('#v-bill').classList.contains('on');d.hidden=!on;document.body.classList.toggle('docked',!!on);if(!on)return;
   const tot=items.reduce((a,i)=>a+(+i.price||0),0);const bad=items.filter(i=>!i.pid).length;
-  $('#dockInfo').innerHTML=`${items.length} รายการ${bad?` · <b class="red">ต้องเลือก ${bad}</b>`:''}<br><b>${items.some(i=>i.price!=='')?money(tot)+' บาท':'ยังไม่ใส่ราคา'}</b>`}
+  $('#dockNew').hidden=!justPrinted;$('#dockInfo').innerHTML=(justPrinted?'<b class="ok">✓ พิมพ์แล้ว</b><br>':'')+`${items.length} รายการ${bad?` · <b class="red">ต้องเลือก ${bad}</b>`:''}<br><b>${items.some(i=>i.price!=='')?money(tot)+' บาท':'ยังไม่ใส่ราคา'}</b>`}
 function renderPaper(){renderDock();$('#paper').innerHTML=receipt(current());$('#lastBox').style.display=items.some(i=>i.price===''&&lastFor(i))?'flex':'none'}
 /* ---------- last price per customer ---------- */
 function hkey(str){let h=2166136261;for(const ch of norm(str)){h^=ch.codePointAt(0);h=Math.imul(h,16777619)>>>0}return h.toString(36)}
@@ -200,11 +200,11 @@ async function readViaBot(text,audio){
   const tok=await store.idToken();if(!tok)throw new Error('no login');
   const res=await fetch(lineCfg.botUrl+'/api/read',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+tok},body:JSON.stringify(audio?{audio,text}:{text}),signal:AbortSignal.timeout(30000)});
   const j=await res.json().catch(()=>({}));if(!res.ok)throw new Error(j.error||('bot '+res.status));
-  return {customer:j.customer,heard:j.heard,items:(j.items||[]).map(i=>({id:i.pid||'',said:i.pid?i.raw||i.name:i.name,qty:i.qty,unit:i.unit,price:i.price}))}}
+  return {customer:j.customer,heard:j.heard,items:(j.items||[]).map(i=>({id:i.pid||'',said:i.pid?i.raw||i.name:i.name,qty:i.qty,unit:i.unit,price:i.price,each:i.each}))}}
 async function parseNow(audio){
   const text=$('#txt').value.trim();if(!text&&!audio){toast('ยังไม่มีข้อความ');return}
   const btn=$('#go');btn.disabled=true;btn.textContent='AI กำลังอ่าน…';$('#mic').disabled=true;
-  let got=null,cust='';
+  const fresh=freshIfPrinted();let got=null,cust='';
   if(audio)lastVoice={wav:audio,heard:text,at:Date.now()};
   if(botReady()){try{const r=await readViaBot(text,audio);got=aiItems(r);cust=String(r.customer||'').trim();if(audio&&r.heard){$('#txt').value=String(r.heard);lastVoice.heard=String(r.heard)}}
     catch(e){console.error(e);got=null}}
@@ -216,30 +216,34 @@ async function parseNow(audio){
   if(cust&&!$('#cust').value.trim()){$('#cust').value=cust;$('#cust').dispatchEvent(new Event('change'))}
   if(!got.length){toast('อ่านไม่ออก ลองพูดใหม่: ชื่อลูกค้า ชื่อสินค้า จำนวน หน่วย');return}
   items.push(...got);$('#txt').value='';renderItems();
-  const bad=got.filter(i=>!i.pid).length;toast(`ลงแล้ว ${got.length} รายการ`+(cust?` ลูกค้า ${cust}`:'')+(bad?` (ไม่รู้จัก ${bad} รายการ ช่วยเลือกให้หน่อย)`:'')+' ตรวจก่อนพิมพ์นะ',4500)}
+  const bad=got.filter(i=>!i.pid).length;toast((fresh?'เริ่มบิลใหม่ให้แล้ว · ':'')+`ลงแล้ว ${got.length} รายการ`+(cust?` ลูกค้า ${cust}`:'')+(bad?` (ไม่รู้จัก ${bad} รายการ ช่วยเลือกให้หน่อย)`:'')+' ตรวจก่อนพิมพ์นะ',4500)}
 $('#go').onclick=()=>parseNow(null);
 /* Photo of a slip or bill: shrink it on the phone, the bot's server reads it like a LINE photo. */
 function shrinkImage(file,max=1600){return new Promise((ok,bad)=>{const img=new Image();img.onload=()=>{const s=Math.min(1,max/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(img.src);ok(c.toDataURL('image/jpeg',.85).split(',')[1])};img.onerror=()=>bad(new Error('เปิดรูปไม่ได้'));img.src=URL.createObjectURL(file)})}
 $('#photoIn').onchange=async e=>{const f=e.target.files&&e.target.files[0];e.target.value='';if(!f)return;
   if(!botReady()){toast('อ่านรูปต้องใช้บอท LINE: ส่งข้อความหาบอทหนึ่งครั้ง แล้วเปิดแอปใหม่',6000);return}
   const lb=$('#photoBtn');lb.style.opacity=.5;lb.style.pointerEvents='none';const old=lb.firstChild.textContent;lb.firstChild.textContent='AI กำลังอ่านรูป… ';
+  const fresh=freshIfPrinted();
   try{const img=await shrinkImage(f);const tok=await store.idToken();
     const res=await fetch(lineCfg.botUrl+'/api/read',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+tok},body:JSON.stringify({image:img}),signal:AbortSignal.timeout(35000)});
     const j=await res.json().catch(()=>({}));if(!res.ok)throw new Error(j.error||('bot '+res.status));
-    const got=aiItems({items:(j.items||[]).map(i=>({id:i.pid||'',said:i.pid?i.raw||i.name:i.name,qty:i.qty,unit:i.unit,price:i.price}))});const cust=String(j.customer||'').trim();
+    const got=aiItems({items:(j.items||[]).map(i=>({id:i.pid||'',said:i.pid?i.raw||i.name:i.name,qty:i.qty,unit:i.unit,price:i.price,each:i.each}))});const cust=String(j.customer||'').trim();
     if(cust&&!$('#cust').value.trim()){$('#cust').value=cust;$('#cust').dispatchEvent(new Event('change'))}
     if(!got.length){toast('อ่านรายการในรูปไม่ออก ลองถ่ายใหม่ให้ชัดและตรง',5000);return}
     items.push(...got);renderItems();const bad=got.filter(i=>!i.pid).length;
-    toast(`อ่านรูปได้ ${got.length} รายการ`+(cust?` ลูกค้า ${cust}`:'')+(bad?` (ไม่รู้จัก ${bad} รายการ)`:'')+' ตรวจก่อนพิมพ์นะ',5000)}
+    toast((fresh?'เริ่มบิลใหม่ให้แล้ว · ':'')+`อ่านรูปได้ ${got.length} รายการ`+(cust?` ลูกค้า ${cust}`:'')+(bad?` (ไม่รู้จัก ${bad} รายการ)`:'')+' ตรวจก่อนพิมพ์นะ',5000)}
   catch(err){console.error(err);toast('อ่านรูปไม่สำเร็จ ('+String(err&&err.message||err).slice(0,80)+')',6000)}
   finally{lb.style.opacity='';lb.style.pointerEvents='';lb.firstChild.textContent=old}};
 $('#addRow').onclick=()=>{items.push({id:uid(),raw:'',pid:null,name:'',qty:1,unit:'ลัง',price:'',sure:0});renderItems();const ins=document.querySelectorAll('.f-name');ins[ins.length-1]?.focus()};
 $('#clearTxt').onclick=()=>{$('#txt').value=''};
 ['#cust','#docno'].forEach(s=>$(s).addEventListener('input',renderPaper));
 $('#newBill').onclick=()=>{if(items.length&&!editingBill&&!$('#newBill').dataset.sure){$('#newBill').dataset.sure=1;$('#newBill').textContent='กดอีกครั้งเพื่อล้าง';setTimeout(()=>{delete $('#newBill').dataset.sure;$('#newBill').textContent='บิลใหม่'},3000);return}
-  delete $('#newBill').dataset.sure;$('#newBill').textContent='บิลใหม่';items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;renderItems()};
+  delete $('#newBill').dataset.sure;$('#newBill').textContent='บิลใหม่';justPrinted=false;items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;renderItems()};
 $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(receiptText(current()));toast('คัดลอกแล้ว วางในไลน์ได้เลย')}catch{toast('คัดลอกไม่ได้ในเครื่องนี้')}};
 if($('#dockPrint'))$('#dockPrint').onclick=()=>$('#print').click();
+if($('#dockNew'))$('#dockNew').onclick=()=>{justPrinted=false;items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;renderItems();window.scrollTo(0,0)};
+
+function freshIfPrinted(){if(!justPrinted)return false;justPrinted=false;items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;return true}
 $('#print').onclick=async()=>{
   if(!items.length){toast('ยังไม่มีรายการ');return}
   const b=current();
@@ -249,7 +253,7 @@ $('#print').onclick=async()=>{
   $('#printArea').innerHTML=receipt(b);
   saveBill(b);savePrices(b);editingBill=b;
   if(fromInbox&&store.deleteInbox){store.deleteInbox(fromInbox).catch(()=>{});fromInbox=null}
-  doPrint(b)};
+  justPrinted=true;renderDock();doPrint(b)};
 /* Print: normally opens the phone/PC print window. If no print window shows up (some phones, apps opened from the home-screen icon),
    offer a receipt page that opens in the browser, which can print from there. */
 let printShown=false;addEventListener('beforeprint',()=>{printShown=true});

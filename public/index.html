@@ -36,7 +36,7 @@ nav button{background:transparent;color:#fff;border-color:rgba(255,255,255,.5)}
 nav button[aria-current=page]{background:#fff;color:#00563a;border-color:#fff}
 #status{font-size:13px;opacity:.9;width:100%}
 main{padding:20px 0 60px}
-#dock{position:fixed;left:0;right:0;bottom:0;z-index:8;display:flex;align-items:center;gap:12px;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line);box-shadow:0 -4px 16px rgba(0,0,0,.08)}#dock[hidden]{display:none}#dockInfo{flex:1;font-size:14px;line-height:1.35;color:var(--mute)}#dockInfo b{color:var(--ink);font-size:18px}#dockInfo b.red{color:#c0392b;font-size:14px}#dock button{min-width:130px}
+#dock{position:fixed;left:0;right:0;bottom:0;z-index:8;display:flex;align-items:center;gap:12px;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line);box-shadow:0 -4px 16px rgba(0,0,0,.08)}#dock[hidden]{display:none}#dockInfo{flex:1;font-size:14px;line-height:1.35;color:var(--mute)}#dockInfo b{color:var(--ink);font-size:18px}#dockInfo b.red{color:#c0392b;font-size:14px}#dockInfo b.ok{color:var(--gd);font-size:14px}#dock #dockNew{min-width:0}#dock #dockNew[hidden]{display:none}#dock button{min-width:130px}
 body.docked main{padding-bottom:110px}body.docked .toast{bottom:90px}
 @media(min-width:1000px){#dock{display:none!important}body.docked main{padding-bottom:60px}body.docked .toast{bottom:20px}}
 @media(max-width:600px){.top{padding:10px 12px;gap:8px}.top h1{font-size:20px}nav{flex-wrap:nowrap;overflow-x:auto;width:100%;scrollbar-width:none}nav::-webkit-scrollbar{display:none}nav button{flex:1 0 auto;min-height:38px;padding:4px 8px;font-size:15px}nav{gap:4px}#status,.who{font-size:12px}}
@@ -257,7 +257,7 @@ tr.late td{background:var(--pk);color:var(--pkink)}.clist{display:flex;flex-dire
     </div>
   </section>
 </main>
-<div id="dock" hidden><div id="dockInfo"></div><button class="blk" id="dockPrint">พิมพ์บิล</button></div>
+<div id="dock" hidden><div id="dockInfo"></div><button id="dockNew" hidden>บิลใหม่</button><button class="blk" id="dockPrint">พิมพ์บิล</button></div>
 
 <div class="dlg" id="bulkDlg"><div class="box">
   <h2 style="margin-top:0">วางรายการสินค้า</h2>
