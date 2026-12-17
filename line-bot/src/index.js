@@ -128,6 +128,9 @@ async function order(env, db, ev, who, input) {
       if (d && d.status === 'draft') { draft = d; draftId = last.id; }
     }
   }
+  // "ลูกค้า เจ๊หนิง" while a draft is open sets the customer straight away, no AI
+  const cm = draft && input.kind !== 'image' && text.match(/^\s*(?:ชื่อ)?ลูกค้า\s*(?:คือ|ชื่อ)?\s*[:=]?\s*([^\n]{1,60})\s*$/);
+  if (cm) return setCustomer(env, db, ev, 'cs', draftId, cm[1].trim());
   if (draft && input.kind === undefined) {
     const pairs = parseIsLines(text, draft.items);
     if (pairs) return nameItems(env, db, ev, who, pairs, draft, draftId, cat, products, line);
@@ -397,9 +400,27 @@ async function fixLine(env, db, ev, act, parts) {
   return reply(env, ev.replyToken, msgs);
 }
 
+/* Customer on a draft: tap the customer line for buttons of regular customers, or type "ลูกค้า ชื่อ". */
+async function setCustomer(env, db, ev, act, id, name) {
+  const b = await db.get('inbox/' + id);
+  if (!b || b.status !== 'draft') return reply(env, ev.replyToken, [{ type: 'text', text: 'ไม่พบบิลร่างนี้แล้ว (อาจยืนยันหรือยกเลิกไปแล้ว)' }]);
+  if (act === 'cu') {
+    const cat = await db.get('config/catalog').catch(() => null);
+    const people = ((cat && cat.customers) || []).filter(Boolean).slice(0, 13);
+    const m = { type: 'text', text: 'ลูกค้าคือใครครับ แตะชื่อด้านล่าง หรือพิมพ์ "ลูกค้า ตามด้วยชื่อ" เช่น "ลูกค้า เจ๊หนิง"' };
+    if (people.length) m.quickReply = { items: people.map(n => ({ type: 'action', action: { type: 'postback', label: String(n).slice(0, 20), data: `cs:${id}:${n}`.slice(0, 300), displayText: ('ลูกค้า ' + n).slice(0, 300) } })) };
+    return reply(env, ev.replyToken, [m]);
+  }
+  const line = await db.get('config/line').catch(() => null);
+  const bill = { ...b, customer: String(name || '').slice(0, 80) };
+  await db.set('inbox/' + id, bill);
+  return reply(env, ev.replyToken, [billFlex(id, bill, (line && line.shop) || '', true)]);
+}
+
 async function postback(env, db, ev, who) {
   const [act, id, ...more] = String(ev.postback.data || '').split(':');
   if (!id) return;
+  if (act === 'cu' || act === 'cs') return setCustomer(env, db, ev, act, id, more.join(':'));
   if (act === 'fx' || act === 'st') return fixLine(env, db, ev, act, [id, ...more]);
   const b = await db.get('inbox/' + id);
   if (!b) return reply(env, ev.replyToken, [{ type: 'text', text: 'ไม่พบบิลนี้แล้ว (อาจพิมพ์หรือยกเลิกไปแล้ว)' }]);
@@ -442,13 +463,14 @@ function billFlex(id, b, shop, edited) {
         type: 'box', layout: 'vertical', spacing: 'sm', contents: [
           { type: 'text', text: edited ? 'บิลเงินสด (ร่าง แก้แล้ว)' : 'บิลเงินสด (ร่าง)', weight: 'bold', size: 'lg' },
           ...(shop ? [{ type: 'text', text: shop, size: 'xs', color: '#888888' }] : []),
-          { type: 'text', text: 'ลูกค้า: ' + (b.customer || '(ไม่ได้บอก)'), size: 'md', weight: 'bold', wrap: true },
+          { type: 'text', text: 'ลูกค้า: ' + (b.customer || '(ไม่ได้บอก) แตะเพื่อใส่ชื่อ') + (b.customer ? '  ✎' : ''), size: 'md', weight: 'bold', wrap: true, color: b.customer ? '#111111' : '#C0392B', action: { type: 'postback', label: 'ลูกค้า', data: 'cu:' + id, displayText: 'แก้ชื่อลูกค้า' } },
           { type: 'separator', margin: 'md' },
           ...b.items.map((i, n) => row(i, n)),
           { type: 'separator', margin: 'md' },
           { type: 'text', text: `[Total Unit ${units}]`, size: 'sm' },
           ...(unknown ? [{ type: 'text', text: `สีแดง = ไม่แน่ใจว่าเป็นสินค้าไหน หรือไม่มีขนาดนี้ในรายการ ${unknown} รายการ แตะที่รายการเพื่อเลือกสินค้าที่ถูก`, size: 'xs', color: '#C0392B', wrap: true }] : []),
           { type: 'text', text: 'สินค้าผิด แตะที่รายการนั้น หรือพิมพ์/พูดแก้ เช่น "อายิ500 ไม่ใช่ 1000" "เพิ่มน้ำปลา 2 ลัง"', size: 'xs', color: '#888888', wrap: true, margin: 'md' },
+          { type: 'button', style: 'secondary', height: 'sm', margin: 'md', action: { type: 'uri', label: '✏️ แก้หลายรายการในแอป', uri: APP_URL + '?inbox=' + encodeURIComponent(id) + '&openExternalBrowser=1' } },
           ...(b.heard ? [{ type: 'text', text: 'ได้ยินว่า: ' + b.heard, size: 'xs', color: '#888888', wrap: true }] : []),
         ],
       },
@@ -465,6 +487,7 @@ function billFlex(id, b, shop, edited) {
 // "(800.00/ลัง)" like the shop bill, or "(ลัง)" when there is no unit price
 // unit price shown on every line: the one written, or the line total divided by the quantity
 function uDesc(i) { const q = +i.qty || 0; const e = +i.each > 0 ? +i.each : (q > 0 && i.price !== '' && +i.price > 0 ? Math.round(+i.price / q * 100) / 100 : 0); return e ? `(${money(e)}/${i.unit || ''})` : (i.unit ? `(${i.unit})` : ''); }
+const APP_URL = 'https://tawatta.github.io/voice-bill-app/';
 function rnd(n) { const a = new Uint8Array(n); crypto.getRandomValues(a); return [...a].map(x => 'abcdefghijkmnpqrstuvwxyz23456789'[x % 32]).join(''); }
 const money = n => Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 function thDate(ms) {

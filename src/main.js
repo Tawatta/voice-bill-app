@@ -655,6 +655,7 @@ function startData(){
   if(store.onStock)store.onStock((s,ins)=>{const newBase=Object.keys(s).some(k=>!stockCfg[k]||stockCfg[k].baseAt!==s[k].baseAt);stockCfg=s||{};stockIns=ins||[];if(newBase&&$('#v-stk').classList.contains('on'))refreshSold();else setTimeout(renderStock)});
   let drafted=false;store.onRecentBills(list=>{bills=list;renderBills();quick();if(!drafted){drafted=true;restoreDraft()}});setTimeout(loadRecent,1500);
   if(store.onMembers){$('#userBox').hidden=false;store.onMembers(list=>{members=list;renderMembers()})}
+  openInboxFromLink();
   if(store.onInbox){$('#lineBox').hidden=false;store.onInbox(list=>{inbox=list;renderInbox()});store.onLine(o=>{lineCfg=o||{};renderLine()})}
 }
 /* ---------- LINE bot: bills sent from LINE wait here ---------- */
@@ -662,6 +663,12 @@ let inbox=[],lineCfg={},fromInbox=null,catTimer=null;
 function syncCatalog(){if(!store.syncCatalog)return;clearTimeout(catTimer);catTimer=setTimeout(()=>{
   const list=products.map(p=>[p.id,p.name,p.unit||'',(p.aliases||[]).join('/')].map(x=>String(x).replace(/[|\n]/g,' ')).join('|')).join('\n');
   store.syncCatalog(list,knownCustomers().slice(0,500)).catch(e=>console.warn('catalog',e))},4000)}
+/* "✏️ แก้หลายรายการในแอป" in LINE opens ?inbox=<draft id>: load that draft into the bill editor. */
+function openInbox(b){items=(b.items||[]).map(i=>({id:uid(),raw:i.raw||i.name,pid:i.pid||null,name:i.name,qty:i.qty,unit:i.unit||'ลัง',price:i.price===undefined?'':i.price,each:+i.each>0?+i.each:'',sure:i.pid?.9:0}));
+  justPrinted=false;editingBill=null;fromInbox=b.id;$('#paid').checked=false;$('#cust').value=b.customer||'';$('#docno').value=settings.nextDoc;$('#cust').dispatchEvent(new Event('change'));renderItems();show('bill')}
+async function openInboxFromLink(){const id=new URLSearchParams(location.search).get('inbox');if(!id)return;history.replaceState(null,'',location.pathname);
+  if(!store.getInbox){toast('เปิดบิลจาก LINE ได้เมื่อเข้าสู่ระบบแล้ว');return}
+  try{const b=await store.getInbox(id);if(!b){toast('ไม่พบบิลร่างนี้แล้ว (อาจยืนยันหรือยกเลิกไปแล้ว)',5000);return}openInbox(b);toast('เปิดบิลร่างจาก LINE แล้ว แก้ได้เลย ▾ เลือกสินค้า แล้วกดพิมพ์บิล',5000)}catch(e){console.error(e);toast('เปิดบิลจาก LINE ไม่ได้ ('+(e.code||'')+')',5000)}}
 function renderInbox(){const box=$('#inbox');box.hidden=!inbox.length;
   box.innerHTML=`<h2>บิลจาก LINE รอพิมพ์ (${inbox.length})</h2>`+inbox.map(b=>`<div class="b" data-id="${esc(b.id)}"><div><b>${esc(b.customer||'(ไม่มีชื่อลูกค้า)')}</b> <span class="small">${b.items.length} รายการ · ส่งโดย ${esc(b.okBy||b.by||'')} · ${new Date(b.okAt||b.at).toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit'})}</span></div><div><button class="pri ib-open">เปิด</button> <button class="ib-del">ลบ</button></div></div>`).join('')}
 $('#inbox').addEventListener('click',async e=>{const row=e.target.closest('.b');if(!row)return;const b=inbox.find(x=>x.id===row.dataset.id);if(!b)return;
