@@ -455,7 +455,8 @@ function billFlex(id, b, shop, edited) {
 }
 
 // "(800.00/ลัง)" like the shop bill, or "(ลัง)" when there is no unit price
-function uDesc(i) { return i.each ? `(${money(i.each)}/${i.unit || ''})` : (i.unit ? `(${i.unit})` : ''); }
+// unit price shown on every line: the one written, or the line total divided by the quantity
+function uDesc(i) { const q = +i.qty || 0; const e = +i.each > 0 ? +i.each : (q > 0 && i.price !== '' && +i.price > 0 ? Math.round(+i.price / q * 100) / 100 : 0); return e ? `(${money(e)}/${i.unit || ''})` : (i.unit ? `(${i.unit})` : ''); }
 function rnd(n) { const a = new Uint8Array(n); crypto.getRandomValues(a); return [...a].map(x => 'abcdefghijkmnpqrstuvwxyz23456789'[x % 32]).join(''); }
 const money = n => Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 function thDate(ms) {
