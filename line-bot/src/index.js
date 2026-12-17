@@ -446,7 +446,7 @@ async function editPage(env, id, key, origin) {
   const db = fs(env);
   const [b, cat] = await Promise.all([db.get('inbox/' + id), db.get('config/catalog')]);
   if (!b || b.status !== 'draft') return htmlRes('<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><p style="font:18px sans-serif;padding:20px">บิลร่างนี้ยืนยันหรือยกเลิกไปแล้ว ปิดหน้านี้แล้วกลับไปที่แชทได้เลย</p>');
-  const products = parseCatalog(cat && cat.list).map(p => [p.id, p.name, p.unit]);
+  const products = parseCatalog(cat && cat.list).map(p => [p.id, p.name, p.unit, p.aliases.join('/')]);
   const people = ((cat && cat.customers) || []).slice(0, 400);
   const data = { id, key, customer: b.customer || '', items: (b.items || []).map(i => ({ pid: i.pid || '', name: i.name || '', raw: i.raw || '', qty: +i.qty || 1, unit: i.unit || 'ลัง', each: +i.each > 0 ? +i.each : '', price: i.price === undefined ? '' : i.price })) };
   const j = x => JSON.stringify(x).replace(/</g, '\\u003c');
@@ -460,33 +460,50 @@ button{font:inherit;font-weight:600;border:1px solid #cfdad4;background:#fff;bor
 .top{display:flex;gap:6px;align-items:end}.top>div{flex:1}.del{color:#c0392b;border-color:#f0c0c8}.add{display:block;margin:12px 10px;width:calc(100% - 20px);border-style:dashed}
 .bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #dde6e1;padding:10px 12px calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px;align-items:center;box-shadow:0 -3px 14px rgba(0,0,0,.08)}
 .bar .t{flex:1;font-size:14px;color:#55605a}.bar .t b{display:block;font-size:19px;color:#0b0f0d}.pri{background:#0b7a55;color:#fff;border-color:#0b7a55;padding:0 14px}.sec{padding:0 12px}
+.nr{display:flex;gap:6px}.nr input{flex:1}.tg{font-size:18px;padding:0}.sug{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.sug:empty{display:none}.sug .h{font-size:12px;color:#55605a;width:100%}.sug button{min-height:38px;padding:4px 12px;border-radius:999px;font-weight:500;font-size:15px;text-align:left}.sug button.on{border-color:#0b7a55;box-shadow:inset 0 0 0 1px #0b7a55}
 .msg{margin:10px;padding:12px;border-radius:12px;background:#e3f6ec;color:#0b5a40;display:none}.small{font-size:12px;color:#7a857f}</style></head><body>
-<header><h1>✏️ แก้บิลร่าง</h1><label for="cust">ชื่อลูกค้า</label><input id="cust" list="people" autocomplete="off" placeholder="พิมพ์หรือเลือกชื่อลูกค้า"></header>
+<header><h1>✏️ แก้บิลร่าง</h1><label for="cust">ชื่อลูกค้า</label><input id="cust" autocomplete="off" placeholder="พิมพ์หรือแตะชื่อลูกค้าด้านล่าง"><div class="sug" id="csug"></div></header>
 <div class="msg" id="msg"></div><div id="rows"></div><button class="add" id="add">+ เพิ่มรายการ</button>
 <p class="small" style="padding:0 14px">พิมพ์ชื่อสินค้าบางคำแล้วเลือกจากรายการที่ขึ้นมา · ราคา/หน่วยใส่แล้วคูณให้เอง</p>
 <div class="bar"><div class="t"><span id="cnt"></span><b id="tot"></b></div><button class="sec" id="save">บันทึก</button><button class="pri" id="ok">ยืนยัน+พิมพ์</button></div>
-<datalist id="plist"></datalist><datalist id="people"></datalist>
+
 <script>
 const D=${j(data)},P=${j(products)},C=${j(people)},U=${j(UNITS)};
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),r2=n=>Math.round(n*100)/100;
-$('#plist').innerHTML=P.map(p=>'<option value="'+esc(p[1])+'">').join('');$('#people').innerHTML=C.map(c=>'<option value="'+esc(c)+'">').join('');
+function norm(s){return String(s||'').toLowerCase().replace(/[๐-๙]/g,d=>'๐๑๒๓๔๕๖๗๘๙'.indexOf(d)).replace(/กรัม/g,'g').replace(/มล\\.?|ml/g,'ml').replace(/กิโลกรัม|กิโล|กก\\.?/g,'kg').replace(/[\\s\\-_.,()\\[\\]\\/'"*x×]+/g,'')}
+function grams(s){const a=[];for(let i=0;i<s.length-1;i++)a.push(s.slice(i,i+2));return a.length?a:[s]}
+function dice(a,b){if(!a||!b)return 0;if(a===b)return 1;const A=grams(a),B=grams(b),m=new Map();B.forEach(g=>m.set(g,(m.get(g)||0)+1));let n=0;A.forEach(g=>{const c=m.get(g);if(c){n++;m.set(g,c-1)}});return 2*n/(A.length+B.length)}
+const PN=P.map(p=>[norm(p[1]),...String(p[3]||'').split('/').filter(Boolean).map(norm)]);
+function score(q,k){const nq=norm(q);if(!nq)return 0;let best=0;for(const nc of PN[k]){if(!nc)continue;let s=dice(nq,nc);if(nq===nc)s=1;else if(nc.includes(nq)||nq.includes(nc))s=Math.max(s,.72+.2*Math.min(nq.length,nc.length)/Math.max(nq.length,nc.length));best=Math.max(best,s)}return best}
+function rank(qs,max){qs=qs.filter(q=>norm(q));if(!qs.length)return [];const heads=qs.map(q=>norm(q).replace(/[0-9].*$/,'')).filter(h=>h.length>=3);
+ const sc=[];for(let k=0;k<P.length;k++){let s=0;for(const q of qs)s=Math.max(s,score(q,k));for(const h of heads)if(PN[k][0].includes(h))s=Math.max(s,.55+.3*h.length/Math.max(PN[k][0].length,1));if(s>=.35)sc.push([s,k])}
+ sc.sort((a,b)=>b[0]-a[0]||P[a[1]][1].length-P[b[1]][1].length);return sc.slice(0,max||8).map(x=>P[x[1]])}
+let openRow=-1;
+function sugHtml(i,q,force){const list=rank(q!=null?[q]:[i.raw,i.name]);if(q==null&&!force&&list.length===1&&list[0][0]===i.pid)return '';
+ if(!list.length)return q?'<span class="h">ไม่พบสินค้าที่คล้าย ลองพิมพ์คำอื่น</span>':'';
+ return '<span class="h">ใช่ตัวไหน แตะเลือก:</span>'+list.map(p=>'<button class="pk'+(p[0]===i.pid?' on':'')+'" data-pid="'+esc(p[0])+'">'+esc(p[1])+'</button>').join('')}
+function custSug(){const q=norm($('#cust').value);const l=(q?C.filter(c=>norm(c).includes(q)||dice(norm(c),q)>.5):C).slice(0,10);$('#csug').innerHTML=l.length&&!(l.length===1&&l[0]===$('#cust').value.trim())?'<span class="h">ลูกค้า แตะเลือก:</span>'+l.map(c=>'<button class="pc">'+esc(c)+'</button>').join(''):''}
+$('#cust').addEventListener('input',custSug);$('#cust').addEventListener('focus',custSug);
+$('#csug').addEventListener('click',e=>{const b=e.target.closest('.pc');if(!b)return;$('#cust').value=b.textContent;$('#csug').innerHTML=''});
 $('#cust').value=D.customer;let items=D.items;
 const money=n=>Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 function each(i){return +i.each>0?i.each:(+i.qty>0&&+i.price>0?r2(i.price/i.qty):'')}
-function render(){$('#rows').innerHTML=items.map((i,n)=>'<div class="row'+(i.pid?'':' bad')+'" data-n="'+n+'"><div class="top"><div><label>'+(n+1)+'. สินค้า'+(i.raw&&i.raw!==i.name?' <span class="small">(อ่านได้ว่า '+esc(i.raw)+')</span>':'')+'</label><input class="nm" list="plist" value="'+esc(i.name)+'" autocomplete="off"></div><button class="del" aria-label="ลบ">✕</button></div>'
+function render(){$('#rows').innerHTML=items.map((i,n)=>'<div class="row'+(i.pid?'':' bad')+'" data-n="'+n+'"><div class="top"><div><label>'+(n+1)+'. สินค้า'+(i.raw&&i.raw!==i.name?' <span class="small">(อ่านได้ว่า '+esc(i.raw)+')</span>':'')+'</label><div class="nr"><input class="nm" value="'+esc(i.name)+'" autocomplete="off"><button class="tg" aria-label="ดูสินค้าที่ใกล้เคียง">▾</button></div></div><button class="del" aria-label="ลบ">✕</button></div><div class="sug">'+((!i.pid||(i.raw&&i.raw!==i.name)||openRow===n)?sugHtml(i,null,openRow===n):'')+'</div>'
  +'<div class="g"><div><label>จำนวน</label><div class="q"><button class="mi">−</button><input class="qt" type="number" inputmode="decimal" value="'+esc(i.qty)+'"><button class="pl">+</button></div></div>'
  +'<div><label>หน่วย</label><select class="un">'+[...new Set([...U,i.unit])].map(u=>'<option'+(u===i.unit?' selected':'')+'>'+esc(u)+'</option>').join('')+'</select></div>'
  +'<div><label>ราคา/หน่วย</label><input class="ea" type="number" inputmode="decimal" value="'+esc(each(i))+'"></div><div><label>รวม</label><input class="pr" type="number" inputmode="decimal" value="'+esc(i.price)+'"></div></div></div>').join('');sum()}
 function sum(){const t=items.reduce((a,i)=>a+(+i.price||0),0);$('#cnt').textContent=items.length+' รายการ'+(items.some(i=>!i.pid)?' · สีแดง = ยังไม่รู้ว่าสินค้าไหน':'');$('#tot').textContent=items.some(i=>i.price!=='')?money(t)+' บาท':'ยังไม่ใส่ราคา'}
 function row(e){const r=e.target.closest('.row');return r?[r,items[+r.dataset.n]]:[]}
 $('#rows').addEventListener('click',e=>{const [r,i]=row(e);if(!i)return;
- if(e.target.classList.contains('del')){items.splice(+r.dataset.n,1);render();return}
+ if(e.target.classList.contains('del')){items.splice(+r.dataset.n,1);openRow=-1;render();return}
+ const pk=e.target.closest('.pk');if(pk){const p=P.find(p=>p[0]===pk.dataset.pid);if(p){i.pid=p[0];i.name=p[1];if(!i.unit)i.unit=p[2];i.raw=i.raw||'';i.picked=1;openRow=-1;render()}return}
+ if(e.target.classList.contains('tg')){const n=+r.dataset.n;openRow=openRow===n?-1:n;render();return}
  if(e.target.classList.contains('mi')||e.target.classList.contains('pl')){i.qty=Math.max(0,(+i.qty||0)+(e.target.classList.contains('pl')?1:-1));const e1=+each(i);if(e1>0)i.price=r2(e1*i.qty);r.querySelector('.qt').value=i.qty;r.querySelector('.pr').value=i.price;sum()}});
 $('#rows').addEventListener('input',e=>{const [r,i]=row(e);if(!i)return;const c=e.target.classList,v=e.target.value;
  if(c.contains('qt')){const e1=+each(i);i.qty=+v||0;if(e1>0){i.each=e1;i.price=r2(e1*i.qty);r.querySelector('.pr').value=i.price}}
  else if(c.contains('ea')){i.each=v===''?'':+v;if(+v>0){i.price=r2(+v*(+i.qty||1));r.querySelector('.pr').value=i.price}}
  else if(c.contains('pr')){i.price=v===''?'':+v;i.each=+v>0&&+i.qty>0?r2(v/i.qty):'';r.querySelector('.ea').value=i.each}
- else if(c.contains('nm')){i.name=v;const p=P.find(p=>p[1]===v.trim());i.pid=p?p[0]:'';if(p&&!i.unit)i.unit=p[2];r.classList.toggle('bad',!p)}sum()});
+ else if(c.contains('nm')){i.name=v;const p=P.find(p=>p[1]===v.trim());i.pid=p?p[0]:'';if(p&&!i.unit)i.unit=p[2];r.classList.toggle('bad',!p);r.querySelector('.sug').innerHTML=sugHtml(i,v)}sum()});
 $('#rows').addEventListener('change',e=>{const [r,i]=row(e);if(i&&e.target.classList.contains('un'))i.unit=e.target.value});
 $('#add').onclick=()=>{items.push({pid:'',name:'',raw:'',qty:1,unit:'ลัง',each:'',price:''});render();const n=document.querySelectorAll('.nm');n[n.length-1].focus()};
 async function send(act){const btns=[$('#save'),$('#ok')];btns.forEach(x=>x.disabled=true);
