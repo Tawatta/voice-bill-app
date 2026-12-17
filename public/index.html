@@ -315,9 +315,11 @@ h2{font-size:20px}
     <div id="resetBox" hidden>
       <h2>เริ่มใหม่ (ล้างข้อมูลทดลอง)</h2>
       <div class="box" style="display:grid;gap:10px;max-width:640px;border:1px solid #f0c0c8">
-        <p class="small" style="margin:0">ลบ <b>บิลทั้งหมด บิลร่างใน LINE สถานะจ่ายเงิน และสต็อก</b> แล้วเริ่มเลขบิลที่ 1 ใหม่<br>สิ่งที่ยังอยู่: <b>สินค้า ชื่อเรียกที่บอทจำไว้ หัว/ท้ายบิล ผู้ใช้ และคนที่เชื่อม LINE</b><br>ก่อนลบ แอปจะดาวน์โหลดไฟล์สำรองให้ก่อนเสมอ</p>
-        <label class="chk"><input type="checkbox" id="rsPrices"> ลบรายชื่อลูกค้าและราคาล่าสุดของลูกค้าด้วย</label>
-        <label class="chk"><input type="checkbox" id="rsClips" checked> ลบเสียงที่เก็บไว้ฝึก AI ด้วย</label>
+        <p class="small" style="margin:0">ลบ <b>ออเดอร์/บิลทั้งหมด</b> (รวมบิลร่างที่ค้างใน LINE) แล้วเริ่มเลขบิลที่ 1 ใหม่<br>สิ่งที่บอทเรียนรู้และข้อมูลที่สอนไว้ <b>อยู่ครบ</b>: สินค้า ชื่อเรียกที่สอน รายชื่อลูกค้า ราคาล่าสุด เสียงที่เก็บไว้ สต็อก หัว/ท้ายบิล ผู้ใช้ และคนที่เชื่อม LINE<br>ก่อนลบ แอปจะดาวน์โหลดไฟล์สำรองให้ก่อนเสมอ</p>
+        <details><summary class="small">ตัวเลือกเพิ่ม (ปกติไม่ต้องใช้)</summary>
+        <label class="chk"><input type="checkbox" id="rsPrices"> ลบรายชื่อลูกค้าและราคาล่าสุดด้วย</label>
+        <label class="chk"><input type="checkbox" id="rsClips"> ลบเสียงที่เก็บไว้ฝึก AI ด้วย</label>
+        <label class="chk"><input type="checkbox" id="rsStock"> ลบสต็อกที่ตั้งไว้ด้วย</label></details>
         <div><label for="rsWord">พิมพ์คำว่า <b>ลบ</b> เพื่อยืนยัน</label><input id="rsWord" autocomplete="off" style="max-width:200px"></div>
         <div><button id="rsGo" style="background:#c0392b;color:#fff;border-color:#c0392b" disabled>ล้างข้อมูลแล้วเริ่มใหม่</button></div>
         <p class="small" id="rsMsg" style="margin:0"></p>

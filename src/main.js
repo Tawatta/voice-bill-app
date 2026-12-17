@@ -692,7 +692,7 @@ const OWNER_UID='0ih9Gp5pqPdz1uKCPAFHueytriA3';
 function showReset(){const u=store.user&&store.user();$('#resetBox').hidden=!(!cloud||(store.myUid&&store.myUid()===OWNER_UID)||(u&&u.name&&u.name!=='linebot'))}
 $('#rsWord').addEventListener('input',()=>{$('#rsGo').disabled=$('#rsWord').value.trim()!=='ลบ'});
 $('#rsGo').onclick=async()=>{if($('#rsWord').value.trim()!=='ลบ')return;
-  const opt={prices:$('#rsPrices').checked,clips:$('#rsClips').checked},msg=$('#rsMsg');$('#rsGo').disabled=true;
+  const opt={prices:$('#rsPrices').checked,clips:$('#rsClips').checked,stock:$('#rsStock').checked},msg=$('#rsMsg');$('#rsGo').disabled=true;
   try{msg.textContent='กำลังสำรองข้อมูล…';const bk=await store.backupData();
     const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(bk)],{type:'application/json'}));a.download=`chokchu-backup-${new Date().toISOString().slice(0,10)}.json`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500);
     msg.textContent='กำลังลบ…';await store.resetData(opt,(n)=>{msg.textContent='กำลังลบ… '+n+' รายการ'});

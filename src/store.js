@@ -50,7 +50,7 @@ function localStore() {
     async savePrice(k, d) { const o = all('prices'); o[k] = d; LS.set('prices', o); emit('prices', o); },
     async backupData() { const o = {}; for (const k of ['bills', 'prices', 'stock', 'stockIn', 'settings']) o[k] = LS.get(k, null); return o; },
     async resetData(opt = {}) {
-      LS.set('bills', []); LS.set('stock', {}); LS.set('stockIn', []);
+      LS.set('bills', []); if (opt.stock) { LS.set('stock', {}); LS.set('stockIn', []); }
       if (opt.prices) LS.set('prices', {});
       const s = all('settings') || {}; LS.set('settings', { ...s, nextDoc: 1 });
     },
@@ -149,7 +149,8 @@ function firebaseStore() {
       return o;
     },
     async resetData(opt = {}, onProgress) {
-      const cols = ['bills', 'inbox', 'stock', 'stockIn', 'lineLast', 'lineFix'];
+      const cols = ['bills', 'inbox', 'lineLast', 'lineFix'];
+      if (opt.stock) cols.push('stock', 'stockIn');
       if (opt.prices) cols.push('prices');
       if (opt.clips) cols.push('voiceClips');
       let n = 0;
