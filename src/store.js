@@ -41,6 +41,7 @@ function localStore() {
     onRecentBills(cb) { subs.bills.push(cb); cb(all('bills').slice(0, 60)); },
     async saveBill(b) { const a = all('bills').filter(x => x.id !== b.id); a.push(b); a.sort((x, y) => y.created - x.created); LS.set('bills', a.slice(0, 3000)); emit('bills', a.slice(0, 60)); },
     async loadRange(from, to) { return all('bills').filter(b => b.created >= from && b.created < to); },
+    async loadUnpaid() { return all('bills').filter(b => b.unpaid); },
     onPrices(cb) { subs.prices.push(cb); cb(all('prices')); },
     onStock(cb) { (subs.stock = subs.stock || []).push(cb); cb(LS.get('stock', {}), LS.get('stockIn', [])); },
     async saveStock(pid, d) { const o = LS.get('stock', {}); if (d) o[pid] = d; else delete o[pid]; LS.set('stock', o); (subs.stock || []).forEach(f => f(o, LS.get('stockIn', []))); },
@@ -100,6 +101,7 @@ function firebaseStore() {
     onRecentBills(cb) { watch(query(collection(db, 'bills'), orderBy('created', 'desc'), limit(60)), s => cb(s.docs.map(d => ({ ...d.data(), id: d.id })))); },
     saveBill(b) { const { id, ...rest } = b; return setDoc(doc(db, 'bills', id), rest); },
     saveClip(id, c) { return setDoc(doc(db, 'voiceClips', id), c); },
+    async loadUnpaid() { const s = await getDocs(query(collection(db, 'bills'), where('unpaid', '==', true), limit(1000))); return s.docs.map(d => ({ ...d.data(), id: d.id })); },
     async loadRange(from, to) {
       const s = await getDocs(query(collection(db, 'bills'), where('created', '>=', from), where('created', '<', to), orderBy('created', 'desc'), limit(2000)));
       return s.docs.map(d => ({ ...d.data(), id: d.id }));
