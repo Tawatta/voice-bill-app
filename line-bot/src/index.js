@@ -14,9 +14,12 @@ export default {
     if (req.method === 'GET') {
       const m = url.pathname.match(/^\/r\/([A-Za-z0-9]+)$/);
       if (m) return receiptPage(env, m[1], url.searchParams.get('k') || '');
+      const me = url.pathname.match(/^\/e\/([A-Za-z0-9_]+)$/);
+      if (me) return editPage(env, me[1], url.searchParams.get('k') || '', url.origin);
       return new Response('chokchu line bot ok');
     }
     env.ORIGIN = url.origin;
+    { const me = url.pathname.match(/^\/e\/([A-Za-z0-9_]+)$/); if (me && req.method === 'POST') return editSave(req, env, me[1], url.searchParams.get('k') || ''); }
     if (url.pathname === '/api/read') {
       if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(req) });
       if (req.method === 'POST') return apiRead(req, env);
@@ -183,7 +186,7 @@ async function order(env, db, ev, who, input) {
   if (input.kind === 'audio' && input.media && input.media.body.byteLength < 700000) {
     await db.set('voiceClips/' + bill.clip, { audio: b64(input.media.body), mime: input.media.type, heard, final: '', bill: id, at: Date.now(), from: 'line' }).catch(e => console.log('clip', e));
   }
-  msgs.unshift(billFlex(id, bill, (line && line.shop) || '', isEdit));
+  msgs.unshift(await billFlex(id, bill, (line && line.shop) || '', isEdit, env));
   return reply(env, ev.replyToken, msgs);
 }
 
@@ -312,7 +315,7 @@ async function nameItems(env, db, ev, who, pairs, draft, draftId, cat, products,
     const bill = { ...draft, items, at: Date.now() };
     await db.set('inbox/' + id, bill);
     await db.set('lineLast/' + uid, { id, at: Date.now() }).catch(() => {});
-    msgs.push(billFlex(id, bill, (line && line.shop) || '', true));
+    msgs.push(await billFlex(id, bill, (line && line.shop) || '', true, env));
     msgs.push({ type: 'text', text: 'จำแล้ว: ' + (learned.length ? learned.map(l => `"${l.raw}" = ${l.name}`) : done.map(d => `"${d.x}" = ${d.p.name}`)).join('\n') + '\nครั้งหน้าจะเลือกให้ถูกเอง' });
   }
   for (const a of ask.slice(0, 2)) {
@@ -395,7 +398,7 @@ async function fixLine(env, db, ev, act, parts) {
   const learned = await learnAliases(db, cat, products, b.items, items).catch(e => { console.log('learn', e); return []; });
   const bill = { ...b, items };
   await db.set('inbox/' + id, bill);
-  const msgs = [billFlex(id, bill, (line && line.shop) || '', true)];
+  const msgs = [await billFlex(id, bill, (line && line.shop) || '', true, env)];
   if (learned.length) msgs.push({ type: 'text', text: 'จำแล้ว: ' + learned.map(l => `"${l.raw}" = ${l.name}`).join('\n') + '\nครั้งหน้าจะเลือกให้ถูกเอง' });
   return reply(env, ev.replyToken, msgs);
 }
@@ -414,7 +417,112 @@ async function setCustomer(env, db, ev, act, id, name) {
   const line = await db.get('config/line').catch(() => null);
   const bill = { ...b, customer: String(name || '').slice(0, 80) };
   await db.set('inbox/' + id, bill);
-  return reply(env, ev.replyToken, [billFlex(id, bill, (line && line.shop) || '', true)]);
+  return reply(env, ev.replyToken, [await billFlex(id, bill, (line && line.shop) || '', true, env)]);
+}
+
+/* confirm = a real bill: next bill number, saved to history (unpaid), the draft removed */
+async function confirmDraft(env, db, id, b, who) {
+  const settings = (await db.get('config/settings')) || {};
+  const n = await nextDocNo(env, db, +settings.nextDoc || 1);
+  const now = Date.now();
+  const items = (b.items || []).map(i => ({ name: i.name, qty: i.qty, unit: i.unit, each: i.each || '', price: i.price === undefined ? '' : i.price, pid: i.pid || null }));
+  const bill = { doc: String(n), customer: b.customer || '', date: now, created: now, items, total: items.reduce((a, i) => a + (+i.price || 0), 0), by: who, from: 'line', key: rnd(16), unpaid: true };
+  await db.set('bills/' + id, bill);
+  const said = (bill.customer ? bill.customer + ' ' : '') + items.map(i => `${i.name} ${i.qty} ${i.unit}${i.price ? ' ' + i.price : ''}`).join(' ');
+  if (b.clip) await db.patch('voiceClips/' + b.clip, { final: said }, ['final']).catch(() => {});
+  await db.del('inbox/' + id).catch(() => {});
+  return { bill, settings };
+}
+
+/* The draft editor that opens inside LINE: no login, the link carries a key made from the channel secret. */
+async function editKey(env, id) {
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(String(env.LINE_CHANNEL_SECRET || '')), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const s = new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode('edit:' + id)));
+  return [...s.slice(0, 12)].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+const htmlRes = (h, s = 200) => new Response(h, { status: s, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+async function editPage(env, id, key, origin) {
+  if (!key || key !== await editKey(env, id)) return htmlRes('<meta charset="utf-8"><p style="font:18px sans-serif;padding:20px">ลิงก์ไม่ถูกต้อง</p>', 404);
+  const db = fs(env);
+  const [b, cat] = await Promise.all([db.get('inbox/' + id), db.get('config/catalog')]);
+  if (!b || b.status !== 'draft') return htmlRes('<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><p style="font:18px sans-serif;padding:20px">บิลร่างนี้ยืนยันหรือยกเลิกไปแล้ว ปิดหน้านี้แล้วกลับไปที่แชทได้เลย</p>');
+  const products = parseCatalog(cat && cat.list).map(p => [p.id, p.name, p.unit]);
+  const people = ((cat && cat.customers) || []).slice(0, 400);
+  const data = { id, key, customer: b.customer || '', items: (b.items || []).map(i => ({ pid: i.pid || '', name: i.name || '', raw: i.raw || '', qty: +i.qty || 1, unit: i.unit || 'ลัง', each: +i.each > 0 ? +i.each : '', price: i.price === undefined ? '' : i.price })) };
+  const j = x => JSON.stringify(x).replace(/</g, '\\u003c');
+  return htmlRes(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><title>แก้บิล</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#f2f5f3;color:#0b0f0d;font:17px/1.45 -apple-system,"Sarabun",Tahoma,sans-serif;padding-bottom:150px}
+header{background:#fff;padding:12px 14px;border-bottom:1px solid #dde6e1;position:sticky;top:0;z-index:5}h1{font-size:19px;margin:0 0 8px;color:#0b7a55}
+label{font-size:13px;color:#55605a;font-weight:600;display:block;margin:0 0 3px}input,select{font:inherit;width:100%;border:1px solid #cfdad4;border-radius:10px;padding:9px 10px;background:#fff;min-height:44px}
+.row{background:#fff;margin:10px 10px 0;border-radius:14px;padding:10px;box-shadow:0 1px 3px rgba(0,0,0,.06)}.row.bad{background:#ffe3ea}
+.g{display:grid;grid-template-columns:1.3fr 1fr;gap:6px 8px;margin-top:6px}.q{display:flex;gap:4px;align-items:center}.q input{text-align:center;padding:9px 2px;flex:1;min-width:48px;font-weight:700;font-size:19px}.q button{font-size:22px;width:46px;flex:0 0 46px}
+button{font:inherit;font-weight:600;border:1px solid #cfdad4;background:#fff;border-radius:10px;min-height:44px;min-width:44px;cursor:pointer}
+.top{display:flex;gap:6px;align-items:end}.top>div{flex:1}.del{color:#c0392b;border-color:#f0c0c8}.add{display:block;margin:12px 10px;width:calc(100% - 20px);border-style:dashed}
+.bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #dde6e1;padding:10px 12px calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px;align-items:center;box-shadow:0 -3px 14px rgba(0,0,0,.08)}
+.bar .t{flex:1;font-size:14px;color:#55605a}.bar .t b{display:block;font-size:19px;color:#0b0f0d}.pri{background:#0b7a55;color:#fff;border-color:#0b7a55;padding:0 14px}.sec{padding:0 12px}
+.msg{margin:10px;padding:12px;border-radius:12px;background:#e3f6ec;color:#0b5a40;display:none}.small{font-size:12px;color:#7a857f}</style></head><body>
+<header><h1>✏️ แก้บิลร่าง</h1><label for="cust">ชื่อลูกค้า</label><input id="cust" list="people" autocomplete="off" placeholder="พิมพ์หรือเลือกชื่อลูกค้า"></header>
+<div class="msg" id="msg"></div><div id="rows"></div><button class="add" id="add">+ เพิ่มรายการ</button>
+<p class="small" style="padding:0 14px">พิมพ์ชื่อสินค้าบางคำแล้วเลือกจากรายการที่ขึ้นมา · ราคา/หน่วยใส่แล้วคูณให้เอง</p>
+<div class="bar"><div class="t"><span id="cnt"></span><b id="tot"></b></div><button class="sec" id="save">บันทึก</button><button class="pri" id="ok">ยืนยัน+พิมพ์</button></div>
+<datalist id="plist"></datalist><datalist id="people"></datalist>
+<script>
+const D=${j(data)},P=${j(products)},C=${j(people)},U=${j(UNITS)};
+const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),r2=n=>Math.round(n*100)/100;
+$('#plist').innerHTML=P.map(p=>'<option value="'+esc(p[1])+'">').join('');$('#people').innerHTML=C.map(c=>'<option value="'+esc(c)+'">').join('');
+$('#cust').value=D.customer;let items=D.items;
+const money=n=>Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+function each(i){return +i.each>0?i.each:(+i.qty>0&&+i.price>0?r2(i.price/i.qty):'')}
+function render(){$('#rows').innerHTML=items.map((i,n)=>'<div class="row'+(i.pid?'':' bad')+'" data-n="'+n+'"><div class="top"><div><label>'+(n+1)+'. สินค้า'+(i.raw&&i.raw!==i.name?' <span class="small">(อ่านได้ว่า '+esc(i.raw)+')</span>':'')+'</label><input class="nm" list="plist" value="'+esc(i.name)+'" autocomplete="off"></div><button class="del" aria-label="ลบ">✕</button></div>'
+ +'<div class="g"><div><label>จำนวน</label><div class="q"><button class="mi">−</button><input class="qt" type="number" inputmode="decimal" value="'+esc(i.qty)+'"><button class="pl">+</button></div></div>'
+ +'<div><label>หน่วย</label><select class="un">'+[...new Set([...U,i.unit])].map(u=>'<option'+(u===i.unit?' selected':'')+'>'+esc(u)+'</option>').join('')+'</select></div>'
+ +'<div><label>ราคา/หน่วย</label><input class="ea" type="number" inputmode="decimal" value="'+esc(each(i))+'"></div><div><label>รวม</label><input class="pr" type="number" inputmode="decimal" value="'+esc(i.price)+'"></div></div></div>').join('');sum()}
+function sum(){const t=items.reduce((a,i)=>a+(+i.price||0),0);$('#cnt').textContent=items.length+' รายการ'+(items.some(i=>!i.pid)?' · สีแดง = ยังไม่รู้ว่าสินค้าไหน':'');$('#tot').textContent=items.some(i=>i.price!=='')?money(t)+' บาท':'ยังไม่ใส่ราคา'}
+function row(e){const r=e.target.closest('.row');return r?[r,items[+r.dataset.n]]:[]}
+$('#rows').addEventListener('click',e=>{const [r,i]=row(e);if(!i)return;
+ if(e.target.classList.contains('del')){items.splice(+r.dataset.n,1);render();return}
+ if(e.target.classList.contains('mi')||e.target.classList.contains('pl')){i.qty=Math.max(0,(+i.qty||0)+(e.target.classList.contains('pl')?1:-1));const e1=+each(i);if(e1>0)i.price=r2(e1*i.qty);r.querySelector('.qt').value=i.qty;r.querySelector('.pr').value=i.price;sum()}});
+$('#rows').addEventListener('input',e=>{const [r,i]=row(e);if(!i)return;const c=e.target.classList,v=e.target.value;
+ if(c.contains('qt')){const e1=+each(i);i.qty=+v||0;if(e1>0){i.each=e1;i.price=r2(e1*i.qty);r.querySelector('.pr').value=i.price}}
+ else if(c.contains('ea')){i.each=v===''?'':+v;if(+v>0){i.price=r2(+v*(+i.qty||1));r.querySelector('.pr').value=i.price}}
+ else if(c.contains('pr')){i.price=v===''?'':+v;i.each=+v>0&&+i.qty>0?r2(v/i.qty):'';r.querySelector('.ea').value=i.each}
+ else if(c.contains('nm')){i.name=v;const p=P.find(p=>p[1]===v.trim());i.pid=p?p[0]:'';if(p&&!i.unit)i.unit=p[2];r.classList.toggle('bad',!p)}sum()});
+$('#rows').addEventListener('change',e=>{const [r,i]=row(e);if(i&&e.target.classList.contains('un'))i.unit=e.target.value});
+$('#add').onclick=()=>{items.push({pid:'',name:'',raw:'',qty:1,unit:'ลัง',each:'',price:''});render();const n=document.querySelectorAll('.nm');n[n.length-1].focus()};
+async function send(act){const btns=[$('#save'),$('#ok')];btns.forEach(x=>x.disabled=true);
+ try{const res=await fetch(location.pathname+location.search,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({act,customer:$('#cust').value.trim(),items:items.filter(i=>String(i.name).trim())})});const j=await res.json();
+  if(!res.ok)throw new Error(j.error||res.status);
+  if(act==='confirm'){location.href=j.print;return}
+  const m=$('#msg');m.style.display='block';m.textContent='บันทึกแล้ว ✓ ปิดหน้านี้แล้วกลับไปที่แชท จะเห็นบิลที่แก้แล้ว หรือกด ยืนยัน+พิมพ์ ได้เลย';scrollTo(0,0)}
+ catch(e){alert('บันทึกไม่สำเร็จ: '+e.message)}finally{btns.forEach(x=>x.disabled=false)}}
+$('#save').onclick=()=>send('save');$('#ok').onclick=()=>{if(items.some(i=>!i.pid)&&!confirm('ยังมีสินค้าสีแดงที่ไม่รู้จัก ยืนยันเลยไหม?'))return;send('confirm')};
+render();
+</script></body></html>`);
+}
+async function editSave(req, env, id, key) {
+  const out = (x, s = 200) => new Response(JSON.stringify(x), { status: s, headers: { 'content-type': 'application/json' } });
+  if (!key || key !== await editKey(env, id)) return out({ error: 'ลิงก์ไม่ถูกต้อง' }, 403);
+  const db = fs(env);
+  const [b, cat, line] = await Promise.all([db.get('inbox/' + id), db.get('config/catalog'), db.get('config/line')]);
+  if (!b || b.status !== 'draft') return out({ error: 'บิลร่างนี้ยืนยันหรือยกเลิกไปแล้ว' }, 409);
+  const body = await req.json().catch(() => ({}));
+  const products = parseCatalog(cat && cat.list);
+  const byId = new Map(products.map(p => [p.id, p]));
+  const items = (Array.isArray(body.items) ? body.items : []).slice(0, 80).map((i, n) => {
+    const p = i.pid && byId.get(String(i.pid));
+    const old = b.items[n];
+    const qty = Math.max(0, +i.qty || 0), each = +i.each > 0 ? +i.each : '';
+    const price = i.price === '' || i.price == null ? (each ? Math.round(each * qty * 100) / 100 : '') : +i.price;
+    return { pid: p ? p.id : null, name: p ? p.name : String(i.name || '').slice(0, 120), raw: String(i.raw || (old && old.raw) || '').slice(0, 120), qty, unit: String(i.unit || (p && p.unit) || 'ลัง').slice(0, 20), each, price };
+  });
+  const bill = { ...b, customer: String(body.customer || '').slice(0, 80), items, at: Date.now() };
+  await learnAliases(db, cat, products, b.items, items).catch(e => console.log('learn', e));
+  if (body.act === 'confirm') {
+    const { bill: done } = await confirmDraft(env, db, id, bill, b.by || 'LINE');
+    return out({ ok: true, print: (env.ORIGIN || '') + '/r/' + id + '?k=' + done.key });
+  }
+  await db.set('inbox/' + id, bill);
+  return out({ ok: true });
 }
 
 async function postback(env, db, ev, who) {
@@ -426,16 +534,7 @@ async function postback(env, db, ev, who) {
   if (!b) return reply(env, ev.replyToken, [{ type: 'text', text: 'ไม่พบบิลนี้แล้ว (อาจพิมพ์หรือยกเลิกไปแล้ว)' }]);
   if (act === 'ok') {
     if (b.status !== 'draft') return reply(env, ev.replyToken, [{ type: 'text', text: 'บิลนี้ยืนยันไปแล้ว' }]);
-    // confirm = a real bill: next bill number, saved to history, receipt with a print button
-    const settings = (await db.get('config/settings')) || {};
-    const n = await nextDocNo(env, db, +settings.nextDoc || 1);
-    const now = Date.now();
-    const items = (b.items || []).map(i => ({ name: i.name, qty: i.qty, unit: i.unit, each: i.each || '', price: i.price === undefined ? '' : i.price, pid: i.pid || null }));
-    const bill = { doc: String(n), customer: b.customer || '', date: now, created: now, items, total: items.reduce((a, i) => a + (+i.price || 0), 0), by: who, from: 'line', key: rnd(16), unpaid: true };
-    await db.set('bills/' + id, bill);
-    const said = (bill.customer ? bill.customer + ' ' : '') + items.map(i => `${i.name} ${i.qty} ${i.unit}${i.price ? ' ' + i.price : ''}`).join(' ');
-    if (b.clip) await db.patch('voiceClips/' + b.clip, { final: said }, ['final']).catch(() => {});
-    await db.del('inbox/' + id).catch(() => {});
+    const { bill, settings } = await confirmDraft(env, db, id, b, who);
     return reply(env, ev.replyToken, [receiptFlex(id, bill, settings, env)]);
   }
   if (act === 'pr') return; // print buttons are links; nothing to do
@@ -445,7 +544,8 @@ async function postback(env, db, ev, who) {
   }
 }
 
-function billFlex(id, b, shop, edited) {
+async function billFlex(id, b, shop, edited, env) {
+  const ek = env ? await editKey(env, id) : '';
   const row = (i, n) => ({
     type: 'box', layout: 'horizontal', spacing: 'sm', action: { type: 'postback', label: 'แก้', data: `fx:${id}:${n}`, displayText: `แก้ ${i.raw || i.name}`.slice(0, 300) }, contents: [
       { type: 'text', text: String(i.qty), flex: 1, size: 'sm' },
@@ -469,8 +569,8 @@ function billFlex(id, b, shop, edited) {
           { type: 'separator', margin: 'md' },
           { type: 'text', text: `[Total Unit ${units}]`, size: 'sm' },
           ...(unknown ? [{ type: 'text', text: `สีแดง = ไม่แน่ใจว่าเป็นสินค้าไหน หรือไม่มีขนาดนี้ในรายการ ${unknown} รายการ แตะที่รายการเพื่อเลือกสินค้าที่ถูก`, size: 'xs', color: '#C0392B', wrap: true }] : []),
-          { type: 'text', text: 'สินค้าผิด แตะที่รายการนั้น หรือพิมพ์/พูดแก้ เช่น "อายิ500 ไม่ใช่ 1000" "เพิ่มน้ำปลา 2 ลัง"', size: 'xs', color: '#888888', wrap: true, margin: 'md' },
-          { type: 'button', style: 'secondary', height: 'sm', margin: 'md', action: { type: 'uri', label: '✏️ แก้หลายรายการในแอป', uri: APP_URL + '?inbox=' + encodeURIComponent(id) + '&openExternalBrowser=1' } },
+          { type: 'text', text: 'แก้หลายอย่าง กดปุ่ม ✏️ แก้บิลนี้ | ผิดตัวเดียว แตะที่รายการนั้น หรือพิมพ์/พูดแก้ เช่น "อายิ500 ไม่ใช่ 1000" "เพิ่มน้ำปลา 2 ลัง"', size: 'xs', color: '#888888', wrap: true, margin: 'md' },
+          ...(ek && env.ORIGIN ? [{ type: 'button', style: 'primary', color: '#0B7A55', height: 'sm', margin: 'md', action: { type: 'uri', label: '✏️ แก้บิลนี้ (จำนวน/สินค้า/ราคา)', uri: env.ORIGIN + '/e/' + id + '?k=' + ek } }] : []),
           ...(b.heard ? [{ type: 'text', text: 'ได้ยินว่า: ' + b.heard, size: 'xs', color: '#888888', wrap: true }] : []),
         ],
       },
