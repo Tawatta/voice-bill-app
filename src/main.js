@@ -569,31 +569,51 @@ async function refreshSold(){
   const from=Math.min(...ts);let list=[];try{list=await loadRange(from,Date.now()+864e5)}catch(e){console.warn(e)}
   const m=new Map();for(const b of list)for(const i of b.items||[]){if(!i.pid||!stockCfg[i.pid])continue;const a=m.get(i.pid)||[];a.push({t:b.created||b.date,q:+i.qty||0,u:i.unit||''});m.set(i.pid,a)}
   stockSold=m;stockSoldFrom=from;renderStock()}
-function stockLeft(pid){const s=stockCfg[pid];if(!s)return null;const at=+s.baseAt||0,u=s.unit||'';
+/* Units: s.unit is the main unit (e.g. ลัง); s.conv=[{u:'แพ็ค',n:12}] means 1 ลัง = 12 แพ็ค. Amounts are kept in the main unit. */
+function unitFactor(s,u){if(!u||u===s.unit)return 1;const c=(s.conv||[]).find(c=>c.u===u);return c&&+c.n>0?1/+c.n:null}
+function fmtStock(s,t){const r=v=>Math.round(v*100)/100;const conv=(s.conv||[]).filter(c=>+c.n>0).sort((a,b)=>b.n-a.n)[0];
+  if(!conv)return `${r(t)} ${s.unit||''}`;const neg=t<0,a=Math.abs(t);let w=Math.floor(a+1e-9),rest=Math.round((a-w)*conv.n*100)/100;if(rest>=conv.n){w++;rest=0}
+  return (neg?'−':'')+(w?`${w} ${s.unit}`:'')+(rest?`${w?' ':''}${rest} ${conv.u}`:'')+(!w&&!rest?`0 ${s.unit}`:'')}
+/* "3", "3 ลัง 5 แพ็ค", "5 แพ็ค", "3ลัง5แพ็ค" -> amount in the main unit; null when a unit is unknown */
+function parseStockQty(s,txt){const t=String(txt||'').trim();if(!t)return null;if(/^-?\d+(\.\d+)?$/.test(t))return +t;
+  const re=/(\d+(?:\.\d+)?)\s*([^\d\s]*)/g;let m,sum=0,any=false;while((m=re.exec(t))){const f=unitFactor(s,m[2].trim());if(f==null)return null;sum+=+m[1]*f;any=true}return any?sum:null}
+function stockLeft(pid){const s=stockCfg[pid];if(!s)return null;const at=+s.baseAt||0;
   const inn=stockIns.filter(r=>r.pid===pid&&r.at>=at).reduce((a,r)=>a+(+r.qty||0),0);
-  const out=(stockSold.get(pid)||[]).filter(x=>x.t>=at&&(!u||!x.u||x.u===u)).reduce((a,x)=>a+x.q,0);
-  return {left:(+s.base||0)+inn-out,inn,out}}
+  let out=0,other=0;for(const x of (stockSold.get(pid)||[])){if(x.t<at)continue;const f=unitFactor(s,x.u);if(f==null)other++;else out+=x.q*f}
+  return {left:(+s.base||0)+inn-out,inn,out,other}}
 function renderStock(){
   const box=$('#stkList');if(!box)return;const q=norm($('#stkQ').value||'');
   const rows=Object.entries(stockCfg).map(([pid,s])=>{const p=products.find(x=>x.id===pid);return {pid,s,name:p?p.name:(s.name||pid),...stockLeft(pid)}})
     .filter(r=>!q||norm(r.name).includes(q)).sort((a,b)=>((a.left<=(+a.s.low||0))===(b.left<=(+b.s.low||0))?a.name.localeCompare(b.name,'th'):(a.left<=(+a.s.low||0)?-1:1)));
   const lowN=rows.filter(r=>r.s.low!==''&&r.s.low!=null&&r.left<=+r.s.low).length;
   $('#stkSum').textContent=rows.length?`ติดตาม ${rows.length} รายการ`+(lowN?` · ใกล้หมด ${lowN} รายการ`:''):'';
-  box.innerHTML=rows.length?`<table class="stack"><thead><tr><th>สินค้า</th><th>เหลือ</th><th>เตือนเมื่อเหลือ</th><th></th></tr></thead><tbody>${rows.map(r=>{const low=r.s.low!==''&&r.s.low!=null&&r.left<=+r.s.low;
-    return `<tr class="${low?'late':''}" data-p="${esc(r.pid)}"><td data-l="สินค้า">${esc(r.name)}<div class="small">นับไว้ ${esc(String(r.s.base))} เมื่อ ${esc(thDay(new Date(+r.s.baseAt)))} · เข้า +${r.inn} · ขาย −${r.out}</div></td>
-    <td data-l="เหลือ"><b>${esc(String(Math.round(r.left*100)/100))}</b> ${esc(r.s.unit||'')}${low?' ⚠ ใกล้หมด':''}</td>
-    <td data-l="เตือนเมื่อเหลือ"><input class="s-low" type="number" inputmode="decimal" value="${esc(r.s.low??'')}" style="max-width:90px" aria-label="เตือนเมื่อเหลือ"></td>
-    <td data-l=""><button class="s-in">+ ของเข้า</button> <button class="s-cnt">นับใหม่</button> <button class="s-del" aria-label="เลิกติดตาม">×</button></td></tr>`}).join('')}</tbody></table>`
+  box.innerHTML=rows.length?`<table class="stack"><thead><tr><th>สินค้า</th><th>เหลือ</th><th>เตือนเมื่อเหลือ</th><th></th></tr></thead><tbody>${rows.map(r=>{const low=r.s.low!==''&&r.s.low!=null&&r.left<=+r.s.low;const s=r.s;const cv=(s.conv||[]).filter(c=>+c.n>0);
+    const unitTxt=cv.length?cv.map(c=>`1 ${s.unit} = ${c.n} ${c.u}`).join(', '):'นับเป็น '+(s.unit||'');
+    return `<tr class="${low?'late':''}" data-p="${esc(r.pid)}"><td data-l="สินค้า">${esc(r.name)}<div class="small">${esc(unitTxt)} · นับไว้ ${esc(fmtStock(s,+s.base||0))} เมื่อ ${esc(thDay(new Date(+s.baseAt)))} · เข้า +${esc(fmtStock(s,r.inn))} · ขาย −${esc(fmtStock(s,r.out))}${r.other?` · <span style="color:#c0392b">${r.other} บรรทัดหน่วยอื่น ยังไม่ได้หัก (กด หน่วย เพื่อเพิ่ม)</span>`:''}</div></td>
+    <td data-l="เหลือ"><b>${esc(fmtStock(s,r.left))}</b>${cv.length?`<div class="small">= ${esc(String(Math.round(r.left*Math.max(...cv.map(c=>+c.n))*100)/100))} ${esc(cv.sort((a,b)=>b.n-a.n)[0].u)}</div>`:''}${low?' ⚠ ใกล้หมด':''}</td>
+    <td data-l="เตือนเมื่อเหลือ"><input class="s-low" type="number" inputmode="decimal" value="${esc(r.s.low??'')}" style="max-width:90px" aria-label="เตือนเมื่อเหลือ"> <span class="small">${esc(s.unit||'')}</span></td>
+    <td data-l=""><button class="s-in">+ ของเข้า</button> <button class="s-cnt">นับใหม่</button> <button class="s-unit">หน่วย</button> <button class="s-del" aria-label="เลิกติดตาม">×</button></td></tr>`}).join('')}</tbody></table>`
     :'<p class="empty">ยังไม่ได้ติดตามสินค้าตัวไหน เพิ่มด้านบนได้เลย ใส่เฉพาะตัวที่อยากรู้ก่อนก็พอ</p>'}
+function askQty(s,what){const ex=(s.conv||[]).length?` (เช่น 3 หรือ 3 ${s.unit} 5 ${s.conv[0].u} หรือ 5 ${s.conv[0].u})`:'';
+  const v=prompt(`${what} กี่ ${s.unit||''}?${ex}`);if(v===null||v.trim()==='')return null;const q=parseStockQty(s,v);if(q==null){toast('ไม่รู้จักหน่วยนี้ ใช้ '+[s.unit,...(s.conv||[]).map(c=>c.u)].join(' / '));return null}return q}
 function stockProduct(name){const n=norm(name);return products.find(p=>norm(p.name)===n)||products.find(p=>(p.aliases||[]).some(a=>norm(a)===n))}
-$('#stkAdd').onclick=async()=>{const p=stockProduct($('#stkName').value);const qty=+$('#stkQty').value;
-  if(!p){toast('ไม่พบสินค้านี้ เลือกจากรายการที่ขึ้นมา');return}if(!(qty>=0)||$('#stkQty').value===''){toast('ใส่จำนวนที่มีอยู่ตอนนี้');return}
-  const old=stockCfg[p.id];await store.saveStock(p.id,{base:qty,baseAt:Date.now(),low:old?old.low??'':'',unit:p.unit||'ลัง',name:p.name}).catch(fail('บันทึกไม่สำเร็จ'));
-  $('#stkName').value='';$('#stkQty').value='';toast(`ตั้งยอด ${p.name} = ${qty} ${p.unit||''}`)};
+$('#stkAdd').onclick=async()=>{const p=stockProduct($('#stkName').value);
+  if(!p){toast('ไม่พบสินค้านี้ เลือกจากรายการที่ขึ้นมา');return}
+  const old=stockCfg[p.id];const sub=$('#stkSub').value.trim(),n=+$('#stkN').value;
+  const unit=(old&&old.unit)||p.unit||'ลัง';let conv=(old&&old.conv)||[];
+  if(sub&&sub!==unit){if(!(n>0)){toast(`ใส่ด้วยว่า 1 ${unit} มีกี่ ${sub}`);return}conv=[...conv.filter(c=>c.u!==sub),{u:sub,n}]}
+  const cfg={unit,conv};const qty=parseStockQty(cfg,$('#stkQty').value);
+  if(qty==null||qty<0){toast('ใส่จำนวนที่มีอยู่ตอนนี้ เช่น 3 หรือ 3 '+unit+(conv[0]?' 5 '+conv[0].u:''));return}
+  await store.saveStock(p.id,{base:qty,baseAt:Date.now(),low:old?old.low??'':'',unit,conv,name:p.name}).catch(fail('บันทึกไม่สำเร็จ'));
+  $('#stkName').value='';$('#stkQty').value='';$('#stkSub').value='';$('#stkN').value='';toast(`ตั้งยอด ${p.name} = ${fmtStock(cfg,qty)}`)};
 $('#stkList').addEventListener('click',async e=>{const tr=e.target.closest('tr[data-p]');if(!tr)return;const pid=tr.dataset.p,s=stockCfg[pid];if(!s)return;
-  if(e.target.classList.contains('s-in')){const v=prompt(`ของเข้ากี่ ${s.unit||''}?`);const q=+v;if(!v||!(q>0))return;
-    await store.addStockIn({id:uid(),pid,qty:q,at:Date.now(),by:(store.user()||{}).name||''}).catch(fail('บันทึกไม่สำเร็จ'));toast(`รับเข้า ${q} ${s.unit||''}`)}
-  else if(e.target.classList.contains('s-cnt')){const v=prompt(`นับได้กี่ ${s.unit||''}?`);if(v===null||v===''||!(+v>=0))return;await store.saveStock(pid,{...s,base:+v,baseAt:Date.now()}).catch(fail('บันทึกไม่สำเร็จ'))}
+  if(e.target.classList.contains('s-in')){const q=askQty(s,'ของเข้า');if(!(q>0))return;
+    await store.addStockIn({id:uid(),pid,qty:q,at:Date.now(),by:(store.user()||{}).name||''}).catch(fail('บันทึกไม่สำเร็จ'));toast(`รับเข้า ${fmtStock(s,q)}`)}
+  else if(e.target.classList.contains('s-cnt')){const q=askQty(s,'นับได้');if(q==null||q<0)return;await store.saveStock(pid,{...s,base:q,baseAt:Date.now()}).catch(fail('บันทึกไม่สำเร็จ'))}
+  else if(e.target.classList.contains('s-unit')){const cur=(s.conv||[])[0];const u=prompt(`หน่วยย่อยของ ${s.unit} คืออะไร? (เช่น แพ็ค โหล ชิ้น · เว้นว่างเพื่อลบหน่วยย่อย)`,cur?cur.u:'');if(u===null)return;
+    if(!u.trim()){await store.saveStock(pid,{...s,conv:[]}).catch(fail('บันทึกไม่สำเร็จ'));return}
+    const n=+prompt(`1 ${s.unit} มีกี่ ${u.trim()}?`,cur&&cur.u===u.trim()?cur.n:'');if(!(n>0)){toast('ใส่จำนวนเป็นตัวเลข');return}
+    await store.saveStock(pid,{...s,conv:[...(s.conv||[]).filter(c=>c.u!==u.trim()),{u:u.trim(),n}]}).catch(fail('บันทึกไม่สำเร็จ'));toast(`ตั้งแล้ว 1 ${s.unit} = ${n} ${u.trim()}`)}
   else if(e.target.classList.contains('s-del')){if(!confirm('เลิกติดตามสต็อกสินค้านี้?'))return;await store.saveStock(pid,null).catch(fail('ลบไม่สำเร็จ'))}});
 $('#stkList').addEventListener('change',async e=>{if(!e.target.classList.contains('s-low'))return;const pid=e.target.closest('tr').dataset.p;const s=stockCfg[pid];
   await store.saveStock(pid,{...s,low:e.target.value===''?'':+e.target.value}).catch(fail('บันทึกไม่สำเร็จ'))});
