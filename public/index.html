@@ -38,8 +38,11 @@ nav button[aria-current=page]{background:#fff;color:#00563a;border-color:#fff}
 main{padding:20px 0 60px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}.chips:empty{display:none}.chips button{min-height:40px;padding:6px 12px;border-radius:999px;font-weight:500;font-size:15px}.chips .lbl{font-size:13px;color:var(--mute);width:100%}
 #repeatBox[hidden],#topBox[hidden]{display:none}
+.pday{margin:16px 0 6px;display:flex;justify-content:space-between;gap:10px;align-items:baseline;border-bottom:2px solid var(--line);padding-bottom:4px}.pday b{font-size:17px}.pday span{font-size:14px;color:var(--mute)}
+.prow{display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid var(--line)}.prow .who{flex:1;min-width:0}.prow .who b{display:block}.prow .who span{font-size:13px;color:var(--mute)}.prow em{font-style:normal;font-weight:700;white-space:nowrap}.prow button{min-height:40px;padding:4px 12px;white-space:nowrap}.prow .p-yes{background:var(--g);color:#fff;border-color:var(--g)}
+.paybig{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 6px}.paybig .kpi{flex:1 1 150px}
 h3.sm{font-size:14px;color:var(--mute);margin:6px 0 6px;font-weight:600}
-label.chk{display:flex;align-items:center;gap:8px;font-size:16px;color:var(--ink);margin:0;cursor:pointer;padding:6px 12px;border:1px solid var(--line);border-radius:999px}label.chk input{width:22px;height:22px;min-height:0;margin:0}label.chk:has(input:checked){background:var(--pk);color:var(--pkink);border-color:#e88aa4}
+label.chk{display:flex;align-items:center;gap:8px;font-size:16px;color:var(--ink);margin:0;cursor:pointer;padding:6px 12px;border:1px solid var(--line);border-radius:999px}label.chk input{width:22px;height:22px;min-height:0;margin:0}label.chk:has(input:checked){background:light-dark(#dff5ea,#0d3a26);color:var(--gd);border-color:var(--g)}
 .badge{display:inline-block;background:var(--pk);color:var(--pkink);border-radius:999px;padding:0 8px;font-size:13px;font-weight:600;margin-left:6px}
 .owe{margin:0 0 14px}.owe .crow{padding:8px 4px}
 body.easy .docbox,body.easy #addRow,body.easy #clearTxt,body.easy #micHint,body.easy .side,body.easy #lastBox,body.easy nav button:not([data-v=bill]),body.easy #status{display:none!important}
@@ -123,6 +126,7 @@ tr.late td{background:var(--pk);color:var(--pkink)}.clist{display:flex;flex-dire
     <h1>ลงบิลด้วยเสียง</h1>
     <nav>
       <button data-v="bill" aria-current="page">บิล</button>
+      <button data-v="pay">เก็บเงิน</button>
       <button data-v="prod">สินค้า</button>
       <button data-v="hist">ประวัติ</button>
       <button data-v="sum">ยอดขาย</button>
@@ -159,7 +163,7 @@ tr.late td{background:var(--pk);color:var(--pkink)}.clist{display:flex;flex-dire
           <button id="clearTxt">ล้างข้อความ</button>
         </div>
         <div id="topBox" hidden><h3 class="sm">แตะเพิ่มเร็ว (ขายบ่อย)</h3><div class="chips" id="topChips"></div></div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><h2>รายการในบิล</h2><label class="chk"><input type="checkbox" id="unpaid"> ค้างจ่าย (เชื่อไว้)</label></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><h2>รายการในบิล</h2><label class="chk ok"><input type="checkbox" id="paid"> รับเงินแล้ว</label></div>
         <div class="acts" id="lastBox" style="display:none;margin:0 0 10px"><button id="useLast">ใช้ราคาครั้งก่อนของลูกค้านี้</button></div>
         <div class="items" id="items"></div>
       </div>
@@ -227,6 +231,13 @@ tr.late td{background:var(--pk);color:var(--pkink)}.clist{display:flex;flex-dire
     </div>
     <div id="sumOut"></div>
     </div>
+  </section>
+
+  <section class="view" id="v-pay">
+    <div class="seg" id="payTabs"><button data-p="un" aria-selected="true">ยังไม่จ่าย</button><button data-p="paid">จ่ายแล้ว (7 วัน)</button><button id="payGo" class="ref" aria-label="รีเฟรช" title="รีเฟรช">↻</button></div>
+    <input id="payQ" type="search" placeholder="🔍 ค้นหาชื่อลูกค้า หรือเลขบิล" autocomplete="off" style="margin:0 0 10px">
+    <div id="paySum"></div>
+    <div id="payList"></div>
   </section>
 
   <section class="view" id="v-stk">

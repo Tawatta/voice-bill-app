@@ -410,7 +410,7 @@ async function postback(env, db, ev, who) {
     const n = await nextDocNo(env, db, +settings.nextDoc || 1);
     const now = Date.now();
     const items = (b.items || []).map(i => ({ name: i.name, qty: i.qty, unit: i.unit, each: i.each || '', price: i.price === undefined ? '' : i.price, pid: i.pid || null }));
-    const bill = { doc: String(n), customer: b.customer || '', date: now, created: now, items, total: items.reduce((a, i) => a + (+i.price || 0), 0), by: who, from: 'line', key: rnd(16) };
+    const bill = { doc: String(n), customer: b.customer || '', date: now, created: now, items, total: items.reduce((a, i) => a + (+i.price || 0), 0), by: who, from: 'line', key: rnd(16), unpaid: true };
     await db.set('bills/' + id, bill);
     const said = (bill.customer ? bill.customer + ' ' : '') + items.map(i => `${i.name} ${i.qty} ${i.unit}${i.price ? ' ' + i.price : ''}`).join(' ');
     if (b.clip) await db.patch('voiceClips/' + b.clip, { final: said }, ['final']).catch(() => {});
