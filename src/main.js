@@ -689,7 +689,7 @@ $('#lineUsers').addEventListener('click',e=>{if(!e.target.classList.contains('l-
   store.removeLineUser(b.closest('.b').dataset.k).then(()=>toast('เอาออกแล้ว')).catch(()=>toast('เอาออกไม่สำเร็จ'))});
 /* ---------- reset test data (owner only; backup file first) ---------- */
 const OWNER_UID='0ih9Gp5pqPdz1uKCPAFHueytriA3';
-function showReset(){$('#resetBox').hidden=!(!cloud||(store.myUid&&store.myUid()===OWNER_UID))}
+function showReset(){const u=store.user&&store.user();$('#resetBox').hidden=!(!cloud||(store.myUid&&store.myUid()===OWNER_UID)||(u&&u.name&&u.name!=='linebot'))}
 $('#rsWord').addEventListener('input',()=>{$('#rsGo').disabled=$('#rsWord').value.trim()!=='ลบ'});
 $('#rsGo').onclick=async()=>{if($('#rsWord').value.trim()!=='ลบ')return;
   const opt={prices:$('#rsPrices').checked,clips:$('#rsClips').checked},msg=$('#rsMsg');$('#rsGo').disabled=true;

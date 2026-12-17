@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ลงบิลด้วยเสียง</title>
 <meta name="theme-color" content="#00a86b">
 <link rel="manifest" href="manifest.webmanifest">
@@ -35,7 +35,7 @@ nav{display:flex;gap:6px;flex-wrap:wrap}
 nav button{background:transparent;color:#fff;border-color:rgba(255,255,255,.5)}
 nav button[aria-current=page]{background:#fff;color:#00563a;border-color:#fff}
 #status{font-size:13px;opacity:.9;width:100%}
-main{padding:20px 0 60px}
+main.wrap{padding-top:20px;padding-bottom:60px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}.chips:empty{display:none}.chips button{min-height:40px;padding:6px 12px;border-radius:999px;font-weight:500;font-size:15px}.chips .lbl{font-size:13px;color:var(--mute);width:100%}
 #repeatBox[hidden],#topBox[hidden]{display:none}
 .pday{margin:16px 0 6px;display:flex;justify-content:space-between;gap:10px;align-items:baseline;border-bottom:2px solid var(--line);padding-bottom:4px}.pday b{font-size:17px}.pday span{font-size:14px;color:var(--mute)}
@@ -49,10 +49,10 @@ label.chk{display:flex;align-items:center;gap:8px;font-size:16px;color:var(--ink
 .owe{margin:0 0 14px}.owe .crow{padding:8px 4px}
 body.easy .docbox,body.easy #addRow,body.easy #clearTxt,body.easy #micHint,body.easy .side,body.easy #lastBox,body.easy nav button:not([data-v=bill]),body.easy #status{display:none!important}
 body.easy .grid{display:block}body.easy #mic{width:132px;height:132px}body.easy #mic svg{width:60px;height:60px}body.easy .say{align-items:center}body.easy .row2{grid-template-columns:1fr}
-body.easy #go,body.easy #photoBtn{font-size:20px;min-height:56px;padding:10px 22px}@media(min-width:1000px){body.easy #dock:not([hidden]){display:flex!important}body.easy.docked main{padding-bottom:110px}}body.easy #easyBtn{background:#fff;color:#00563a}
+body.easy #go,body.easy #photoBtn{font-size:20px;min-height:56px;padding:10px 22px}@media(min-width:1000px){body.easy #dock:not([hidden]){display:flex!important}body.easy.docked main.wrap{padding-bottom:110px}}body.easy #easyBtn{background:#fff;color:#00563a}
 #dock{position:fixed;left:0;right:0;bottom:0;z-index:8;display:flex;align-items:center;gap:12px;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line);box-shadow:0 -4px 16px rgba(0,0,0,.08)}#dock[hidden]{display:none}#dockInfo{flex:1;font-size:14px;line-height:1.35;color:var(--mute)}#dockInfo b{color:var(--ink);font-size:18px}#dockInfo b.red{color:#c0392b;font-size:14px}#dockInfo b.ok{color:var(--gd);font-size:14px}#dock #dockNew{min-width:0}#dock #dockNew[hidden]{display:none}#dock button{min-width:130px}
-body.docked main{padding-bottom:110px}body.docked .toast{bottom:90px}
-@media(min-width:1000px){#dock{display:none!important}body.docked main{padding-bottom:60px}body.docked .toast{bottom:20px}}
+body.docked main.wrap{padding-bottom:110px}body.docked .toast{bottom:90px}
+@media(min-width:1000px){#dock{display:none!important}body.docked main.wrap{padding-bottom:60px}body.docked .toast{bottom:20px}}
 @media(max-width:600px){.top{padding:10px 12px;gap:8px}.top h1{font-size:20px}nav{flex-wrap:nowrap;overflow-x:auto;width:100%;scrollbar-width:none}nav::-webkit-scrollbar{display:none}nav button{flex:1 0 auto;min-height:38px;padding:4px 8px;font-size:15px}nav{gap:4px}#status,.who{font-size:12px}}
 .view{display:none}.view.on{display:block}
 .grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:24px;align-items:start}
@@ -135,16 +135,17 @@ h2{font-size:20px}
 #net{position:fixed;top:0;left:0;right:0;z-index:60;background:#b45309;color:#fff;text-align:center;font-size:14px;padding:6px 10px}#net[hidden]{display:none}
 @media(max-width:760px){
   header{position:static}
-  .top{padding:10px 14px}.top h1{font-size:20px}#status{font-size:12px}
+  .top{padding:calc(10px + env(safe-area-inset-top)) 14px 10px}.top h1{font-size:20px}
+  body:not(.easy) #dock{padding-bottom:10px}#status{font-size:12px}
   nav{position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--surf);border-top:1px solid var(--line);display:flex;flex-wrap:nowrap;gap:0;overflow:visible!important;padding:4px 2px calc(4px + env(safe-area-inset-bottom));width:auto!important;box-shadow:0 -2px 12px rgba(0,0,0,.06)}
   nav button{flex:1 1 0!important;flex-direction:column;gap:0;min-height:54px!important;padding:2px 0!important;font-size:11px!important;font-weight:600;border-radius:12px;color:var(--mute)}
   nav button .ic{font-size:21px;line-height:1.2;filter:grayscale(1);opacity:.75}
   nav button[aria-current=page]{background:light-dark(#e3f6ec,#0d3a26);color:var(--gd);border-color:transparent}nav button[aria-current=page] .ic{filter:none;opacity:1}
-  main{padding-bottom:90px}
-  #dock{bottom:calc(62px + env(safe-area-inset-bottom))!important}body.docked main{padding-bottom:170px}
-  .toast{bottom:84px}body.docked .toast{bottom:150px}
+  main.wrap{padding-bottom:calc(130px + env(safe-area-inset-bottom))}
+  #dock{bottom:calc(62px + env(safe-area-inset-bottom))!important}body.docked main.wrap{padding-bottom:calc(200px + env(safe-area-inset-bottom))}
+  .toast{bottom:calc(84px + env(safe-area-inset-bottom))}body.docked .toast{bottom:calc(150px + env(safe-area-inset-bottom))}
   .printhelp{bottom:84px}
-  body.easy nav{display:none}body.easy #dock{bottom:0!important}body.easy main{padding-bottom:110px}body.easy .toast{bottom:90px}
+  body.easy nav{display:none}body.easy #dock{bottom:0!important}body.easy main.wrap{padding-bottom:calc(130px + env(safe-area-inset-bottom))}body.easy .toast{bottom:calc(90px + env(safe-area-inset-bottom))}
 }
 .inbox{border:2px solid var(--g);border-radius:14px;padding:6px 12px 12px;margin-bottom:14px;background:#f2fbf4}.inbox h2{margin:6px 0}
 .printhelp{position:fixed;left:12px;right:12px;bottom:16px;z-index:50;background:#fff;border:2px solid #222;border-radius:14px;padding:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;box-shadow:0 6px 24px #0003}.printhelp a{background:var(--g);color:#fff;font-weight:600;padding:10px 16px;border-radius:10px;text-decoration:none}
