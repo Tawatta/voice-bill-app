@@ -76,6 +76,8 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 6px;
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:18px 0}
 .kpi{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px}.kpi b{display:block;font-size:30px;line-height:1.1;color:var(--gd)}.kpi span{font-size:14px;color:var(--mute)}
 .bars{display:flex;flex-direction:column;gap:8px}.bar{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,2fr) auto;gap:10px;align-items:center;font-size:15px}
+.chart{overflow:hidden;margin:6px 0 4px}.chart .gl{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}.chart .ax{fill:var(--mute);font-size:24px}.chart .bk{fill:var(--g)}.chart .bk.hi{fill:var(--gd)}.chart g:hover .bk{fill:var(--gd)}
+.stack tr.cdet td{padding-inline-start:0!important}.stack tr.cdet td::before{content:none}tr.late td{background:var(--pk);color:var(--pkink)}.lnk{background:none;border:0;padding:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;min-height:0}
 .bar i{display:block;height:14px;border-radius:7px;background:var(--g)}.bar em{font-style:normal;white-space:nowrap;font-weight:600}
 @media(max-width:600px){.bar{grid-template-columns:minmax(0,1fr) auto}.bar .tr{grid-column:1/-1;order:3}}
 .bills .b .amt{font-weight:700;white-space:nowrap}
@@ -181,7 +183,9 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 6px;
   </section>
 
   <section class="view" id="v-sum">
-    <h2 style="margin-top:0">สรุปยอดขาย</h2>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h2 style="margin:0">ภาพรวมร้าน</h2><button id="dashGo">รีเฟรช</button></div>
+    <div id="dashOut"></div>
+    <h2>สรุปยอดขายตามวัน/เดือน</h2>
     <div class="box filt">
       <div><label for="sumKind">ดูแบบ</label><select id="sumKind"><option value="d">รายวัน</option><option value="m">รายเดือน</option></select></div>
       <div><label for="sumDay">วันที่</label><input type="date" id="sumDay"></div>

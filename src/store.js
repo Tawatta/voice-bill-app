@@ -96,6 +96,7 @@ function firebaseStore() {
     saveSettings(s) { return setDoc(doc(db, 'config', 'settings'), s); },
     onRecentBills(cb) { watch(query(collection(db, 'bills'), orderBy('created', 'desc'), limit(60)), s => cb(s.docs.map(d => ({ ...d.data(), id: d.id })))); },
     saveBill(b) { const { id, ...rest } = b; return setDoc(doc(db, 'bills', id), rest); },
+    saveClip(id, c) { return setDoc(doc(db, 'voiceClips', id), c); },
     async loadRange(from, to) {
       const s = await getDocs(query(collection(db, 'bills'), where('created', '>=', from), where('created', '<', to), orderBy('created', 'desc'), limit(2000)));
       return s.docs.map(d => ({ ...d.data(), id: d.id }));

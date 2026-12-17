@@ -164,8 +164,14 @@ async function order(env, db, ev, who, input) {
   if (guess && !(isEdit && draft && guess === draft.customer) && !mentioned(guess, text)) guess = '';
   const customer = (isEdit && String(r.rename || '').trim()) || guess || (isEdit ? draft.customer || '' : '');
   const bill = { customer, items, by: who, uid, from: 'line', status: 'draft', heard: input.kind === 'audio' ? short(heard) : '', at: Date.now() };
+  if (input.kind === 'audio') bill.clip = id + '_v';
+  else if (isEdit && draft.clip) bill.clip = draft.clip;
   await db.set('inbox/' + id, bill);
   await db.set('lineLast/' + uid, { id, at: Date.now() }).catch(() => {});
+  // keep the voice (LINE m4a is small) to pair with the confirmed bill later
+  if (input.kind === 'audio' && input.media && input.media.body.byteLength < 700000) {
+    await db.set('voiceClips/' + bill.clip, { audio: b64(input.media.body), mime: input.media.type, heard, final: '', bill: id, at: Date.now(), from: 'line' }).catch(e => console.log('clip', e));
+  }
   msgs.unshift(billFlex(id, bill, (line && line.shop) || '', isEdit));
   return reply(env, ev.replyToken, msgs);
 }
@@ -398,6 +404,8 @@ async function postback(env, db, ev, who) {
     const items = (b.items || []).map(i => ({ name: i.name, qty: i.qty, unit: i.unit, each: i.each || '', price: i.price === undefined ? '' : i.price, pid: i.pid || null }));
     const bill = { doc: String(n), customer: b.customer || '', date: now, created: now, items, total: items.reduce((a, i) => a + (+i.price || 0), 0), by: who, from: 'line', key: rnd(16) };
     await db.set('bills/' + id, bill);
+    const said = (bill.customer ? bill.customer + ' ' : '') + items.map(i => `${i.name} ${i.qty} ${i.unit}${i.price ? ' ' + i.price : ''}`).join(' ');
+    if (b.clip) await db.patch('voiceClips/' + b.clip, { final: said }, ['final']).catch(() => {});
     await db.del('inbox/' + id).catch(() => {});
     return reply(env, ev.replyToken, [receiptFlex(id, bill, settings, env)]);
   }

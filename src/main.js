@@ -24,7 +24,13 @@ async function deleteProduct(id){products=products.filter(p=>p.id!==id);renderPr
 async function saveSettings(){await store.saveSettings({...settings}).catch(fail('บันทึกตั้งค่าไม่สำเร็จ'))}
 function saveBill(b){const i=bills.findIndex(x=>x.id===b.id);if(i<0)bills.unshift(b);else bills[i]=b;renderBills();
   // with the offline cache the write is queued and syncs later, so printing never waits on it
-  store.saveBill(b).catch(fail('บันทึกบิลไม่สำเร็จ'))}
+  store.saveBill(b).catch(fail('บันทึกบิลไม่สำเร็จ'));saveVoiceClip(b)}
+/* Keep the voice with the bill as it was finally saved: later these pairs can teach a speech model the shop's words. */
+let lastVoice=null;
+function saveVoiceClip(b){const v=lastVoice;if(!v||!store.saveClip||Date.now()-v.at>30*60e3)return;lastVoice=null;
+  if(v.wav.length>900000)return; // Firestore keeps up to ~1 MB per record: skip very long recordings
+  const said=(b.customer?b.customer+' ':'')+(b.items||[]).map(i=>`${i.name} ${i.qty} ${i.unit}${i.price?' '+i.price:''}`).join(' ');
+  store.saveClip(b.id+'_v',{audio:v.wav,mime:'audio/wav',heard:v.heard||'',final:said,bill:b.id,at:Date.now(),from:'app'}).catch(e=>console.warn('clip',e))}
 function sortProducts(){products.sort((a,b)=>a.name.localeCompare(b.name,'th'))}
 
 /* ---------- text matching ---------- */
@@ -169,7 +175,8 @@ async function parseNow(audio){
   const text=$('#txt').value.trim();if(!text&&!audio){toast('ยังไม่มีข้อความ');return}
   const btn=$('#go');btn.disabled=true;btn.textContent='AI กำลังอ่าน…';$('#mic').disabled=true;
   let got=null,cust='';
-  if(botReady()){try{const r=await readViaBot(text,audio);got=aiItems(r);cust=String(r.customer||'').trim();if(audio&&r.heard)$('#txt').value=String(r.heard)}
+  if(audio)lastVoice={wav:audio,heard:text,at:Date.now()};
+  if(botReady()){try{const r=await readViaBot(text,audio);got=aiItems(r);cust=String(r.customer||'').trim();if(audio&&r.heard){$('#txt').value=String(r.heard);lastVoice.heard=String(r.heard)}}
     catch(e){console.error(e);got=null}}
   if(!got&&aiReady()){try{const r=await readOrder({text,audio,products:products.length<=1500?products:shortlist(text,400),customers:knownCustomers(),units:UNITS});
       got=aiItems(r);cust=String(r.customer||'').trim();if(audio&&r.heard)$('#txt').value=String(r.heard)}
@@ -381,13 +388,87 @@ $('#sumGo').onclick=runSum;
 $('#sumDay').value=ymd(new Date());$('#sumMon').value=ymd(new Date()).slice(0,7);
 const sk=()=>{const m=$('#sumKind').value==='m';$('#sumDay').parentElement.style.display=m?'none':'';$('#sumMon').parentElement.style.display=m?'':'none'};$('#sumKind').addEventListener('change',()=>{sk();runSum()});sk();
 
+/* ---------- dashboard (ภาพรวม): last 90 days, computed on the device from saved bills ---------- */
+const DOW=['อาทิตย์','จันทร์','อังคาร','พุธ','พฤหัสฯ','ศุกร์','เสาร์'];
+const dayKey=t=>{const d=new Date(t);d.setHours(0,0,0,0);return d.getTime()};
+function lineAmt(i){return +i.price||0}
+function unitPrice(i){if(+i.each)return +i.each;const q=+i.qty||0;return q&&+i.price?+i.price/q:0}
+function colChart(rows,{h=150,fmt=money,label=r=>r.k,tip=r=>r.k+': '+fmt(r.v),hi}={}){
+  // one series, one axis; bars anchored at 0, rounded data end, 2px gaps, title tooltip on a full-height hit area
+  const n=rows.length,max=Math.max(...rows.map(r=>r.v),1),W=640,bw=W/n;
+  const short=v=>v>=1e6?(v/1e6).toFixed(1)+'M':v>=1e3?Math.round(v/1e3)+'k':Math.round(v)+'';const ticks=[0,.5,1].map(f=>({y:h-f*h,t:f?short(max*f):'0'}));
+  return `<div class="chart" role="img" aria-label="กราฟแท่ง"><svg viewBox="-70 -14 ${W+76} ${h+46}" style="width:100%;height:auto;display:block">
+  ${ticks.map(t=>`<line x1="0" x2="${W}" y1="${t.y}" y2="${t.y}" class="gl"/><text x="-6" y="${t.y+4}" class="ax" text-anchor="end">${esc(t.t)}</text>`).join('')}
+  ${rows.map((r,k)=>{const bh=r.v/max*h,x=k*bw+1,w=Math.max(bw-2,1);return `<g><title>${esc(tip(r))}</title><rect x="${k*bw}" y="0" width="${bw}" height="${h}" fill="transparent"/>${r.v?`<path d="M${x},${h}V${h-bh+Math.min(4,bh)}q0,-${Math.min(4,bh)} ${Math.min(4,w/2)},-${Math.min(4,bh)}H${x+w-Math.min(4,w/2)}q${Math.min(4,w/2)},0 ${Math.min(4,w/2)},${Math.min(4,bh)}V${h}Z" class="${hi&&hi(r)?'bk hi':'bk'}"/>`:''}</g>`}).join('')}
+  ${rows.map((r,k)=>(n<=12||(k%Math.ceil(n/8)===0&&n-1-k>=Math.ceil(n/8)/2)||k===n-1)?`<text x="${k*bw+bw/2}" y="${h+30}" class="ax" text-anchor="middle">${esc(label(r))}</text>`:'').join('')}
+  </svg></div>`}
+async function runDash(){
+  const out=$('#dashOut');out.innerHTML='<p class="small">กำลังคำนวณ…</p>';
+  const now=new Date(),today=dayKey(now),from=today-89*864e5;
+  const mStart=new Date(now.getFullYear(),now.getMonth(),1).getTime(),pmStart=new Date(now.getFullYear(),now.getMonth()-1,1).getTime();
+  const pmSame=Math.min(new Date(now.getFullYear(),now.getMonth()-1,now.getDate()+1).getTime(),mStart);
+  let list;try{list=await loadRange(Math.min(from,pmStart),today+864e5)}catch(e){out.innerHTML='<p class="small">โหลดข้อมูลไม่ได้</p>';return}
+  if(!list.length){out.innerHTML='<p class="empty">ยังไม่มีบิล พอลงบิลไปสักพัก กราฟจะขึ้นที่นี่</p>';return}
+  const sum=(a,b)=>list.filter(x=>x.date>=a&&x.date<b).reduce((s,x)=>s+billTotal(x),0);
+  const tToday=sum(today,today+864e5),tMonth=sum(mStart,today+864e5),tPrev=sum(pmStart,pmSame);
+  const pct=tPrev?Math.round((tMonth-tPrev)/tPrev*100):null;
+  const last90=list.filter(b=>b.date>=from);
+  // daily, last 30 days
+  const days=[];for(let k=29;k>=0;k--){const d=today-k*864e5;days.push({k:d,v:0,n:0})}
+  const dIdx=new Map(days.map((d,i)=>[d.k,i]));
+  for(const b of last90){const i=dIdx.get(dayKey(b.date));if(i!=null){days[i].v+=billTotal(b);days[i].n++}}
+  // weekday average over 90 days (only days the shop had bills)
+  const wd=DOW.map((k,i)=>({k,i,v:0,days:new Set()}));
+  for(const b of last90){const d=new Date(b.date);wd[d.getDay()].v+=billTotal(b);wd[d.getDay()].days.add(dayKey(b.date))}
+  const wdr=[1,2,3,4,5,6,0].map(i=>({k:wd[i].k,v:wd[i].days.size?Math.round(wd[i].v/wd[i].days.size):0,dn:wd[i].days.size}));
+  const best=wdr.reduce((a,b)=>b.v>a.v?b:a,wdr[0]);
+  // products: last 30 days vs the 60 before
+  const p30=new Map(),pOld=new Map(),t30=today-29*864e5;
+  for(const b of last90)for(const i of b.items||[]){const k=i.pid||i.name;const m=b.date>=t30?p30:pOld;const p=m.get(k)||{k:i.name,unit:i.unit,qty:0,amt:0,n:0};p.qty+=+i.qty||0;p.amt+=lineAmt(i);p.n++;m.set(k,p)}
+  const top=[...p30.values()].sort((a,b)=>b.amt-a.amt||b.qty-a.qty).slice(0,20);
+  const gone=[...pOld.entries()].filter(([k])=>!p30.has(k)).map(([,p])=>p).sort((a,b)=>b.amt-a.amt||b.n-a.n).slice(0,15);
+  // customers
+  const cm=new Map();
+  for(const b of list){if(!b.customer)continue;const c=cm.get(b.customer)||{k:b.customer,dates:[],amt:0,items:new Map()};c.dates.push(b.date);if(b.date>=from)c.amt+=billTotal(b);
+    for(const i of b.items||[]){const k=i.pid||i.name;const x=c.items.get(k)||{k:i.name,unit:i.unit,n:0,qty:0};x.n++;x.qty+=+i.qty||0;c.items.set(k,x)}cm.set(b.customer,c)}
+  const cust=[...cm.values()].map(c=>{const ds=[...new Set(c.dates.map(dayKey))].sort((a,b)=>a-b);const gaps=ds.slice(1).map((d,i)=>(d-ds[i])/864e5);
+    const usual=gaps.length?gaps.sort((a,b)=>a-b)[Math.floor(gaps.length/2)]:null;const since=Math.round((today-ds[ds.length-1])/864e5);
+    return {...c,visits:ds.length,last:ds[ds.length-1],since,usual,late:usual!=null&&ds.length>=3&&since>Math.max(usual*2,usual+3)}})
+    .filter(c=>c.visits>=2).sort((a,b)=>(b.late-a.late)||b.amt-a.amt).slice(0,30);
+  const late=cust.filter(c=>c.late);
+  DASH={cust,list:last90};
+  out.innerHTML=`<div class="kpis">
+   <div class="kpi"><span>วันนี้</span><b>${esc(money(tToday))}</b><span>บาท · ${days[29].n} บิล</span></div>
+   <div class="kpi"><span>เดือนนี้</span><b>${esc(money(tMonth))}</b><span>${pct==null?'ยังไม่มีข้อมูลเดือนก่อน':`${pct>=0?'▲':'▼'} ${Math.abs(pct)}% เทียบช่วงเดียวกันเดือนก่อน`}</span></div>
+   <div class="kpi"><span>วันที่ขายดีสุดของสัปดาห์</span><b>${esc(best.v?best.k:'-')}</b><span>${best.v?'เฉลี่ย '+esc(money(best.v))+' บาท/วัน':'ยังมีข้อมูลน้อย'}</span></div>
+   <div class="kpi"><span>ลูกค้าที่หายไปนานกว่าปกติ</span><b>${late.length}</b><span>ราย (ดูด้านล่าง)</span></div></div>
+  <h2>ยอดขาย 30 วันล่าสุด</h2>${colChart(days,{label:r=>new Date(r.k).getDate()+'',tip:r=>thDay(new Date(r.k))+': '+money(r.v)+' บาท ('+r.n+' บิล)',hi:r=>r.k===today})}
+  <h2>ขายดีวันไหน (เฉลี่ยต่อวันที่เปิดขาย 90 วัน)</h2>${colChart(wdr,{h:120,tip:r=>r.k+': เฉลี่ย '+money(r.v)+' บาท ('+r.dn+' วัน)'})}
+  <h2>สินค้าขายดี 30 วัน (ตามยอดเงิน)</h2>${top.length?bars(top,x=>x.amt||x.qty,x=>(x.amt?money(x.amt)+' บ.':'-'),x=>x.qty.toLocaleString()+' '+x.unit):'<p class="small">ยังไม่มี</p>'}
+  <h2>เคยขาย แต่ 30 วันนี้ไม่มีใครซื้อ</h2>${gone.length?`<p class="small">${gone.map(p=>esc(p.k)).join(' · ')}</p>`:'<p class="small">ไม่มี</p>'}
+  <h2>ลูกค้าประจำ</h2><p class="small">แตะชื่อเพื่อดูของที่ลูกค้าคนนั้นสั่งประจำ · สีชมพู = หายไปนานกว่าปกติ</p>
+  <table class="stack"><thead><tr><th>ลูกค้า</th><th>ซื้อล่าสุด</th><th>ปกติสั่งทุก</th><th>ยอด 90 วัน</th></tr></thead><tbody>
+  ${cust.map((c,i)=>`<tr class="${c.late?'late':''}"><td data-l="ลูกค้า"><button class="lnk" data-c="${i}">${esc(c.k)}</button></td><td data-l="ซื้อล่าสุด">${c.since===0?'วันนี้':c.since+' วันก่อน'}</td><td data-l="ปกติสั่งทุก">${c.usual!=null?Math.max(1,Math.round(c.usual))+' วัน':'-'}</td><td data-l="ยอด 90 วัน">${esc(money(c.amt))}</td></tr><tr class="cdet" id="cdet${i}" hidden><td colspan="4"></td></tr>`).join('')||'<tr><td colspan="4" class="small">ยังไม่มีลูกค้าที่ซื้อมากกว่า 1 ครั้ง</td></tr>'}
+  </tbody></table>
+  <h2>ราคาสินค้าย้อนหลัง</h2><div class="box"><label for="ptQ">พิมพ์ชื่อสินค้า</label><input id="ptQ" list="ptList" placeholder="เช่น รสดี"><datalist id="ptList">${[...new Set(last90.flatMap(b=>(b.items||[]).map(i=>i.name)))].slice(0,800).map(n=>`<option value="${esc(n)}">`).join('')}</datalist><div id="ptOut"></div></div>`;
+  out.querySelectorAll('.lnk').forEach(b=>b.onclick=()=>{const c=DASH.cust[+b.dataset.c];const row=$('#cdet'+b.dataset.c);row.hidden=!row.hidden;
+    const its=[...c.items.values()].sort((a,b)=>b.n-a.n).slice(0,10);
+    row.firstElementChild.innerHTML=`<div class="small">สั่งมา ${c.visits} ครั้ง · ของที่สั่งบ่อย:</div>`+bars(its.map(x=>({...x,v:x.n})),x=>x.n,x=>x.n+' ครั้ง',x=>'รวม '+x.qty.toLocaleString()+' '+x.unit)});
+  $('#ptQ').oninput=()=>{const q=$('#ptQ').value.trim();if(!q){$('#ptOut').innerHTML='';return}
+    const pts=[];for(const b of DASH.list)for(const i of b.items||[])if(i.name===q&&unitPrice(i))pts.push({t:b.date,v:unitPrice(i),c:b.customer});
+    pts.sort((a,b)=>a.t-b.t);
+    $('#ptOut').innerHTML=pts.length?`<p class="small">${pts.length} บิลที่มีราคา · ต่ำสุด ${money(Math.min(...pts.map(p=>p.v)))} · สูงสุด ${money(Math.max(...pts.map(p=>p.v)))} · ล่าสุด ${money(pts[pts.length-1].v)} บาท/หน่วย</p>`+colChart(pts.slice(-40).map(p=>({k:p.t,v:p.v,c:p.c})),{h:110,label:r=>new Date(r.k).getDate()+'/'+(new Date(r.k).getMonth()+1),tip:r=>thDay(new Date(r.k))+' '+(r.c||'')+': '+money(r.v)+' บาท/หน่วย'})
+      :'<p class="small">ยังไม่มีบิลที่ใส่ราคาของสินค้านี้</p>'}}
+let DASH=null;
+$('#dashGo').onclick=runDash;
+
 /* ---------- settings ---------- */
 function fillSettings(){$('#sTitle').value=settings.title||'';$('#sShop').value=settings.shop||'';$('#sLines').value=settings.lines||'';$('#sStaff').value=settings.staff||'';$('#sFoot').value=settings.foot||'';if(!editingBill&&!$('#docno').value)$('#docno').value=settings.nextDoc||1}
 $('#sSave').onclick=async()=>{Object.assign(settings,{title:$('#sTitle').value,shop:$('#sShop').value,lines:$('#sLines').value,staff:$('#sStaff').value,foot:$('#sFoot').value});await saveSettings();renderPaper();toast('บันทึกแล้ว')};
 
 /* ---------- nav ---------- */
 function show(v){document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));document.querySelectorAll('nav button').forEach(x=>{if(x.dataset.v===v)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});window.scrollTo(0,0)}
-document.querySelector('nav').addEventListener('click',e=>{const v=e.target.dataset.v;if(!v)return;show(v);if(v==='sum')runSum()});
+document.querySelector('nav').addEventListener('click',e=>{const v=e.target.dataset.v;if(!v)return;show(v);if(v==='sum'){runDash();runSum()}});
 
 $('#pUnit').innerHTML=unitOpts('ลัง');
 renderItems();renderProducts();renderBills();fillSettings();refreshDatalist();
