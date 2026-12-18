@@ -153,6 +153,13 @@ h2{font-size:20px}
 .inbox{border:2px solid var(--g);border-radius:14px;padding:6px 12px 12px;margin-bottom:14px;background:#f2fbf4}.inbox h2{margin:6px 0}
 .printhelp{position:fixed;left:12px;right:12px;bottom:16px;z-index:50;background:#fff;border:2px solid #222;border-radius:14px;padding:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;box-shadow:0 6px 24px #0003}.printhelp a{background:var(--g);color:#fff;font-weight:600;padding:10px 16px;border-radius:10px;text-decoration:none}
 @media print{@page{size:80mm auto;margin:0}body>*{display:none!important}#printArea{display:block!important;width:72mm;padding:3mm 4mm 8mm;font:13px/1.45 Sarabun,Tahoma,sans-serif;color:#000;background:#fff}#printArea hr{border-top-color:#000}}
+/* ---- tax page ---- */
+.pp30{display:grid;gap:4px;max-width:520px}.pp30 .l{display:flex;justify-content:space-between;gap:10px}.pp30 .big{border-top:1px solid var(--line);padding-top:6px;margin-top:4px;font-size:18px}.pp30 .big b{color:var(--gd)}
+#txOut th.r,#txOut td.r{text-align:right;white-space:nowrap}#txOut tr.tt td{border-top:2px solid var(--line)}
+.purf{display:grid;gap:12px;margin-top:8px}.puimg{max-width:160px;max-height:160px;border-radius:10px;border:1px solid var(--line);cursor:zoom-in}.puimg.big{max-width:100%;max-height:none;cursor:zoom-out}
+.prow .pbtn{display:flex;gap:6px}.prow .p-yes[data-m=transfer]{background:#1769c2;border-color:#1769c2}.rc .small2{font-size:12px;text-align:center;margin-top:2px}
+.bills .b button.h-paid[data-m=cash]{background:var(--g);color:#fff;border-color:var(--g)}
+@media(max-width:600px){.prow{flex-wrap:wrap}.prow .pbtn{width:100%;justify-content:flex-end}#txOut .stack td.r{text-align:start}}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -165,6 +172,7 @@ h2{font-size:20px}
       <button data-v="pay"><span class="ic" aria-hidden="true">💰</span><span>เก็บเงิน</span></button>
       <button data-v="hist"><span class="ic" aria-hidden="true">🕘</span><span>ประวัติ</span></button>
       <button data-v="sum"><span class="ic" aria-hidden="true">📊</span><span>ยอดขาย</span></button>
+      <button data-v="tax"><span class="ic" aria-hidden="true">🏛️</span><span>ภาษี</span></button>
       <button data-v="prod"><span class="ic" aria-hidden="true">📦</span><span>สินค้า</span></button>
       <button data-v="stk"><span class="ic" aria-hidden="true">📋</span><span>สต็อก</span></button>
       <button data-v="set"><span class="ic" aria-hidden="true">⚙️</span><span>ตั้งค่า</span></button>
@@ -199,7 +207,7 @@ h2{font-size:20px}
           <button id="clearTxt">ล้างข้อความ</button>
         </div>
         <div id="topBox" hidden><h3 class="sm">แตะเพิ่มเร็ว (ขายบ่อย)</h3><div class="chips" id="topChips"></div></div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><h2>รายการในบิล</h2><label class="chk ok"><input type="checkbox" id="paid"> รับเงินแล้ว</label></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><h2>รายการในบิล</h2><span style="display:flex;gap:6px;align-items:center"><label class="chk ok"><input type="checkbox" id="paid"> รับเงินแล้ว</label><select id="payBy" hidden aria-label="รับเงินด้วย" style="width:auto;min-height:40px;padding:6px 10px"><option value="cash">เงินสด</option><option value="transfer">โอน</option></select></span></div>
         <div class="acts" id="lastBox" style="display:none;margin:0 0 10px"><button id="useLast">ใช้ราคาครั้งก่อนของลูกค้านี้</button></div>
         <details class="srcbox" id="srcBox" open hidden><summary><span id="srcHead">📷 ต้นฉบับ</span><span><span id="srcTog">ซ่อน ▴</span> <button type="button" id="srcX" aria-label="ปิดต้นฉบับ">✕</button></span></summary><div id="srcBody"></div></details>
         <div class="items" id="items"></div>
@@ -211,6 +219,7 @@ h2{font-size:20px}
           <button class="blk" id="print">พิมพ์บิล</button>
           <button id="copy">คัดลอกเป็นข้อความ</button>
           <button id="newBill">บิลใหม่</button>
+          <button id="fullInv" hidden>ออกใบกำกับภาษีเต็มรูป</button>
         </div>
         <p class="hint" style="text-align:center" id="printHint">กด "พิมพ์บิล" แล้วเลือกเครื่องพิมพ์ใบเสร็จ</p>
       </div>
@@ -277,6 +286,14 @@ h2{font-size:20px}
     <div id="payList"></div>
   </section>
 
+  <section class="view" id="v-tax">
+    <div style="display:flex;gap:8px;align-items:center;margin:0 0 12px"><label for="txMon" style="margin:0;white-space:nowrap">เดือน</label><input type="month" id="txMon" style="flex:1;max-width:260px"><button id="txGo" aria-label="โหลดใหม่" title="โหลดใหม่">↻</button></div>
+    <div class="seg" id="txTabs" role="tablist" aria-label="เลือกดู">
+      <button data-t="sum" aria-selected="true">สรุปเดือน</button><button data-t="pur">บิลซื้อ/ค่าใช้จ่าย</button><button data-t="cash">เงินสดรับ-จ่าย</button><button data-t="sv">ภาษีขาย</button><button data-t="pv">ภาษีซื้อ</button><button data-t="set">ตั้งค่า VAT</button>
+    </div>
+    <div id="txOut"></div>
+  </section>
+
   <section class="view" id="v-stk">
     <h2 style="margin-top:0">สต็อกสินค้า (แบบคร่าวๆ)</h2>
     <p class="small">นับของตัวที่อยากติดตามครั้งเดียว แล้วกด "+ ของเข้า" ทุกครั้งที่ของมาส่ง บิลที่ขายจะหักออกเอง ถ้าขายได้หลายหน่วย เช่น ลังกับแพ็ค ให้ใส่หน่วยย่อย (1 ลัง = 12 แพ็ค) บิลที่ขายเป็นแพ็คจะหักให้ถูก และยอดเหลือจะโชว์เป็น "3 ลัง 5 แพ็ค"</p>
@@ -341,6 +358,17 @@ h2{font-size:20px}
   <p class="small">บรรทัดละ 1 สินค้า: ชื่อ, หน่วย, ชื่อเรียกอื่น/ชื่อเรียกอื่น<br>เช่น <b>น้ำมันปาล์มองุ่น 1L, ลัง, ปาล์มองุ่น/องุ่นลิตร</b><br>คัดลอกจาก Excel ได้ (3 คอลัมน์)</p>
   <textarea id="bulkTxt" rows="8"></textarea>
   <div class="acts"><button class="pri" id="bulkOk">เพิ่มทั้งหมด</button><button id="bulkNo">ยกเลิก</button></div>
+</div></div>
+
+<div class="dlg" id="invDlg"><div class="box" style="display:grid;gap:10px">
+  <h2 style="margin:0">ใบกำกับภาษีเต็มรูป</h2>
+  <p class="small" id="ivNo" style="margin:0"></p>
+  <div><label for="ivName">ชื่อผู้ซื้อ / บริษัท</label><input id="ivName"></div>
+  <div><label for="ivTax">เลขประจำตัวผู้เสียภาษีผู้ซื้อ (13 หลัก)</label><input id="ivTax" inputmode="numeric" maxlength="17"></div>
+  <div><label for="ivBr">สาขา</label><input id="ivBr" placeholder="สำนักงานใหญ่"></div>
+  <div><label for="ivAddr">ที่อยู่ผู้ซื้อ</label><textarea id="ivAddr" rows="2"></textarea></div>
+  <p class="small" style="margin:0">ระบบจำข้อมูลผู้ซื้อไว้ ครั้งหน้าไม่ต้องพิมพ์ใหม่</p>
+  <div class="acts" style="margin:0"><button class="pri" id="ivOk">ออกใบกำกับ แล้วพิมพ์</button><button id="ivNo2">ยกเลิก</button></div>
 </div></div>
 
 <div class="toast" id="toast"></div>
