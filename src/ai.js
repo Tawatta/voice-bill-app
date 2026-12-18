@@ -5,7 +5,7 @@ import { initializeAppCheck, ReCaptchaEnterpriseProvider } from 'firebase/app-ch
 import { firebaseApp } from './store.js';
 import { AI_MODEL, APP_CHECK_SITE_KEY } from './config.js';
 
-let model = null;
+let model = null, pModel = null;
 export const aiReady = () => !!model;
 
 export function initAI() {
@@ -36,8 +36,20 @@ export function initAI() {
       model: AI_MODEL,
       generationConfig: { responseMimeType: 'application/json', responseSchema: schema, temperature: 0 },
     });
+    // Purchase bills / receipts from suppliers (for the tax pages)
+    const pSchema = Schema.object({
+      properties: {
+        vendor: Schema.string(), taxId: Schema.string(), docNo: Schema.string(), date: Schema.string(),
+        total: Schema.number(), vat: Schema.number(), taxInvoice: Schema.boolean(), kind: Schema.string(), cat: Schema.string(), note: Schema.string(),
+      },
+      optionalProperties: ['taxId', 'docNo', 'date', 'vat', 'taxInvoice', 'kind', 'cat', 'note'],
+    });
+    pModel = getGenerativeModel(ai, {
+      model: AI_MODEL,
+      generationConfig: { responseMimeType: 'application/json', responseSchema: pSchema, temperature: 0 },
+    });
     return true;
-  } catch (e) { console.error(e); model = null; return false; }
+  } catch (e) { console.error(e); model = null; pModel = null; return false; }
 }
 
 export async function readOrder({ text, audio, products, customers, units }) {
@@ -60,6 +72,24 @@ ${text ? `ข้อความ${audio ? 'ที่ระบบแปลงจ�
   const parts = [{ text: prompt }];
   if (audio) parts.push({ inlineData: { mimeType: 'audio/wav', data: audio } });
   const r = await model.generateContent(parts);
+  return JSON.parse(r.response.text());
+}
+
+/* Read a photo of a bill the shop paid (supplier invoice, fuel, electricity...). */
+export async function readPurchase(jpegBase64, cats) {
+  if (!pModel) throw new Error('ai-off');
+  const prompt = `รูปนี้คือบิล/ใบเสร็จ/ใบกำกับภาษีที่ร้านขายของชำ "จ่ายเงินออกไป" (ซื้อสินค้ามาขาย หรือค่าใช้จ่าย) อ่านแล้วตอบ JSON:
+- vendor: ชื่อผู้ขาย/บริษัทที่ออกบิล
+- taxId: เลขประจำตัวผู้เสียภาษีของผู้ขาย 13 หลัก (ตัวเลขล้วน ถ้าไม่มีให้ "")
+- docNo: เลขที่บิล/ใบกำกับ
+- date: วันที่ในบิล รูปแบบ YYYY-MM-DD เป็น ค.ศ. (ถ้าเป็น พ.ศ. ให้ลบ 543)
+- total: ยอดเงินรวมที่ต้องจ่ายทั้งสิ้น (รวม VAT แล้ว)
+- vat: ยอดภาษีมูลค่าเพิ่มในบิล (ถ้าไม่มีให้ 0)
+- taxInvoice: true ถ้าเอกสารเขียนว่า "ใบกำกับภาษี" (เต็มรูป มีเลขผู้เสียภาษีทั้งผู้ขาย) ไม่ใช่แค่บิลเงินสด
+- kind: "goods" ถ้าเป็นการซื้อสินค้ามาขายต่อ, "expense" ถ้าเป็นค่าใช้จ่าย
+- cat: หมวดค่าใช้จ่าย เลือกจาก ${cats.join(', ')} (ถ้าซื้อสินค้าให้ "ซื้อสินค้า")
+- note: สรุปสั้นๆ ว่าซื้ออะไร ไม่เกิน 60 ตัวอักษร`;
+  const r = await pModel.generateContent([{ text: prompt }, { inlineData: { mimeType: 'image/jpeg', data: jpegBase64 } }]);
   return JSON.parse(r.response.text());
 }
 

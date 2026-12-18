@@ -48,12 +48,21 @@ function localStore() {
     async saveStock(pid, d) { const o = LS.get('stock', {}); if (d) o[pid] = d; else delete o[pid]; LS.set('stock', o); (subs.stock || []).forEach(f => f(o, LS.get('stockIn', []))); },
     async addStockIn(r) { const a = LS.get('stockIn', []); a.push(r); LS.set('stockIn', a); (subs.stock || []).forEach(f => f(LS.get('stock', {}), a)); },
     async savePrice(k, d) { const o = all('prices'); o[k] = d; LS.set('prices', o); emit('prices', o); },
-    async backupData() { const o = {}; for (const k of ['bills', 'prices', 'stock', 'stockIn', 'settings']) o[k] = LS.get(k, null); return o; },
+    async backupData() { const o = {}; for (const k of ['bills', 'prices', 'stock', 'stockIn', 'settings', 'purchases', 'custTax']) o[k] = LS.get(k, null); return o; },
     async resetData(opt = {}) {
       LS.set('bills', []); if (opt.stock) { LS.set('stock', {}); LS.set('stockIn', []); }
       if (opt.prices) LS.set('prices', {});
       const s = all('settings') || {}; LS.set('settings', { ...s, nextDoc: 1 });
     },
+    /* ---- tax: purchases (bills we pay), customers' tax details, full tax invoice numbers ---- */
+    async loadPurchases(from, to) { return LS.get('purchases', []).filter(p => p.date >= from && p.date < to).sort((a, b) => a.date - b.date); },
+    async savePurchase(p) { const a = LS.get('purchases', []).filter(x => x.id !== p.id); a.push(p); LS.set('purchases', a); },
+    async deletePurchase(id) { LS.set('purchases', LS.get('purchases', []).filter(x => x.id !== id)); const o = LS.get('purchaseImg', {}); delete o[id]; LS.set('purchaseImg', o); },
+    async savePurchaseImg(id, img) { const o = LS.get('purchaseImg', {}); o[id] = img; LS.set('purchaseImg', o); },
+    async getPurchaseImg(id) { return LS.get('purchaseImg', {})[id] || null; },
+    async getCustTax(k) { return LS.get('custTax', {})[k] || null; },
+    async saveCustTax(k, d) { const o = LS.get('custTax', {}); o[k] = d; LS.set('custTax', o); },
+    async nextTaxNo() { const n = LS.get('taxNext', 1); LS.set('taxNext', n + 1); return n; },
     async nextDocNo(suggest) { const s = all('settings') || {}; const n = Math.max(+s.nextDoc || 1, +suggest || 0); LS.set('settings', { ...s, nextDoc: n + 1 }); return n; },
   };
 }
@@ -139,10 +148,30 @@ function firebaseStore() {
         ]);
       } catch { return suggest; }
     },
+    /* ---- tax: purchases (bills we pay), customers' tax details, full tax invoice numbers ---- */
+    async loadPurchases(from, to) {
+      const s = await getDocs(query(collection(db, 'purchases'), where('date', '>=', from), where('date', '<', to), orderBy('date'), limit(2000)));
+      return s.docs.map(d => ({ ...d.data(), id: d.id }));
+    },
+    savePurchase(p) { const { id, ...rest } = p; return setDoc(doc(db, 'purchases', id), rest); },
+    async deletePurchase(id) { await deleteDoc(doc(db, 'purchases', id)); await deleteDoc(doc(db, 'purchaseImg', id)).catch(() => {}); },
+    // The photo sits in its own record so the month list stays light; opened only when asked.
+    savePurchaseImg(id, img) { return setDoc(doc(db, 'purchaseImg', id), { img, at: Date.now() }); },
+    async getPurchaseImg(id) { const d = await getDoc(doc(db, 'purchaseImg', id)); return d.exists() ? d.data().img : null; },
+    async getCustTax(k) { const d = await getDoc(doc(db, 'custTax', k)); return d.exists() ? d.data() : null; },
+    saveCustTax(k, d) { return setDoc(doc(db, 'custTax', k), d); },
+    // Full tax invoices need their own unbroken running number; this needs the internet.
+    async nextTaxNo() {
+      const ref = doc(db, 'config', 'taxCounter');
+      return Promise.race([
+        runTransaction(db, async t => { const s = await t.get(ref); const n = s.exists() ? +s.data().next || 1 : 1; t.set(ref, { next: n + 1 }); return n; }),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('ต้องต่อเน็ตเพื่อออกเลขใบกำกับภาษี')), 8000)),
+      ]);
+    },
     /* Reset test data. Products, settings text, users and LINE links stay. */
     async backupData(opt = {}) {
       const o = { at: Date.now() };
-      for (const c of ['bills', 'inbox', 'stock', 'stockIn', 'prices']) {
+      for (const c of ['bills', 'inbox', 'stock', 'stockIn', 'prices', 'purchases', 'custTax']) {
         const q = await getDocs(collection(db, c)); o[c] = q.docs.map(d => ({ id: d.id, ...d.data() }));
       }
       const ctr = await getDoc(doc(db, 'config', 'counter')); o.counter = ctr.exists() ? ctr.data() : null;
