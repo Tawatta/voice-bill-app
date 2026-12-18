@@ -153,17 +153,19 @@ async function order(env, db, ev, who, input) {
     const have = new Set(list.map(p => p.id));
     draft.items.forEach(i => { const p = i.pid && byId.get(i.pid); if (p && !have.has(p.id)) list.push(p); });
   }
-  const r = await gemini(env, { text, kind: input.kind, ocr: input.ocr }, list, customers, draft);
+  const hab = await habits(db, text, customers, draft, byId).catch(e => { console.log('habits', e); return null; });
+  if (hab) { const have = new Set(list.map(p => p.id)); hab.list.forEach(h => { if (!have.has(h.p.id)) list.push(h.p); }); }
+  const r = await gemini(env, { text, kind: input.kind, ocr: input.ocr, habits: hab }, list, customers, draft);
   const isEdit = !!draft && r.mode === 'edit';
   const items0 = (r.items || []).filter(x => x && (x.id || x.said)).map(x => {
-    let p = x.id && byId.get(String(x.id));
+    let p = exactPick(products, String(x.said || '')) || (x.id && byId.get(String(x.id)));
     if (p && !sizeOk(String(x.said || ''), p)) p = null; // wrong size: leave it red rather than guess
     return {
       pid: p ? p.id : null,
       name: p ? p.name : cleanName(String(x.said || '?')),
       raw: String(x.said || ''),
       qty: +x.qty || 1,
-      unit: String(x.unit || (p && p.unit) || 'ลัง'),
+      unit: String(x.unit || (p && hab && (hab.list.find(h => h.p.id === p.id) || {}).unit) || (p && p.unit) || 'ลัง'),
       each: +x.each > 0 && !calcOf(x) ? +x.each : '',
       price: calcOf(x) ? calcOf(x) : +x.total > 0 ? +x.total : (+x.each > 0 ? Math.round(+x.each * (+x.qty || 1) * 100) / 100 : ''),
     };
@@ -347,6 +349,33 @@ async function nameItems(env, db, ev, who, pairs, draft, draftId, cat, products,
   return reply(env, ev.replyToken, msgs.slice(0, 5));
 }
 
+/* A name or nickname written exactly as one product (or a taught alias) wins over the AI's guess. */
+function exactPick(products, said) {
+  const n = norm(said); if (n.length < 2) return null;
+  const hit = products.filter(p => norm(p.name) === n || p.aliases.some(a => norm(a) === n));
+  return hit.length === 1 ? hit[0] : null;
+}
+/* What this customer usually buys (from their past bills), so "น้ำปลา" for เจ๊หนิง means the น้ำปลา she always takes. */
+async function habits(db, text, customers, draft, byId) {
+  let c = draft && draft.customer;
+  if (!c) {
+    const t = norm(text);
+    const hits = customers.filter(x => norm(x).length >= 2 && (t.includes(norm(x)) || (norm(x).length >= 4 && mentioned(x, String(text).split('\n')[0] + ' ' + String(text).split('\n').slice(-1)[0]))));
+    c = hits.sort((a, b) => norm(b).length - norm(a).length)[0];
+  }
+  if (!c) return null;
+  const bills = await db.query('bills', 'customer', 'EQUAL', c, ['items', 'created']);
+  if (!bills.length) return null;
+  const m = new Map();
+  for (const b of bills) for (const i of b.items || []) {
+    const p = i.pid && byId.get(i.pid); if (!p) continue;
+    const h = m.get(p.id) || { p, n: 0, units: new Map(), said: new Set() };
+    h.n++; h.units.set(i.unit || '', (h.units.get(i.unit || '') || 0) + 1); if (i.raw) h.said.add(i.raw);
+    m.set(p.id, h);
+  }
+  const list = [...m.values()].sort((a, b) => b.n - a.n).slice(0, 40).map(h => ({ p: h.p, n: h.n, unit: [...h.units].sort((a, b) => b[1] - a[1])[0][0], said: [...h.said].slice(0, 3) }));
+  return list.length ? { customer: c, bills: bills.length, list } : null;
+}
 function mentioned(name, text) {
   const g = grams(norm(name)), T = new Set(grams(norm(text)));
   return g.filter(x => T.has(x)).length / g.length >= 0.6;
@@ -445,7 +474,7 @@ async function confirmDraft(env, db, id, b, who) {
   const settings = (await db.get('config/settings')) || {};
   const n = await nextDocNo(env, db, +settings.nextDoc || 1);
   const now = Date.now();
-  const items = (b.items || []).map(i => ({ name: i.name, qty: i.qty, unit: i.unit, each: i.each || '', price: i.price === undefined ? '' : i.price, pid: i.pid || null }));
+  const items = (b.items || []).map(i => ({ name: i.name, qty: i.qty, unit: i.unit, each: i.each || '', price: i.price === undefined ? '' : i.price, pid: i.pid || null, ...(i.raw && i.raw !== i.name ? { raw: String(i.raw).slice(0, 80) } : {}) }));
   const bill = { doc: String(n), customer: b.customer || '', date: now, created: now, items, total: items.reduce((a, i) => a + (+i.price || 0), 0), by: who, from: 'line', key: rnd(16), unpaid: true, got: b.first || b.at || now, urgent: !!b.urgent };
   await db.set('bills/' + id, bill);
   const said = (bill.customer ? bill.customer + ' ' : '') + items.map(i => `${i.name} ${i.qty} ${i.unit}${i.price ? ' ' + i.price : ''}`).join(' ');
@@ -967,11 +996,13 @@ async function readOnly(env, db, input) {
   }
   text = maiLines(text);
   const list = products.length <= 1200 ? products : shortlist(products, text);
-  const r = await gemini(env, { text, kind: input.kind }, list, customers, null);
+  const hab = await habits(db, text, customers, null, byId).catch(() => null);
+  if (hab) { const have = new Set(list.map(p => p.id)); hab.list.forEach(h => { if (!have.has(h.p.id)) list.push(h.p); }); }
+  const r = await gemini(env, { text, kind: input.kind, habits: hab }, list, customers, null);
   const items0 = (r.items || []).filter(x => x && (x.id || x.said)).map(x => {
-    let p = x.id && byId.get(String(x.id));
+    let p = exactPick(products, String(x.said || '')) || (x.id && byId.get(String(x.id)));
     if (p && !sizeOk(String(x.said || ''), p)) p = null;
-    return { pid: p ? p.id : null, name: p ? p.name : cleanName(String(x.said || '?')), raw: String(x.said || ''), qty: +x.qty || 1, unit: String(x.unit || (p && p.unit) || 'ลัง'),
+    return { pid: p ? p.id : null, name: p ? p.name : cleanName(String(x.said || '?')), raw: String(x.said || ''), qty: +x.qty || 1, unit: String(x.unit || (p && hab && (hab.list.find(h => h.p.id === p.id) || {}).unit) || (p && p.unit) || 'ลัง'),
       each: +x.each > 0 && !calcOf(x) ? +x.each : '', price: calcOf(x) ? calcOf(x) : +x.total > 0 ? +x.total : (+x.each > 0 ? Math.round(+x.each * (+x.qty || 1) * 100) / 100 : '') };
   });
   const items = fixItems(items0, text, null, false);
@@ -1149,6 +1180,9 @@ ${input.text}
 จำนวน: ตัวเลขไทยหรือคำ เช่น หนึ่ง สอง สาม ห้า สิบ = 1 2 3 5 10 ตัวเลขที่อยู่หลังหน่วยคือราคา ไม่ใช่จำนวน ("สามหิ้ว380" = 3 หิ้ว ราคา 380) จำนวนไม่ควรเกิน 100 ถ้าเกินน่าจะเป็นราคา บางบรรทัดเขียนราคาก่อนจำนวน ("840 1 ห่อ" = 1 ห่อ @840)
 ขนาดแบบ "6/11" "3/5" ในชื่อสินค้า = "6*11" "3*5" (ไม่ใช่วันที่)
 ระวัง: ขนาด เช่น 500 กรัม 105บ 1 ลิตร เป็นส่วนของชื่อสินค้า ไม่ใช่จำนวน และขนาดที่สั่งต้องตรงกับขนาดในชื่อสินค้า (สั่ง 500 ห้ามเลือก 1000g, สั่ง 105บ ห้ามเลือก 63บ) ถ้าในรายการไม่มีขนาดที่ตรง ให้ id เป็น "" ห้ามเดาขนาดอื่น "ไม้7" "ไม้8" (ไม้เสียบ) ถ้าไม่บอกชนิด ให้เลือกแบบอ้วน "ชูรส" = ผงชูรส (อายิโนะโมะโต๊ะ/อายิ) คำพ้องเสียงที่มักฟังผิด เช่น "ไอ" อาจหมายถึง "อายิ" ให้ดูจากรายการสินค้าประกอบ`;
+  if (input.habits) prompt += `\n\nลูกค้า "${input.habits.customer}" เคยสั่ง ${input.habits.bills} บิล สินค้าที่สั่งประจำ (id|ชื่อ|หน่วยที่สั่งบ่อย|จำนวนครั้ง|คำที่เคยใช้เรียก):
+${input.habits.list.map(h => [h.p.id, h.p.name, h.unit, h.n, h.said.join('/')].join('|')).join('\n')}
+ถ้าคำที่พิมพ์/พูดตรงหรือใกล้เคียงกับสินค้าที่ลูกค้าคนนี้สั่งประจำ ให้เลือกตัวนั้นก่อนสินค้าอื่นที่ชื่อคล้ายกัน (เช่นพิมพ์แค่ "น้ำปลา" ให้เลือกน้ำปลาที่ลูกค้าคนนี้สั่งเป็นประจำ) และถ้าไม่ได้บอกหน่วย ให้ใช้หน่วยที่ลูกค้าสั่งบ่อย แต่ถ้าเขียนขนาดหรือยี่ห้ออื่นไว้ชัด ให้ตามที่เขียน`;
   if (input.ocr) prompt += `\n\nข้อความนี้มาจากเครื่องอ่านตัวหนังสือ (OCR) ซึ่งคัดลอกทั้งรูปมา:
 - ไม่เอา ชื่อร้าน (โชคชู) ที่อยู่ เบอร์โทร เลขที่บิล Doc No วันที่ หัวตาราง Total Unit ยอดรวมทั้งบิล ข้อความท้ายบิล หรือคำว่า รอ/โอน
 - บิลเงินสดที่พิมพ์: ลูกค้าคือค่าในช่อง "ชื่อลูกค้า" ข้อความลายมือด้านบนบิลไม่ใช่ลูกค้า แต่ละบรรทัดคือ "จำนวน ชื่อสินค้า (ราคาต่อหน่วย/หน่วย) ยอดรวม"
