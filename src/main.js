@@ -431,19 +431,23 @@ function renderBills(){
   $('#hInfo').textContent=(hist?hist.label:'บิลล่าสุด')+` · ${list.length} บิล · ยอดรวม ${money(tot)} บาท`;
   const owe=$('#owe');if(owe){if(hist&&hist.unpaid){const g=new Map();for(const b of list){const k=b.customer||'(ไม่ระบุ)';const x=g.get(k)||{k,amt:0,n:0};x.amt+=billTotal(b);x.n++;g.set(k,x)}
     owe.innerHTML=g.size?`<div class="owe clist">${[...g.values()].sort((a,b)=>b.amt-a.amt).map(x=>`<div class="crow late"><span style="flex:1"><b>${esc(x.k)}</b> <span class="small">${x.n} บิล</span></span><em>${esc(money(x.amt))}</em></div>`).join('')}</div>`:''}else owe.innerHTML=''}
-  $('#bills').innerHTML=list.slice(0,300).map(b=>`<div class="b" data-id="${esc(b.id)}"><div><b>#${esc(b.doc)}</b> ${esc(b.customer||'-')}${b.unpaid?'<span class="badge">ค้างจ่าย</span>':''}<div class="small">${esc(thDate(new Date(b.date)))} · ${esc((b.items||[]).length)} รายการ</div></div><div style="display:flex;gap:10px;align-items:center"><span class="amt">${billTotal(b)?esc(money(billTotal(b))):'<span class="small">ไม่มีราคา</span>'}</span>${b.unpaid?'<button class="h-paid">จ่ายแล้ว</button>':''}<button class="h-open">เปิด/พิมพ์ซ้ำ</button></div></div>`).join('')||'<p class="small">ไม่พบบิล</p>'}
+  $('#bills').innerHTML=list.slice(0,300).map(b=>`<div class="b hb${hOpen===b.id?' open':''}" data-id="${esc(b.id)}"><div class="hh"><div class="who"><b>${esc(b.customer||'(ไม่มีชื่อลูกค้า)')}</b>${b.unpaid?' <span class="badge">ค้างจ่าย</span>':''}<div class="small">#${esc(b.doc)} · ${esc(thDate(new Date(b.date)))} · ${esc((b.items||[]).length)} รายการ</div></div><span class="amt">${billTotal(b)?esc(money(billTotal(b))):'<span class="small">ไม่มีราคา</span>'}</span><span class="chev" aria-hidden="true">›</span></div>
+   <div class="hd">${(b.items||[]).map(i=>`<div class="l"><span>${esc(i.qty)} ${esc(i.unit||'')} · ${esc(i.name)}</span><span>${i.price===''||i.price==null?'—':esc(money(i.price))}</span></div>`).join('')}<div class="acts"><button class="pri h-open">เปิด / พิมพ์ซ้ำ</button>${b.unpaid?'<button class="h-paid">✓ จ่ายแล้ว</button>':''}</div></div></div>`).join('')||'<p class="empty">ไม่พบบิล</p>';
+  document.querySelectorAll('#v-hist .seg button').forEach(x=>x.setAttribute('aria-selected',String(x.id===hSel)))}
+let hOpen=null,hSel='hRecent';
 async function hLoad(){
   const f=$('#hFrom').value,t=$('#hTo').value;if(!f||!t){hist=null;renderBills();return}
   const from=parseDay(f).getTime(),to=parseDay(t).getTime()+864e5;$('#hInfo').textContent='กำลังโหลด…';
   try{hist={list:await loadRange(from,to),label:f===t?'วันที่ '+thDay(parseDay(f)):`${thDay(parseDay(f))} ถึง ${thDay(parseDay(t))}`}}catch(e){toast('โหลดบิลไม่ได้ ('+(e.code||'')+')');return}
   renderBills()}
 function thDay(d){return `${d.getDate()}/${d.getMonth()+1}/${d.getFullYear()+543}`}
-$('#hGo').onclick=hLoad;
-$('#hUnpaid').onclick=async()=>{$('#hInfo').textContent='กำลังโหลด…';try{const l=await store.loadUnpaid();l.sort((a,b)=>(b.created||b.date)-(a.created||a.date));hist={list:l,label:'ค้างจ่ายทั้งหมด',unpaid:true}}catch(e){toast('โหลดไม่ได้ ('+(e.code||'')+')');return}$('#hQ').value='';renderBills()};
-$('#hToday').onclick=()=>{const d=ymd(new Date());$('#hFrom').value=d;$('#hTo').value=d;hLoad()};
-$('#hMonth').onclick=()=>{const n=new Date();$('#hFrom').value=ymd(new Date(n.getFullYear(),n.getMonth(),1));$('#hTo').value=ymd(new Date(n.getFullYear(),n.getMonth()+1,0));hLoad()};
+$('#hGo').onclick=()=>{hSel='';hLoad()};$('#hRecent').onclick=()=>{hSel='hRecent';$('#hFrom').value='';$('#hTo').value='';hist=null;renderBills()};
+$('#hUnpaid').onclick=async()=>{$('#hInfo').textContent='กำลังโหลด…';try{const l=await store.loadUnpaid();l.sort((a,b)=>(b.created||b.date)-(a.created||a.date));hist={list:l,label:'ค้างจ่ายทั้งหมด',unpaid:true};hSel='hUnpaid'}catch(e){toast('โหลดไม่ได้ ('+(e.code||'')+')');return}$('#hQ').value='';renderBills()};
+$('#hToday').onclick=()=>{hSel='hToday';const d=ymd(new Date());$('#hFrom').value=d;$('#hTo').value=d;hLoad()};
+$('#hMonth').onclick=()=>{hSel='hMonth';const n=new Date();$('#hFrom').value=ymd(new Date(n.getFullYear(),n.getMonth(),1));$('#hTo').value=ymd(new Date(n.getFullYear(),n.getMonth()+1,0));hLoad()};
 $('#hQ').addEventListener('input',renderBills);
 $('#bills').addEventListener('click',e=>{
+  const hh=e.target.closest('.hh');if(hh){const r=hh.closest('.hb');hOpen=r.classList.contains('open')?null:r.dataset.id;document.querySelectorAll('#bills .hb').forEach(x=>x.classList.toggle('open',x.dataset.id===hOpen));return}
   if(e.target.classList.contains('h-paid')){const id=e.target.closest('.b').dataset.id;const b=(hist?hist.list:[]).concat(bills).find(x=>x.id===id);if(!b)return;
     const nb={...b,unpaid:false,paidAt:Date.now()};for(const L of [bills,hist?hist.list:[]]){const i=L.findIndex(x=>x.id===id);if(i>=0)L[i]=nb}
     if(hist&&hist.unpaid)hist.list=hist.list.filter(x=>x.id!==id);if(editingBill&&editingBill.id===id){editingBill=nb;$('#paid').checked=false;renderPaper()}store.saveBill(nb).catch(fail('บันทึกไม่สำเร็จ'));renderBills();toast('บันทึกว่าจ่ายแล้ว: #'+b.doc);return}
@@ -655,8 +659,14 @@ function fillSettings(){$('#sTitle').value=settings.title||'';$('#sShop').value=
 $('#sSave').onclick=async()=>{Object.assign(settings,{title:$('#sTitle').value,shop:$('#sShop').value,lines:$('#sLines').value,staff:$('#sStaff').value,foot:$('#sFoot').value});await saveSettings();renderPaper();toast('บันทึกแล้ว')};
 
 /* ---------- nav ---------- */
-function show(v){setTimeout(renderDock);document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));document.querySelectorAll('nav button').forEach(x=>{if(x.dataset.v===v)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});window.scrollTo(0,0)}
-document.querySelector('nav').addEventListener('click',e=>{const v=e.target.closest('[data-v]')?.dataset.v;if(!v)return;show(v);if(v==='sum'){runDash();runSum()}if(v==='stk'){fillStockNames();refreshSold()}if(v==='pay')loadPay();});
+const SEC=['hist','prod','stk','set','more'];
+function show(v){setTimeout(renderDock);document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));document.querySelectorAll('nav button').forEach(x=>{if(x.dataset.v===v||(x.dataset.v==='more'&&SEC.includes(v)))x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});window.scrollTo(0,0)}
+function go(v){show(v);if(v==='sum'){runDash();runSum()}if(v==='stk'){fillStockNames();refreshSold()}if(v==='pay')loadPay();if(v==='more')renderMore()}
+function renderMore(){$('#mWho').textContent=($('#whoName').textContent||'').replace(/^ผู้ใช้:\s*/,'')||'ร้านโชคชู';$('#mStatus').textContent=$('#status').textContent;$('#mInstall').hidden=$('#install').hidden;$('#mLogout').hidden=$('#logout').hidden;
+  $('#v-more [data-act=easy] small').textContent=document.body.classList.contains('easy')?'เปิดอยู่ · แตะเพื่อปิด':'ปุ่มใหญ่ ไมค์ใหญ่ สำหรับแม่'}
+document.querySelector('nav').addEventListener('click',e=>{const v=e.target.closest('[data-v]')?.dataset.v;if(v)go(v)});
+document.addEventListener('click',e=>{const g=e.target.closest('[data-go]');if(g){go(g.dataset.go);return}const a=e.target.closest('#v-more [data-act]');if(!a)return;
+  const t={easy:'#easyBtn',install:'#install',logout:'#logout'}[a.dataset.act];if(t){$(t).click();if(a.dataset.act==='easy')go('bill')}});
 
 /* Never a dead screen: unexpected errors show a short note instead (at most one every 10 s). */
 let lastErr=0;const oops=e=>{console.error(e);if(Date.now()-lastErr<1e4)return;lastErr=Date.now();toast('มีบางอย่างผิดพลาด ลองกดใหม่อีกครั้ง ถ้ายังไม่ได้ให้ปิดแล้วเปิดแอปใหม่ (บิลที่ลงไว้ไม่หาย)',5000)};
