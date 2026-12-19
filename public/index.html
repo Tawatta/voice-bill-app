@@ -199,6 +199,9 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
 .p-np{width:100%;margin-bottom:10px;background:#fff4e5;border:1px solid #f0b46a;color:#8a4b00;font-weight:600;min-height:44px}
 .p-np.on{background:var(--surf);color:inherit;border-color:var(--line)}
 .prow .p-fixp{align-self:flex-start;margin-top:4px;min-height:32px;padding:2px 10px;font-size:13px;font-style:normal;background:#fff4e5;border:1px solid #f0b46a;color:#8a4b00}
+/* bill preview is paper: always white with black text, also in dark mode (iPhone) */
+.paper.paper{background:#fff;color:#111;color-scheme:light;border-color:#ddd}
+.paper.paper *{border-color:#111}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
