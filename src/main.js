@@ -929,7 +929,7 @@ async function checkHealth(force){
   try{const o=cachedStorage()||(Date.now()-(+localStorage.getItem('storageTry')||0)>6*36e5?(localStorage.setItem('storageTry',Date.now()),await freshStorage()):null);
     if(o){const p=storageSum(o.st).total/LIM.gb;if(p>=.7){warn.push(`พื้นที่เก็บข้อมูล ${Math.round(p*100)}% แล้ว`);if(p>=.9)red=true}}}catch(e){console.warn(e)}
   try{const soon=Date.now()-(STORE_CFG.photoDays-3)*864e5;if(soon>(STORE_CFG.archivedTo||0)){const n=await store.countOlder('srcImg',soon,STORE_CFG.archivedTo||0);if(n>0)warn.push(`รูป ${fmtN(n)} รูปจะถูกลบจากคลาวด์ใน 3 วัน กดเพื่อเก็บลงเครื่องก่อน`)}}catch(e){console.warn(e)}
-  const el=$('#quotaWarn');el.hidden=!warn.length;el.classList.toggle('red',red);el.textContent='⚠️ '+warn.join(' · ')+' ›';$('#useDot').hidden=!warn.length;
+  const el=$('#quotaWarn');el.hidden=!warn.length;el.classList.toggle('red',red);el.textContent='⚠️ '+warn.join(' · ')+' ›';$('#useDot').hidden=!warn.length;$('#useDot2').hidden=!warn.length;
 }
 setInterval(()=>checkHealth(),5*60e3);
 /* save old data to this device: bills (csv) + photos + voice, then optionally delete those photos/voice from the cloud */
