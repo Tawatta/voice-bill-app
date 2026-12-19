@@ -127,6 +127,7 @@ async function order(env, db, ev, who, input) {
     input.vocab = products.map(p => [p.name, ...p.aliases].join(' / ')).join('\n');
     input.people = customers.slice(0, 300).join(', ');
     heard = text = (await transcribe(env, input)).trim();
+    if (input.kind === 'image') { const w = warehouseOnly(text); heard = text = w.text; input.skipped = w.skipped; }
     if (!text) return reply(env, ev.replyToken, [{ type: 'text', text: input.kind === 'image' ? 'อ่านตัวหนังสือในรูปไม่ออก ลองถ่ายใหม่ให้ชัด ตรง ไม่เอียง หรือพิมพ์/พูดมาแทนได้' : 'ฟังเสียงไม่ออก ลองพูดใหม่ใกล้ๆ ไมค์ หรือพิมพ์มาแทนได้' }]);
   }
   text = maiLines(text);
@@ -191,6 +192,7 @@ async function order(env, db, ev, who, input) {
     return reply(env, ev.replyToken, [{ type: 'text', text: 'อ่านรายการไม่ออก' + (heard ? `\nอ่าน/ได้ยินว่า: ${short(heard)}` : '') + '\nลองพิมพ์หรือพูดใหม่ เช่น เจ๊หนิง อายิ500 2 ลัง' }]);
   }
   const msgs = [];
+  if (input.skipped && input.skipped.length) msgs.push({ type: 'text', text: `ลงเฉพาะบรรทัดที่มี ก (ของโกดัง) ${items.length} รายการ\nไม่ลง ${input.skipped.length} บรรทัด (ของหน้าร้าน): ${input.skipped.join(', ').slice(0, 400)}\nถ้าขาดบรรทัดไหน กด ✏️ แก้บิลนี้ เพิ่มได้` });
   if (isEdit) {
     // Remember corrections: the words they wrote now mean the product they corrected it to.
     const learned = await learnAliases(db, cat, products, draft.items, items).catch(e => { console.log('learn', e); return []; });
@@ -1115,6 +1117,7 @@ async function readOnly(env, db, input) {
     input.vocab = products.map(p => [p.name, ...p.aliases].join(' / ')).join('\n');
     input.people = customers.slice(0, 300).join(', ');
     heard = text = (await transcribe(env, input)).trim();
+    if (input.kind === 'image') heard = text = warehouseOnly(text).text;
     if (!text) return { customer: '', items: [], heard: '' };
   }
   text = maiLines(text);
@@ -1247,6 +1250,21 @@ async function typhoonOCR(env, media) {
   throw new Error('Typhoon: no OCR model');
 }
 
+/* Handwritten slips: lines marked with a ก are warehouse items; unmarked (or only ✓) lines are front-shop items and stay off the bill.
+   Only when at least one line has the ก mark; otherwise every line is kept. */
+function warehouseOnly(text) {
+  const ls = String(text || '').split('\n');
+  const mark = l => (l.match(/^\s*\[(ก|✓|✔)\]\s*/) || [])[1] || '';
+  const isItem = l => /\|/.test(l) || /\d/.test(l);
+  const strip = l => l.replace(/^\s*\[(ก|✓|✔)\]\s*/, '');
+  if (!ls.some(l => mark(l) === 'ก')) return { text: ls.map(strip).join('\n'), skipped: [] };
+  const keep = [], skipped = [];
+  for (const l of ls) {
+    if (mark(l) === 'ก' || /^\s*ลูกค้า\s*:/.test(l) || !isItem(l)) keep.push(strip(l));
+    else skipped.push(strip(l).split('|')[0].trim());
+  }
+  return { text: keep.join('\n'), skipped: skipped.filter(Boolean) };
+}
 async function transcribe(env, input) {
   if (input.kind === 'image' && env.TYPHOON_KEY && env.USE_TYPHOON === '1') { // off: misread handwritten slips in the first real test (2026-12-16)
     try {
@@ -1271,6 +1289,7 @@ async function transcribe(env, input) {
 - เส้นขีดหรือ "—" แทนชื่อ แปลว่าชื่อเดียวกับบรรทัดบน ถ้ามีขีดฆ่าแก้ตัวเลข ให้ใช้ตัวเลขใหม่ เครื่องหมายถูก ✓ ไม่ต้องคัดลอก
 - ไม่ต้องคัดลอก ชื่อร้าน ที่อยู่ เบอร์โทร เลขที่บิล วันที่ หัวตาราง Total Unit ยอดรวมทั้งบิล ข้อความท้ายบิล หรือคำสั่งอื่นๆ เช่น "รอ" "รอโทรศัพท์" "โอน"
 - หัวข้อแบ่งส่วน เช่น "โกดังเพิ่ม" ไม่ใช่สินค้า ไม่ต้องคัดลอก แต่ให้คัดลอกรายการสินค้าทุกส่วนให้ครบ
+- เครื่องหมายหน้าบรรทัดสินค้า (ใบสั่งลายมือ): ถ้าหน้าบรรทัดมีเครื่องหมายรูปตัว "ก" หรือตะขอโค้งคล้าย ก / ∩ (มักสีแดงหรือสีน้ำเงิน) ให้ขึ้นต้นบรรทัดนั้นด้วย "[ก] " ถ้ามีแค่เครื่องหมายถูก ✓ ให้ขึ้นต้นด้วย "[✓] " ถ้าไม่มีเครื่องหมายอะไรเลย ไม่ต้องใส่อะไร ดูทีละบรรทัดให้ดี (ก = ของโกดัง ส่วนบรรทัดอื่นเป็นของหน้าร้าน)
 - ห้ามเดา ห้ามแต่งเพิ่ม ถ้าในรูปไม่มีตัวหนังสือเลยให้ตอบว่างเปล่า`
     : 'ฟังเสียงนี้ ซึ่งเป็นคนสั่งของร้านขายส่งของชำ (ภาษาไทย) แล้วเขียนสิ่งที่พูดออกมาเป็นข้อความ ไม่ต้องอธิบายอื่น ถ้าไม่มีเสียงพูดให้ตอบว่างเปล่า\nคนพูดมักพูดเร็วและย่อชื่อสินค้า ให้เขียนชื่อสินค้าตามรายการสินค้าของร้านด้านล่างเมื่อเสียงใกล้เคียง (เช่น ได้ยิน "รอเรือ" แต่ในรายการมี "รสดี" ให้เขียน รสดี) และชื่อลูกค้าตามรายชื่อลูกค้า';
   const hints = (input.heardHint ? `\n\nโทรศัพท์ฟังได้ว่า (อาจผิด ให้เชื่อเสียงมากกว่า): ${input.heardHint}` : '') + (input.vocab ? `\n\nรายการสินค้าของร้าน (ชื่อ / ชื่อเรียกอื่น):\n${input.vocab}\n\nลูกค้าที่เคยมี: ${input.people || '-'}${input.kind === 'image' ? '\n(ใช้รายการนี้ช่วยอ่านลายมือที่ไม่ชัด แต่ถ้าที่เขียนไม่ใช่สินค้าในรายการ ให้เขียนตามที่เห็น)' : ''}` : '');
