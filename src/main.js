@@ -795,7 +795,7 @@ function startData(){
     syncCatalog();status((cloud?'ข้อมูลเชื่อมกันทุกเครื่อง':'โหมดทดลอง: ข้อมูลอยู่ในเครื่องนี้เท่านั้น')+` · สินค้า ${products.length} รายการ`)});
   store.onSettings(s=>{if(s){const keep=settings.nextDoc;settings={...DEF_SET,...s};if(keep>settings.nextDoc)settings.nextDoc=keep}fillSettings();renderKb();renderPaper()});
   store.onCounter&&store.onCounter(n=>{if(n&&n>settings.nextDoc){settings.nextDoc=n;if(!editingBill&&!items.length)$('#docno').value=n}});
-  store.onPrices(o=>{prices=o||{};refreshCust();quick();if(items.length)renderItems()});
+  store.onPrices(o=>{prices=o||{};refreshCust();quick();syncCatalog();if(items.length)renderItems()});
   if(store.onLastPrices)store.onLastPrices(o=>{lastP=o||{}});
   if(store.onStock)store.onStock((s,ins)=>{const newBase=Object.keys(s).some(k=>!stockCfg[k]||stockCfg[k].baseAt!==s[k].baseAt);stockCfg=s||{};stockIns=ins||[];if(newBase&&$('#v-stk').classList.contains('on'))refreshSold();else setTimeout(renderStock)});
   let drafted=false;store.onRecentBills(list=>{bills=list;renderBills();quick();if(!drafted){drafted=true;restoreDraft()}});setTimeout(loadRecent,1500);
