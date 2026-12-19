@@ -153,7 +153,7 @@ async function order(env, db, ev, who, input) {
     const have = new Set(list.map(p => p.id));
     draft.items.forEach(i => { const p = i.pid && byId.get(i.pid); if (p && !have.has(p.id)) list.push(p); });
   }
-  const hab = await habits(db, text, customers, draft, byId).catch(e => { console.log('habits', e); return null; });
+  const hab = await habits(db, text, customers, draft, byId, cat).catch(e => { console.log('habits', e); return null; });
   if (hab) { const have = new Set(list.map(p => p.id)); hab.list.forEach(h => { if (!have.has(h.p.id)) list.push(h.p); }); }
   const r = await gemini(env, { text, kind: input.kind, ocr: input.ocr, habits: hab }, list, customers, draft);
   const isEdit = !!draft && r.mode === 'edit';
@@ -187,7 +187,9 @@ async function order(env, db, ev, who, input) {
   let guess = String(r.customer || '').trim();
   // only a name that is really in the message (photo text included); never one picked from old customers
   if (guess && !(isEdit && draft && guess === draft.customer) && !mentioned(guess, text)) guess = '';
-  const customer = (isEdit && String(r.rename || '').trim()) || guess || (isEdit ? draft.customer || '' : '');
+  const said = (isEdit && String(r.rename || '').trim()) || guess || (isEdit ? draft.customer || '' : '');
+  // the shop's name for this customer ("เจ๊ฝน" -> "เจ้ฝนลูกชิ้น") when exactly one fits
+  const customer = (said && findCust(said, cat && cat.official, cat && cat.alias).name) || said;
   const bill = { customer, items, by: who, uid, from: 'line', status: 'draft', heard: input.kind === 'audio' ? short(heard) : '', at: Date.now(),
     src: isEdit && draft && draft.src ? draft.src : (input.kind === 'image' ? '📷 ' : input.kind === 'audio' ? '🎤 ' : '') + short(String(input.kind === 'audio' ? heard : text || '')).slice(0, 160),
     first: isEdit && draft ? (draft.first || draft.at || Date.now()) : Date.now(), urgent: !!(isEdit && draft && draft.urgent),
@@ -357,8 +359,9 @@ function exactPick(products, said) {
   return hit.length === 1 ? hit[0] : null;
 }
 /* What this customer usually buys (from their past bills), so "น้ำปลา" for เจ๊หนิง means the น้ำปลา she always takes. */
-async function habits(db, text, customers, draft, byId) {
+async function habits(db, text, customers, draft, byId, cat) {
   let c = draft && draft.customer;
+  if (!c && cat) { const ls = String(text).split('\n').map(x => x.trim()).filter(Boolean); for (const l of [ls[0], ls[ls.length - 1]]) { const f = l && !/\d\s*(ลัง|แพ็ค|ห่อ|มัด|ลูก|โล|กล่อง|ขวด)/.test(l) ? findCust(l, cat.official, cat.alias) : null; if (f && f.name) { c = f.name; break; } } }
   if (!c) {
     const t = norm(text);
     const hits = customers.filter(x => norm(x).length >= 2 && (t.includes(norm(x)) || (norm(x).length >= 4 && mentioned(x, String(text).split('\n')[0] + ' ' + String(text).split('\n').slice(-1)[0]))));
@@ -379,6 +382,26 @@ async function habits(db, text, customers, draft, byId) {
   }
   const list = [...m.values()].sort((a, b) => b.n - a.n).slice(0, 40).map(h => ({ p: h.p, n: h.n, unit: [...h.units].sort((a, b) => b[1] - a[1])[0][0], said: [...h.said].slice(0, 3) }));
   return list.length ? { customer: c, bills: bills.length + (+(pd && pd.bills) || 0), list, prices: pd } : null;
+}
+/* One customer, many names: "เจ๊ฝน" = "เจ้ฝนลูกชิ้น", "331" = "ร้าน331". Tone marks and spaces don't count, เจ๊/เจ้/เจ are the same.
+   Returns {name, list}: name set when exactly one known customer fits (or a taught nickname), list = the candidates. */
+const CK_HON = /^(เจ|เฮีย|ป้า|พี่|น้า|ลุง|อา|ยาย|ตา|ร้าน|คุณ|น้อง|ครู)/;
+function custKey(s) { return String(s || '').toLowerCase().replace(/[\s.\-_,()'"]/g, '').replace(/[่-๋็์]/g, ''); }
+function findCust(q, official, alias) {
+  const k = custKey(q); if (k.length < 2) return { name: '', list: [] };
+  if (alias && alias[k]) return { name: alias[k], list: [alias[k]], taught: true };
+  const offs = (official || []).filter(Boolean).map(o => [o, custKey(o)]);
+  const ex = offs.find(x => x[1] === k); if (ex) return { name: ex[0], list: [ex[0]] };
+  const hq = (k.match(CK_HON) || [''])[0], kb = k.slice(hq.length);
+  const dig = (k.match(/\d{2,}/) || [''])[0], onlyDig = dig && !kb.replace(/\d/g, '');
+  const list = offs.filter(([, ko]) => {
+    const ho = (ko.match(CK_HON) || [''])[0], kob = ko.slice(ho.length);
+    if (ko.startsWith(k) && k.length >= 3) return true;
+    if (kb.length >= 2 && kob.startsWith(kb) && (!hq || hq === ho)) return true;
+    if (onlyDig && ko.includes(dig)) return true;
+    return kob.length >= 4 && k.startsWith(ko);
+  }).map(x => x[0]).filter((n, i, a) => a.indexOf(n) === i);
+  return { name: list.length === 1 ? list[0] : '', list: list.slice(0, 8) };
 }
 /* Same customer key as the app (prices/{key}): FNV hash of the app's normalised name. */
 function appNorm(s) { return String(s || '').toLowerCase().replace(/[๐-๙]/g, d => '๐๑๒๓๔๕๖๗๘๙'.indexOf(d)).replace(/กรัม|กรัมม์/g, 'g').replace(/มิลลิลิตร|มล\.?|ml/g, 'ml').replace(/ลิตร/g, 'l').replace(/กิโลกรัม|กิโล|กก\.?/g, 'kg').replace(/[\s\-_.,()\[\]\/'"]+/g, ''); }
@@ -504,7 +527,9 @@ async function setCustomer(env, db, ev, act, id, name) {
     return reply(env, ev.replyToken, [m]);
   }
   const line = await db.get('config/line').catch(() => null);
-  const bill = { ...b, customer: String(name || '').slice(0, 80) };
+  const cat = await db.get('config/catalog').catch(() => null);
+  const nm = String(name || '').trim();
+  const bill = { ...b, customer: ((cat && findCust(nm, cat.official, cat.alias).name) || nm).slice(0, 80) };
   await db.set('inbox/' + id, bill);
   return reply(env, ev.replyToken, [await billFlex(id, bill, (line && line.shop) || '', true, env)]);
 }

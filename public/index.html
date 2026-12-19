@@ -38,6 +38,7 @@ nav button[aria-current=page]{background:#fff;color:#00563a;border-color:#fff}
 main.wrap{padding-top:20px;padding-bottom:60px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}.chips:empty{display:none}.chips button{min-height:40px;padding:6px 12px;border-radius:999px;font-weight:500;font-size:15px}.chips .lbl{font-size:13px;color:var(--mute);width:100%}
 #repeatBox[hidden],#topBox[hidden]{display:none}
+.custhint:empty{display:none}.custhint{margin-top:6px;font-size:.9em}.custhint .lbl{display:block;margin-bottom:4px}
 .note.auto{color:#8a6d00;background:#fff8e1;border-radius:6px;padding:2px 6px;font-size:.85em}
 .kb{display:grid;gap:4px;border:1px solid var(--line,#e3e3e3);border-radius:12px;padding:10px 12px;margin:0 0 12px;background:#f7fbff}.kb .acts{margin:4px 0}
 .uinfo{display:block;color:var(--mute,#777);font-size:.8em;margin-top:2px}
@@ -224,7 +225,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
     <div class="grid">
       <div>
         <div class="row2">
-          <div><label for="cust">ชื่อลูกค้า</label><input id="cust" placeholder="เช่น พี่หญิง" autocomplete="off" list="clist"></div>
+          <div><label for="cust">ชื่อลูกค้า</label><input id="cust" placeholder="เช่น พี่หญิง" autocomplete="off" list="clist"><div class="chips custhint" id="custHint" aria-live="polite"></div></div>
           <div class="docbox"><label for="docno">เลขที่บิล</label><input id="docno" inputmode="numeric"></div>
         </div>
         <div class="chips" id="custChips"></div>

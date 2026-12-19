@@ -60,6 +60,36 @@ function setProduct(it,p){const was=it.pid;it.pid=p.id;it.name=p.name;it.sure=1;
   const learn=it.raw&&norm(it.raw)!==norm(p.name)&&!(p.aliases||[]).some(a=>norm(a)===norm(it.raw))&&was!==p.id;
   if(!it.unit||it.auto)it.unit=usualUnit(p);if(it.auto){it.price='';it.each='';delete it.auto}autoPrice(it);return learn?saveProduct({...p,aliases:[...(p.aliases||[]),it.raw]}).then(()=>toast(`จำแล้ว: "${it.raw}" = ${p.name}`)):null}
 /* What the shop sells often, and what this customer buys, wins between look-alike names (data from the old program + new bills). */
+/* One customer, many names: "เจ๊ฝน" = "เจ้ฝนลูกชิ้น", "331" = "ร้าน331". Tone marks and spaces don't count, เจ๊/เจ้/เจ are the same.
+   Returns {name, list}: name set when exactly one known customer fits (or a taught nickname), list = the candidates. */
+const CK_HON = /^(เจ|เฮีย|ป้า|พี่|น้า|ลุง|อา|ยาย|ตา|ร้าน|คุณ|น้อง|ครู)/;
+function custKey(s) { return String(s || '').toLowerCase().replace(/[\s.\-_,()'"]/g, '').replace(/[่-๋็์]/g, ''); }
+function findCust(q, official, alias) {
+  const k = custKey(q); if (k.length < 2) return { name: '', list: [] };
+  if (alias && alias[k]) return { name: alias[k], list: [alias[k]], taught: true };
+  const offs = (official || []).filter(Boolean).map(o => [o, custKey(o)]);
+  const ex = offs.find(x => x[1] === k); if (ex) return { name: ex[0], list: [ex[0]] };
+  const hq = (k.match(CK_HON) || [''])[0], kb = k.slice(hq.length);
+  const dig = (k.match(/\d{2,}/) || [''])[0], onlyDig = dig && !kb.replace(/\d/g, '');
+  const list = offs.filter(([, ko]) => {
+    const ho = (ko.match(CK_HON) || [''])[0], kob = ko.slice(ho.length);
+    if (ko.startsWith(k) && k.length >= 3) return true;
+    if (kb.length >= 2 && kob.startsWith(kb) && (!hq || hq === ho)) return true;
+    if (onlyDig && ko.includes(dig)) return true;
+    return kob.length >= 4 && k.startsWith(ko);
+  }).map(x => x[0]).filter((n, i, a) => a.indexOf(n) === i);
+  return { name: list.length === 1 ? list[0] : '', list: list.slice(0, 8) };
+}
+let custAlias={};
+function officialCust(){return [...new Set(Object.values(prices).filter(p=>p&&p.customer&&+p.bills>0).map(p=>p.customer))]}
+/* After a customer name is typed or read: use the name the shop already knows (with a way back), or offer the choices. */
+function resolveCust(){const box=$('#custHint');const v=$('#cust').value.trim();if(!box)return;
+  if(box.innerHTML&&box.dataset.v===v)return; // same name again (the field lost focus to a tap on a choice): keep the buttons
+  box.innerHTML='';box.dataset.v=v;if(!v)return;
+  const r=findCust(v,officialCust(),custAlias);
+  if(r.name&&r.name!==v){$('#cust').value=r.name;box.dataset.v=r.name;box.innerHTML=`<span class="lbl">ใช้ชื่อ <b>${esc(r.name)}</b> (พิมพ์ว่า ${esc(v)})</span><button type="button" data-keep="${esc(v)}" data-to="${esc(r.name)}">ไม่ใช่ ใช้ "${esc(v)}"</button>`;return}
+  if(!r.name&&r.list.length>1)box.innerHTML=`<span class="lbl">หมายถึงคนไหน แตะเลือก:</span>`+r.list.map(n=>`<button type="button" data-from="${esc(v)}" data-pick="${esc(n)}">${esc(n)}</button>`).join('')}
+function teachCust(from,to){const k=custKey(from);if(!k)return;custAlias[k]=to;store.saveCustAlias&&store.saveCustAlias({[k]:to}).catch(()=>{});syncCatalog()}
 let ctxCust='',maxRank=1;
 function custDoc(c){c=c==null?(ctxCust||($('#cust')?$('#cust').value.trim():'')):c;return c?prices[ckey(c)]||null:null}
 function custTop(c){const d=custDoc(c);const m=new Map();if(d&&Array.isArray(d.top))d.top.forEach(t=>t&&t.p&&m.set(t.p,t));return m}
@@ -107,7 +137,7 @@ function custLine(seg){seg=cleanName(seg);let m;if((m=seg.match(/^ลูกค�
 function localParse(text){
   const lines=String(text).split(/\n/).map(x=>x.trim()).filter(Boolean);
   if(lines.length>1){let customer='';const cl=lines.findIndex(l=>/^ลูกค้า/.test(cleanName(l)));
-    const kc=new Set(knownCustomers().map(norm));const isKnown=l=>{const n=norm(cleanName(l));return n.length>=2&&kc.has(n)};
+    const kc=new Set(knownCustomers().map(norm));const isKnown=l=>{const c=cleanName(l);const n=norm(c);return n.length>=2&&!new RegExp('\\d\\s*(?:'+UNIT_WORDS+')').test(c)&&(kc.has(n)||!!findCust(c,officialCust(),custAlias).name)};
     if(cl<0&&isKnown(lines[0])){customer=cleanName(lines[0]);lines.shift()}
     else if(cl>=0){customer=custLine(lines[cl]);lines.splice(cl,1)}else{const c=custLine(prep(lines[lines.length-1]));if(c){customer=c;lines.pop()}}
     const out=[];for(const l of lines){const one=parseLine(prep(l));if(one)out.push(one);else out.push(...streamParse(l))}
@@ -261,7 +291,7 @@ async function savePrices(b){
 function refreshCust(){let d=$('#clist');if(!d){d=document.createElement('datalist');d.id='clist';document.body.appendChild(d)}
   const names=new Set([...Object.values(prices).map(p=>p.customer),...bills.map(b=>b.customer)].filter(Boolean));d.innerHTML=[...names].sort((a,b)=>a.localeCompare(b,'th')).map(n=>`<option value="${esc(n)}">`).join('')}
 $('#useLast').onclick=()=>{let n=0;for(const i of items){const l=lastFor(i);if(i.price===''&&l){i.each=r2(l.u);i.price=r2(l.u*(+i.qty||1));n++}}renderItems();toast(`ใส่ราคาครั้งก่อน ${n} รายการ ตรวจอีกทีก่อนพิมพ์นะ`)};
-$('#cust').addEventListener('change',()=>{for(const i of items){if(i.auto){i.price='';i.each='';delete i.auto}}autoPrices(items);renderItems()});
+$('#cust').addEventListener('change',()=>{resolveCust();for(const i of items){if(i.auto){i.price='';i.each='';delete i.auto}}autoPrices(items);renderItems()});
 function receiptText(b){const s=settings;const tot=b.items.reduce((a,i)=>a+(+i.price||0),0);
   return [s.title,s.shop,...(s.lines||'').split('\n').filter(Boolean),'Doc No. '+b.doc,'วันที่ '+thDate(new Date(b.date)),'ลูกค้า: '+b.customer,'---',...b.items.map(i=>`${i.qty} ${i.name} ${uLabel(i)}${i.price!==''?'  '+money(i.price):''}`),'---',b.items.some(i=>i.price!=='')?'รวม '+money(tot):''].filter(x=>x!=='').join('\n')}
 
@@ -336,7 +366,7 @@ $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(receiptText
 if($('#dockPrint'))$('#dockPrint').onclick=()=>$('#print').click();
 if($('#dockNew'))$('#dockNew').onclick=()=>{setSource(null);justPrinted=false;$('#paid').checked=false;items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;renderItems();quick();window.scrollTo(0,0)};
 
-function freshIfPrinted(){if(!justPrinted)return false;setSource(null);justPrinted=false;$('#paid').checked=false;items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;return true}
+function freshIfPrinted(){if(!justPrinted)return false;$('#custHint')&&($('#custHint').innerHTML='');setSource(null);justPrinted=false;$('#paid').checked=false;items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;return true}
 let printing=false,printForce=false;
 /* Before printing: lines the app couldn't match, lines with no price (price must be on the bill before it goes out), no customer. */
 function printIssues(){const noP=i=>i.price===''||i.price==null||!(+i.price>0);
@@ -795,6 +825,7 @@ function startData(){
     syncCatalog();status((cloud?'ข้อมูลเชื่อมกันทุกเครื่อง':'โหมดทดลอง: ข้อมูลอยู่ในเครื่องนี้เท่านั้น')+` · สินค้า ${products.length} รายการ`)});
   store.onSettings(s=>{if(s){const keep=settings.nextDoc;settings={...DEF_SET,...s};if(keep>settings.nextDoc)settings.nextDoc=keep}fillSettings();renderKb();renderPaper()});
   store.onCounter&&store.onCounter(n=>{if(n&&n>settings.nextDoc){settings.nextDoc=n;if(!editingBill&&!items.length)$('#docno').value=n}});
+  if(store.onCustAlias)store.onCustAlias(o=>{custAlias=o||{}});
   store.onPrices(o=>{prices=o||{};refreshCust();quick();syncCatalog();if(items.length)renderItems()});
   if(store.onLastPrices)store.onLastPrices(o=>{lastP=o||{}});
   if(store.onStock)store.onStock((s,ins)=>{const newBase=Object.keys(s).some(k=>!stockCfg[k]||stockCfg[k].baseAt!==s[k].baseAt);stockCfg=s||{};stockIns=ins||[];if(newBase&&$('#v-stk').classList.contains('on'))refreshSold();else setTimeout(renderStock)});
@@ -807,7 +838,11 @@ function startData(){
 let inbox=[],lineCfg={},fromInbox=null,catTimer=null;
 function syncCatalog(){if(!store.syncCatalog)return;clearTimeout(catTimer);catTimer=setTimeout(()=>{
   const list=byRank(products).map(p=>[p.id,p.name,p.unit||'',(p.aliases||[]).join('/'),(p.units||[]).filter(u=>u&&u.u&&+u.n>1).map(u=>u.u+'='+u.n).join('/'),+p.rank||0].map(x=>String(x).replace(/[|\n]/g,' ')).join('|')).join('\n');
-  store.syncCatalog(list,knownCustomers().slice(0,500)).catch(e=>console.warn('catalog',e))},4000)}
+  store.syncCatalog(list,knownCustomers().slice(0,500),{official:officialCust(),alias:custAlias}).catch(e=>console.warn('catalog',e))},4000)}
+$('#custHint')&&$('#custHint').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.pick){$('#cust').value=b.dataset.pick;teachCust(b.dataset.from,b.dataset.pick);toast(`จำแล้ว: "${b.dataset.from}" = ${b.dataset.pick}`)}
+  else if(b.dataset.keep){$('#cust').value=b.dataset.keep;teachCust(b.dataset.keep,b.dataset.keep);toast(`ใช้ชื่อ "${b.dataset.keep}" ครั้งหน้าจะไม่เปลี่ยนให้`)}
+  $('#custHint').innerHTML='';for(const i of items){if(i.auto){i.price='';i.each='';delete i.auto}}autoPrices(items);renderItems();quick()});
 /* "✏️ แก้หลายรายการในแอป" in LINE opens ?inbox=<draft id>: load that draft into the bill editor. */
 function openInbox(b){items=(b.items||[]).map(i=>({id:uid(),raw:i.raw||i.name,pid:i.pid||null,name:i.name,qty:i.qty,unit:i.unit||'ลัง',price:i.price===undefined?'':i.price,each:+i.each>0?+i.each:'',sure:i.pid?.9:0}));
   justPrinted=false;editingBill=null;fromInbox=b.id;setSource(inboxSource(b));$('#paid').checked=false;$('#cust').value=b.customer||'';$('#docno').value=settings.nextDoc;$('#cust').dispatchEvent(new Event('change'));renderItems();show('bill')}

@@ -48,6 +48,8 @@ function localStore() {
     async saveStock(pid, d) { const o = LS.get('stock', {}); if (d) o[pid] = d; else delete o[pid]; LS.set('stock', o); (subs.stock || []).forEach(f => f(o, LS.get('stockIn', []))); },
     async addStockIn(r) { const a = LS.get('stockIn', []); a.push(r); LS.set('stockIn', a); (subs.stock || []).forEach(f => f(LS.get('stock', {}), a)); },
     async savePrice(k, d) { const o = all('prices'); o[k] = d; LS.set('prices', o); emit('prices', o); },
+    onCustAlias(cb) { (subs.ca = subs.ca || []).push(cb); cb(LS.get('custAlias', {})); },
+    async saveCustAlias(m) { const o = { ...LS.get('custAlias', {}), ...m }; LS.set('custAlias', o); (subs.ca || []).forEach(f => f(o)); },
     async savePriceDocs(list) { const o = all('prices'); for (const [k, d] of list) o[k] = d; LS.set('prices', o); emit('prices', o); },
     onLastPrices(cb) { (subs.lastP = subs.lastP || []).push(cb); cb(LS.get('lastPrices', {})); },
     async saveLastPrices(m) { const o = { ...LS.get('lastPrices', {}), ...m }; LS.set('lastPrices', o); (subs.lastP || []).forEach(f => f(o)); },
@@ -135,6 +137,9 @@ function firebaseStore() {
       }
     },
     // Shop-wide latest price per product+unit ("123|ลัง": {u, at}) in one document, merged so devices don't overwrite each other.
+    // Customer nicknames taught in the app: custKey(typed) -> the shop's name for that customer
+    onCustAlias(cb) { watch(doc(db, 'config', 'custAlias'), s => cb(s.exists() ? s.data() : {})); },
+    saveCustAlias(m) { return setDoc(doc(db, 'config', 'custAlias'), m, { merge: true }); },
     onLastPrices(cb) { watch(doc(db, 'config', 'lastPrices'), s => cb(s.exists() ? s.data() : {})); },
     saveLastPrices(m) { return setDoc(doc(db, 'config', 'lastPrices'), m, { merge: true }); },
     // Unique bill numbers across all devices; falls back to the suggestion when offline.
@@ -189,12 +194,13 @@ function firebaseStore() {
     saveLine(o) { return setDoc(doc(db, 'config', 'line'), o, { merge: true }); },
     removeLineUser(uid) { return updateDoc(doc(db, 'config', 'line'), { ['users.' + uid]: deleteField() }); },
     // Compact product list (one document) that the LINE bot reads instead of 800+ product documents.
-    async syncCatalog(list, customers) {
+    async syncCatalog(list, customers, extra = {}) {
       const ref = doc(db, 'config', 'catalog');
       const old = await getDoc(ref).catch(() => null);
       const d = old && old.exists() ? old.data() : {};
-      if (d.list === list && (d.customers || []).join('|') === customers.join('|')) return;
-      await setDoc(ref, { list, customers, at: Date.now() });
+      const official = extra.official || [], alias = extra.alias || {};
+      if (d.list === list && (d.customers || []).join('|') === customers.join('|') && (d.official || []).join('|') === official.join('|') && JSON.stringify(d.alias || {}) === JSON.stringify(alias)) return;
+      await setDoc(ref, { list, customers, official, alias, at: Date.now() });
     },
   };
 }
