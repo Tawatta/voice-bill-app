@@ -76,7 +76,35 @@ function prep(t){
   return t}
 const FILL=/^(?:แล้วก็|และ|กับ|เอา|ก็|อีก|แล้ว|ต่อไป|ต่อ|ครับ|ค่ะ|คะ|นะ|,|\s)+|(?:แล้วก็|และ|กับ|ครับ|ค่ะ|นะ|,|\s)+$/g;
 function cleanName(s){let p;do{p=s;s=s.replace(FILL,'').trim()}while(s!==p);return s}
+/* One typed line = one item: "มาม่า 5 ลัง @160", "ไข่ 10 แผง แผงละ 110", "โค้ก 1 ลัง 380" (bare number after the unit = price per unit),
+   "ทิพรส 2 ลัง ราคา 450" / "... 450 บาท" (line total), "น้ำตาล 1 ลูก 50*24" (line total = 50x24). Returns null when the line doesn't fit. */
+const NUM='(\\d[\\d,]*(?:\\.\\d+)?)';
+function parseLine(seg){
+  const m=seg.match(new RegExp('^(.*?)(\\d+(?:\\.\\d+)?)\\s*('+UNIT_WORDS+')(?!(?!ละ)[ก-๙])(.*)$'));if(!m)return null;
+  const name=cleanName(m[1]);if(!name)return null;
+  const qty=+m[2],unit=unitOf(m[3]);let rest=m[4].trim(),price='',each='';const n=x=>+String(x).replace(/,/g,'');
+  if(new RegExp('\\d\\s*(?:'+UNIT_WORDS+')(?![ก-๙])').test(rest))return null; // two items on one line
+  let k;
+  if((k=rest.match(new RegExp('^(?:ราคา\\s*)?'+NUM+'\\s*[*xX×]\\s*'+NUM+'\\s*(?:บาท)?$'))))price=Math.round(n(k[1])*n(k[2])*100)/100;
+  else if((k=rest.match(new RegExp('^(?:@|(?:'+UNIT_WORDS+')?\\s*ละ)\\s*'+NUM+'\\s*(?:บาท)?$'))))each=n(k[1]);
+  else if((k=rest.match(new RegExp('^ราคา\\s*'+NUM+'\\s*(?:บาท)?$')))||(k=rest.match(new RegExp('^'+NUM+'\\s*บาท$'))))price=n(k[1]);
+  else if((k=rest.match(new RegExp('^'+NUM+'$'))))each=n(k[1]);
+  else if(rest&&!/\d/.test(rest))return {raw:cleanName(name+' '+rest),qty,unit,price:''};
+  else if(rest)return null;
+  if(each!==''&&price==='')price=Math.round(each*qty*100)/100;
+  return {raw:name,qty,unit,price,each}}
+/* Last line of a typed order with no amount and no close product = the customer ("เจ๊หมวย", "8309 ซอยไก่"). */
+function custLine(seg){seg=cleanName(seg);let m;if((m=seg.match(/^ลูกค้า\s*[:：]?\s*(.+)$/)))return m[1].trim();
+  if(!seg||new RegExp('\\d\\s*(?:'+UNIT_WORDS+')').test(seg)||/\s\d+(?:\.\d+)?$/.test(seg))return '';
+  const mt=match(seg);return mt&&mt.s>=.75?'':seg}
 function localParse(text){
+  const lines=String(text).split(/\n/).map(x=>x.trim()).filter(Boolean);
+  if(lines.length>1){let customer='';const cl=lines.findIndex(l=>/^ลูกค้า/.test(cleanName(l)));
+    if(cl>=0){customer=custLine(lines[cl]);lines.splice(cl,1)}else{const c=custLine(prep(lines[lines.length-1]));if(c){customer=c;lines.pop()}}
+    const out=[];for(const l of lines){const one=parseLine(prep(l));if(one)out.push(one);else out.push(...streamParse(l))}
+    out.customer=customer;return out}
+  return streamParse(text)}
+function streamParse(text){
   const t=prep(text);const out=[];
   const re=new RegExp('(\\d+(?:\\.\\d+)?)\\s*('+UNIT_WORDS+')(?:\\s*(?:ราคา|ละ)\\s*(\\d[\\d,]*(?:\\.\\d+)?)\\s*(?:บาท)?|\\s+(\\d[\\d,]*(?:\\.\\d+)?)\\s*บาท)?','g');
   let last=0,m;
@@ -107,7 +135,7 @@ function renderItems(){
   box.innerHTML=items.map((it,i)=>{
     const bad=!it.pid;const weak=it.pid&&it.sure<.75&&norm(it.raw)!==norm(it.name);
     return `<div class="it${bad?' bad':''}" data-i="${i}">
-      <div class="pn"><label for="n${it.id}">${i+1}. สินค้า</label><div class="nrow"><input id="n${it.id}" class="f-name" value="${esc(it.name)}" autocomplete="off" enterkeyhint="done"><button type="button" class="f-sug" aria-label="ดูสินค้าที่ใกล้เคียง" title="ดูสินค้าที่ใกล้เคียง">▾</button><button class="del" aria-label="ลบบรรทัด" title="ลบ">×</button></div></div>
+      <div class="pn"><label for="n${it.id}">${i+1}. สินค้า</label><div class="nrow"><span class="no" aria-hidden="true">${i+1}</span><input id="n${it.id}" class="f-name" value="${esc(it.name)}" autocomplete="off" enterkeyhint="done"><button type="button" class="f-sug" aria-label="ดูสินค้าที่ใกล้เคียง" title="ดูสินค้าที่ใกล้เคียง">▾</button><button class="del" aria-label="ลบบรรทัด" title="ลบ">×</button></div></div>
       <div><label for="q${it.id}">จำนวน</label><input id="q${it.id}" class="f-qty" type="number" inputmode="decimal" min="0" step="any" value="${esc(it.qty)}"></div>
       <div><label for="u${it.id}">หน่วย</label><select id="u${it.id}" class="f-unit">${unitOpts(it.unit)}</select></div>
       <div><label for="e${it.id}">ราคา/หน่วย</label><input id="e${it.id}" class="f-each" type="number" inputmode="decimal" min="0" step="any" value="${esc(eachOf(it))}" placeholder="${(()=>{const l=lastFor(it);return l?'ก่อน '+esc(money(l.u)):''})()}"></div>
@@ -236,7 +264,7 @@ async function parseNow(audio){
   if(!got&&aiReady()){try{const r=await readOrder({text,audio,products:products.length<=1500?products:shortlist(text,400),customers:knownCustomers(),units:UNITS});
       got=aiItems(r);cust=String(r.customer||'').trim();if(audio&&r.heard)$('#txt').value=String(r.heard)}
     catch(e){console.error(e);toast('AI อ่านไม่สำเร็จ ('+String(e&&e.message||e).slice(0,80)+') ใช้วิธีอ่านแบบเดิมแทน',6000);got=null}}
-  if(!got){const t=$('#txt').value.trim();got=t?localParse(t).map(x=>toItem(x)):[]}
+  if(!got){const t=$('#txt').value.trim();const lp=t?localParse(t):[];if(lp.customer)cust=lp.customer;got=lp.map(x=>toItem(x))}
   btn.disabled=false;btn.textContent='ลงบิล';$('#mic').disabled=false;
   if(cust&&!$('#cust').value.trim()){$('#cust').value=cust;$('#cust').dispatchEvent(new Event('change'))}
   if(!got.length){toast('อ่านไม่ออก ลองพูดใหม่: ชื่อลูกค้า ชื่อสินค้า จำนวน หน่วย');return}
@@ -277,9 +305,25 @@ if($('#dockPrint'))$('#dockPrint').onclick=()=>$('#print').click();
 if($('#dockNew'))$('#dockNew').onclick=()=>{setSource(null);justPrinted=false;$('#paid').checked=false;items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;renderItems();quick();window.scrollTo(0,0)};
 
 function freshIfPrinted(){if(!justPrinted)return false;setSource(null);justPrinted=false;$('#paid').checked=false;items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;return true}
-let printing=false;
+let printing=false,printForce=false;
+/* Before printing: lines the app couldn't match, lines with no price (price must be on the bill before it goes out), no customer. */
+function printIssues(){const noP=i=>i.price===''||i.price==null||!(+i.price>0);
+  return {bad:items.filter(i=>!i.pid).length,nop:items.filter(noP).length,cust:!$('#cust').value.trim()}}
+function goToIssue(){const noP=i=>i.price===''||i.price==null||!(+i.price>0);
+  let i=items.findIndex(x=>!x.pid);let sel='.f-name';if(i<0){i=items.findIndex(noP);sel='.f-each'}
+  if(i<0){$('#cust').focus();$('#cust').scrollIntoView({block:'center'});return}
+  const row=document.querySelector(`#items .it[data-i="${i}"]`);if(!row)return;row.scrollIntoView({block:'center'});const f=row.querySelector(sel)||row.querySelector('input');f&&f.focus()}
+function askPrint(x){$('#printAsk')?.remove();
+  const msg=[x.bad?`ยังไม่รู้จักสินค้า ${x.bad} รายการ (สีแดง)`:'',x.nop?`ยังไม่ใส่ราคา ${x.nop} รายการ`:'',x.cust?'ยังไม่ใส่ชื่อลูกค้า':''].filter(Boolean);
+  const d=document.createElement('div');d.id='printAsk';d.className='printhelp printask';d.setAttribute('role','alertdialog');
+  d.innerHTML=`<div class="pa-t"><b>ตรวจก่อนพิมพ์</b>${msg.map(m=>`<span>• ${esc(m)}</span>`).join('')}</div><button type="button" class="pri pa-fix">กลับไปแก้</button><button type="button" class="pa-go">พิมพ์เลย</button>`;
+  d.querySelector('.pa-fix').onclick=()=>{d.remove();goToIssue()};
+  d.querySelector('.pa-go').onclick=()=>{d.remove();printForce=true;$('#print').click()};
+  document.body.appendChild(d)}
 $('#print').onclick=async()=>{
   if(printing)return;if(!items.length){toast('ยังไม่มีรายการ');return}
+  if(!printForce){const x=printIssues();if(x.bad||x.nop||x.cust){askPrint(x);return}}
+  printForce=false;$('#printAsk')?.remove();
   printing=true;setTimeout(()=>{printing=false},2500);
   const b=current();
   if(!editingBill){const sug=parseInt(b.doc,10);const n=await store.nextDocNo(isNaN(sug)?settings.nextDoc:sug);b.doc=String(n);$('#docno').value=b.doc;
@@ -421,6 +465,7 @@ $('#exportBtn').onclick=async()=>{try{await navigator.clipboard.writeText(produc
 /* ---------- history ---------- */
 const ymd=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const parseDay=v=>{const [y,m,d]=v.split('-').map(Number);return new Date(y,m-1,d)};
+const noPrice=b=>(b.items||[]).filter(i=>i.price===''||i.price==null||!(+i.price>0)).length;
 const billTotal=b=>b.total!=null?+b.total:(b.items||[]).reduce((a,i)=>a+(+i.price||0),0);
 async function loadRange(from,to){
   return store.loadRange(from,to)}
@@ -633,24 +678,25 @@ async function loadPay(){$('#payList').innerHTML='<p class="small">กำลั�
   try{const [u,p]=await Promise.all([store.loadUnpaid(),store.loadPaid(Date.now()-7*864e5)]);PAY.un=u;PAY.paid=p;PAY.loaded=true}catch(e){console.error(e);$('#payList').innerHTML='<p class="small">โหลดไม่ได้ ('+esc(e.code||e.message||'')+')</p>';return}
   renderPay()}
 function renderPay(){const q=norm($('#payQ').value);const src=PAY.mode==='un'?PAY.un:PAY.paid;
-  const list=src.filter(b=>!q||norm(b.customer).includes(q)||norm(String(b.doc))===q).sort((a,b)=>(b.created||b.date)-(a.created||a.date));
+  const np=src.filter(b=>noPrice(b)).length;if(!np)PAY.np=false;
+  const list=src.filter(b=>(!q||norm(b.customer).includes(q)||norm(String(b.doc))===q)&&(!PAY.np||noPrice(b))).sort((a,b)=>(b.created||b.date)-(a.created||a.date));
   const tot=list.reduce((a,b)=>a+billTotal(b),0);
   const cust=new Map();for(const b of list){const k=b.customer||'(ไม่ระบุ)';const x=cust.get(k)||{k,amt:0,n:0};x.amt+=billTotal(b);x.n++;cust.set(k,x)}
-  $('#paySum').innerHTML=PAY.mode==='un'?`<div class="paybig"><div class="kpi"><span>ยังไม่จ่าย</span><b>${esc(money(tot))}</b><span>บาท · ${list.length} บิล · ${cust.size} ราย</span></div></div>${cust.size>1?`<details class="more"><summary>ดูยอดค้างแยกตามลูกค้า</summary><div class="clist">${[...cust.values()].sort((a,b)=>b.amt-a.amt).map(x=>`<div class="crow"><button class="lnk p-cust" data-c="${esc(x.k)}"><b>${esc(x.k)}</b><span>${x.n} บิล</span></button><em>${esc(money(x.amt))}</em></div>`).join('')}</div></details>`:''}`
-    :`<div class="paybig"><div class="kpi"><span>รับเงินแล้ว 7 วันล่าสุด</span><b>${esc(money(tot))}</b><span>บาท · ${list.length} บิล</span></div></div>`;
+  $('#paySum').innerHTML=(np&&PAY.mode==='un'?`<button type="button" class="p-np${PAY.np?' on':''}" aria-pressed="${!!PAY.np}">${PAY.np?'✕ ดูทุกบิล':`⚠ รอใส่ราคา ${np} บิล (ต้องใส่ก่อนส่งของ)`}</button>`:'')+(PAY.mode==='un'?`<div class="paybig"><div class="kpi"><span>ยังไม่จ่าย</span><b>${esc(money(tot))}</b><span>บาท · ${list.length} บิล · ${cust.size} ราย</span></div></div>${cust.size>1?`<details class="more"><summary>ดูยอดค้างแยกตามลูกค้า</summary><div class="clist">${[...cust.values()].sort((a,b)=>b.amt-a.amt).map(x=>`<div class="crow"><button class="lnk p-cust" data-c="${esc(x.k)}"><b>${esc(x.k)}</b><span>${x.n} บิล</span></button><em>${esc(money(x.amt))}</em></div>`).join('')}</div></details>`:''}`
+    :`<div class="paybig"><div class="kpi"><span>รับเงินแล้ว 7 วันล่าสุด</span><b>${esc(money(tot))}</b><span>บาท · ${list.length} บิล</span></div></div>`);
   const days=new Map();for(const b of list){const k=dayKey(b.date);const d=days.get(k)||[];d.push(b);days.set(k,d)}
   const today=dayKey(Date.now());
-  $('#payList').innerHTML=list.length?[...days.entries()].sort((a,b)=>b[0]-a[0]).map(([k,bs])=>`<div class="pday"><b>${k===today?'วันนี้':k===today-864e5?'เมื่อวาน':esc(thDay(new Date(k)))}</b><span>${bs.length} บิล · ${esc(money(bs.reduce((a,b)=>a+billTotal(b),0)))} บาท</span></div>`+bs.map(b=>`<div class="prow" data-id="${esc(b.id)}"><button class="p-tog" aria-expanded="${PAY.open.has(b.id)}" aria-label="ดูรายการในบิล">${PAY.open.has(b.id)?'▴':'▾'}</button><div class="who p-tog2"><b>${esc(b.customer||'(ไม่ระบุชื่อ)')}</b><span>#${esc(b.doc)} · ${esc(new Date(b.date).toTimeString().slice(0,5))} น. · ${(b.items||[]).length} รายการ</span><span class="pit">${esc(payItems(b))}</span><span>${b.paidAt&&!b.unpaid?'รับเงิน '+esc(thDay(new Date(b.paidAt))):''}</span></div><em>${billTotal(b)?esc(money(billTotal(b))):'<span class="small">ไม่มีราคา</span>'}</em>${b.unpaid?'<button class="p-yes">✓ จ่ายแล้ว</button>':'<button class="p-no">ยังไม่จ่าย</button>'}</div>${PAY.open.has(b.id)?payDetail(b):''}`).join('')).join('')
+  $('#payList').innerHTML=list.length?[...days.entries()].sort((a,b)=>b[0]-a[0]).map(([k,bs])=>`<div class="pday"><b>${k===today?'วันนี้':k===today-864e5?'เมื่อวาน':esc(thDay(new Date(k)))}</b><span>${bs.length} บิล · ${esc(money(bs.reduce((a,b)=>a+billTotal(b),0)))} บาท</span></div>`+bs.map(b=>`<div class="prow" data-id="${esc(b.id)}"><button class="p-tog" aria-expanded="${PAY.open.has(b.id)}" aria-label="ดูรายการในบิล">${PAY.open.has(b.id)?'▴':'▾'}</button><div class="who p-tog2"><b>${esc(b.customer||'(ไม่ระบุชื่อ)')}</b><span>#${esc(b.doc)} · ${esc(new Date(b.date).toTimeString().slice(0,5))} น. · ${(b.items||[]).length} รายการ</span><span class="pit">${esc(payItems(b))}</span>${noPrice(b)?`<button type="button" class="p-fixp">ใส่ราคา${billTotal(b)?` (ขาด ${noPrice(b)})`:''}</button>`:''}<span>${b.paidAt&&!b.unpaid?'รับเงิน '+esc(thDay(new Date(b.paidAt))):''}</span></div><em>${billTotal(b)?esc(money(billTotal(b))):'<span class="small">ไม่มีราคา</span>'}</em>${b.unpaid?'<button class="p-yes">✓ จ่ายแล้ว</button>':'<button class="p-no">ยังไม่จ่าย</button>'}</div>${PAY.open.has(b.id)?payDetail(b):''}`).join('')).join('')
     :`<p class="empty">${PAY.mode==='un'?'ไม่มีบิลค้างจ่าย 🎉':'ยังไม่มีบิลที่รับเงินใน 7 วันนี้'}</p>`}
 async function setPaid(id,paid){const b=[...PAY.un,...PAY.paid].find(x=>x.id===id);if(!b)return;const nb={...b,unpaid:!paid,paidAt:paid?Date.now():null};
   const i=bills.findIndex(x=>x.id===id);if(i>=0)bills[i]=nb;if(hist){const j=hist.list.findIndex(x=>x.id===id);if(j>=0)hist.list[j]=nb}
   if(editingBill&&editingBill.id===id){editingBill=nb;$('#paid').checked=paid;renderPaper()}
   payPut(nb);renderBills();store.saveBill(nb).catch(fail('บันทึกไม่สำเร็จ'));toast(paid?`รับเงินแล้ว: ${b.customer||''} #${b.doc}`:`ย้ายกลับไปยังไม่จ่าย: #${b.doc}`)}
 $('#payList').addEventListener('click',e=>{
-  if(e.target.classList.contains('p-open')){const id=e.target.closest('.pdet').previousElementSibling.dataset.id;const b=[...PAY.un,...PAY.paid].find(x=>x.id===id);if(!b)return;editingBill=b;justPrinted=false;$('#paid').checked=!b.unpaid;$('#cust').value=b.customer||'';$('#docno').value=b.doc||'';items=(b.items||[]).map(i=>({...i,id:uid(),raw:i.name,sure:1}));renderItems();show('bill');return}
+  if(e.target.classList.contains('p-open')||e.target.classList.contains('p-fixp')){const id=e.target.classList.contains('p-fixp')?e.target.closest('.prow').dataset.id:e.target.closest('.pdet').previousElementSibling.dataset.id;const b=[...PAY.un,...PAY.paid].find(x=>x.id===id);if(!b)return;editingBill=b;justPrinted=false;$('#paid').checked=!b.unpaid;$('#cust').value=b.customer||'';$('#docno').value=b.doc||'';items=(b.items||[]).map(i=>({...i,id:uid(),raw:i.name,sure:1}));renderItems();show('bill');if(e.target.classList.contains('p-fixp'))setTimeout(goToIssue,50);return}
   const r=e.target.closest('.prow');if(!r)return;
   if(e.target.closest('.p-tog,.p-tog2')){const id=r.dataset.id;if(PAY.open.has(id))PAY.open.delete(id);else PAY.open.add(id);renderPay();return}if(e.target.classList.contains('p-yes'))setPaid(r.dataset.id,true);else if(e.target.classList.contains('p-no'))setPaid(r.dataset.id,false)});
-$('#paySum').addEventListener('click',e=>{const b=e.target.closest('.p-cust');if(!b)return;$('#payQ').value=b.dataset.c;renderPay()});
+$('#paySum').addEventListener('click',e=>{if(e.target.closest('.p-np')){PAY.np=!PAY.np;renderPay();return}const b=e.target.closest('.p-cust');if(!b)return;$('#payQ').value=b.dataset.c;renderPay()});
 $('#payTabs').addEventListener('click',e=>{const b=e.target.closest('[data-p]');if(!b)return;PAY.mode=b.dataset.p;$('#payTabs').querySelectorAll('[data-p]').forEach(x=>x.setAttribute('aria-selected',x===b?'true':'false'));renderPay()});
 $('#payGo').onclick=loadPay;$('#payQ').addEventListener('input',renderPay);
 

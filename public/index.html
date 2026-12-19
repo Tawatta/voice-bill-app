@@ -173,6 +173,27 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
 }
 .printhelp{position:fixed;left:12px;right:12px;bottom:16px;z-index:50;background:#fff;border:2px solid #222;border-radius:14px;padding:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;box-shadow:0 6px 24px #0003}.printhelp a{background:var(--g);color:#fff;font-weight:600;padding:10px 16px;border-radius:10px;text-decoration:none}
 @media print{@page{size:80mm auto;margin:0}body>*{display:none!important}#printArea{display:block!important;width:72mm;padding:3mm 4mm 8mm;font:13px/1.45 Sarabun,Tahoma,sans-serif;color:#000;background:#fff}#printArea hr{border-top-color:#000}}
+
+/* v40: bill lines fit the column (name on its own row when the column is narrow), compact lines on phones, check-before-print sheet */
+#items{container-type:inline-size}
+.it .no{display:none}
+@container (max-width:760px){.it{grid-template-columns:repeat(4,minmax(0,1fr))}.it .pn{grid-column:1/-1}}
+@media(max-width:600px){
+ .it{padding:8px;gap:4px 6px;border-radius:12px}
+ .it .pn>label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+ .it .no{display:flex;align-items:center;justify-content:center;min-width:26px;font-size:13px;font-weight:600;color:var(--mute)}
+ .it label{font-size:11px;line-height:1.3;margin:0;color:var(--mute)}
+ .it input,.it select{min-height:40px;padding:6px}
+ .it .nrow .f-sug,.it .del{min-height:40px}
+}
+.printask{z-index:60;border-color:#c2410c}
+.printask .pa-t{flex-basis:100%;display:flex;flex-direction:column;gap:2px;font-size:15px}
+.printask .pa-t b{font-size:17px}
+.printask .pa-t span{color:#b4233c}
+.printask button{min-height:44px;padding:8px 16px}
+.p-np{width:100%;margin-bottom:10px;background:#fff4e5;border:1px solid #f0b46a;color:#8a4b00;font-weight:600;min-height:44px}
+.p-np.on{background:var(--surf);color:inherit;border-color:var(--line)}
+.prow .p-fixp{align-self:flex-start;margin-top:4px;min-height:32px;padding:2px 10px;font-size:13px;font-style:normal;background:#fff4e5;border:1px solid #f0b46a;color:#8a4b00}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
