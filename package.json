@@ -11,6 +11,7 @@
   "license": "ISC",
   "dependencies": {
     "esbuild": "0.25.12",
+    "fflate": "^0.8.2",
     "firebase": "13.4.0"
   },
   "private": true,

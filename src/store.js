@@ -1,13 +1,33 @@
 // Data layer: Firebase (shared across devices) when config is filled in, otherwise this browser only.
 import { initializeApp } from 'firebase/app';
-import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from 'firebase/auth';
+import { getAuth, connectAuthEmulator, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from 'firebase/auth';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
-  collection, doc, setDoc, deleteDoc, onSnapshot, query, where, orderBy, limit, getDocs, getDoc, runTransaction, writeBatch, updateDoc, deleteField,
+  collection, doc, setDoc as setDoc0, deleteDoc as deleteDoc0, onSnapshot, query, where, orderBy, limit, getDocs as getDocs0, getDoc as getDoc0,
+  runTransaction as runTransaction0, writeBatch as writeBatch0, updateDoc as updateDoc0, deleteField, getDocsFromCache, increment,
+  getCountFromServer, getAggregateFromServer, count, sum, startAfter, connectFirestoreEmulator,
 } from 'firebase/firestore';
 import { firebaseConfig, LOGIN_DOMAIN } from './config.js';
 
 export const cloud = !!(firebaseConfig && firebaseConfig.apiKey);
+
+/* ---- usage counter: roughly how much of Firestore's free daily quota this device uses ----
+   Free plan: 50,000 reads / 20,000 writes / 20,000 deletes a day, reset at midnight US Pacific time (15:00 Thai time in winter).
+   Each device adds its share to usage/<Pacific day> every few minutes; the LINE bot adds its own. */
+const U = { r: 0, w: 0, d: 0 };
+const seen = new WeakSet();
+const cntSnap = (s, first) => { if (!s || (s.metadata && s.metadata.fromCache)) return; U.r += 'docs' in s ? (first ? Math.max(1, s.size) : s.docChanges().length) : 1; };
+const getDocs = async q => { const s = await getDocs0(q); cntSnap(s, true); return s; };
+const getDoc = async r => { const s = await getDoc0(r); cntSnap(s, true); return s; };
+const setDoc = (...a) => { U.w++; return setDoc0(...a); };
+const updateDoc = (...a) => { U.w++; return updateDoc0(...a); };
+const deleteDoc = (...a) => { U.d++; return deleteDoc0(...a); };
+const runTransaction = (db, fn) => { U.r++; U.w++; return runTransaction0(db, fn); };
+const writeBatch = db => {
+  const b = writeBatch0(db);
+  return { set: (...a) => { U.w++; return b.set(...a); }, update: (...a) => { U.w++; return b.update(...a); }, delete: (...a) => { U.d++; return b.delete(...a); }, commit: () => b.commit() };
+};
+export function quotaDay(t = Date.now()) { return new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }); }
 
 // A login name (Thai is fine) becomes an email Firebase accepts: plain a-z/0-9 names stay readable,
 // anything else is hex-encoded so it always maps to the same address.
@@ -74,11 +94,62 @@ function firebaseStore() {
   const app = initializeApp(firebaseConfig);
   firebaseApp = app;
   const auth = getAuth(app);
-  const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+  const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }), ...(typeof __EMU__ !== 'undefined' && __EMU__ ? { experimentalForceLongPolling: true } : {}) });
+  if (typeof __EMU__ !== 'undefined' && __EMU__) { connectFirestoreEmulator(db, '127.0.0.1', 8080); connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true }); } // local tests only
   let myName = null;
   const nameOf = u => u ? (myName || u.displayName || (u.email || '').split('@')[0]) : null;
   const unsubs = [];
-  const watch = (q, cb) => { unsubs.push(onSnapshot(q, cb, e => console.error(e))); };
+  // every listener counts its reads: the first answer from the server reads every document, later ones only the changes
+  const watch = (q, cb) => { let first = true; unsubs.push(onSnapshot(q, s => { if (!(s.metadata && s.metadata.fromCache)) { cntSnap(s, first); first = false; } cb(s); }, e => console.error(e))); };
+  const flushUse = async () => {
+    if (!auth.currentUser || (!U.r && !U.w && !U.d)) return;
+    const u = { ...U }; U.r = U.w = U.d = 0;
+    try { await setDoc0(doc(db, 'usage', quotaDay()), { r: increment(u.r), w: increment(u.w + 1), d: increment(u.d), app: { r: increment(u.r), w: increment(u.w + 1), d: increment(u.d) } }, { merge: true }); }
+    catch (e) { console.warn('usage', e); U.r += u.r; U.w += u.w; U.d += u.d; }
+  };
+  setInterval(flushUse, 3 * 60e3);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushUse(); });
+  /* Big lists that rarely change (products ~900, customer prices ~300): the first open on a device reads them all,
+     later opens use this device's saved copy and fetch only what changed (_at newer). A full re-read happens once a week,
+     or when someone deleted something (config/sync.epoch). Saves about 1,200 reads every time the app is opened. */
+  let syncEpoch = null;
+  const epoch = () => syncEpoch || (syncEpoch = getDoc(doc(db, 'config', 'sync')).then(s => (s.exists() && +s.data().epoch) || 0).catch(() => 0));
+  const bumpEpoch = () => setDoc(doc(db, 'config', 'sync'), { epoch: Date.now() }, { merge: true }).catch(() => {});
+  const synced = {};
+  function syncColl(name, cb) {
+    const K = 'sync:' + (firebaseConfig.projectId || '') + ':' + name;
+    let st = {}; try { st = JSON.parse(localStorage.getItem(K) || '{}') || {}; } catch {}
+    const save = () => { try { localStorage.setItem(K, JSON.stringify(st)); } catch {} };
+    const map = new Map();
+    const emit = () => cb([...map.values()]);
+    synced[name] = { drop: id => { map.delete(id); emit(); }, map };
+    (async () => {
+      const ep = await epoch();
+      let since = 0;
+      if (st.full && Date.now() - st.full < 7 * 864e5 && st.full > ep) {
+        try {
+          const c = await getDocsFromCache(collection(db, name));
+          if (c.size > 0 && c.size >= (st.n || 0) * 0.95) { c.docs.forEach(d => map.set(d.id, { id: d.id, ...d.data() })); since = st.last || st.full; }
+        } catch {}
+      }
+      if (!since) {
+        const s = await getDocs(collection(db, name));
+        map.clear(); s.docs.forEach(d => map.set(d.id, { id: d.id, ...d.data() }));
+        since = Date.now(); st = { full: since, last: since, n: s.size }; save();
+      }
+      emit();
+      // a day of overlap covers devices whose clock runs a little behind
+      watch(query(collection(db, name), where('_at', '>', since - 864e5)), s => {
+        let ch = false;
+        s.docChanges().forEach(c => { if (c.type === 'removed') map.delete(c.doc.id); else map.set(c.doc.id, { id: c.doc.id, ...c.doc.data() }); ch = true; });
+        if (!s.metadata.fromCache) { st.last = Date.now(); st.n = map.size; save(); }
+        if (ch) emit();
+      });
+    })().catch(e => {
+      console.error('sync ' + name, e);
+      watch(collection(db, name), s => { map.clear(); s.docs.forEach(d => map.set(d.id, { id: d.id, ...d.data() })); emit(); }); // fall back to the plain way
+    });
+  }
   return {
     user: () => auth.currentUser && { name: nameOf(auth.currentUser) },
     onAuth(cb) {
@@ -105,13 +176,13 @@ function firebaseStore() {
     myUid: () => auth.currentUser && auth.currentUser.uid,
     idToken: () => auth.currentUser ? auth.currentUser.getIdToken() : Promise.resolve(null),
     async logout() { unsubs.splice(0).forEach(f => f()); await signOut(auth); },
-    onProducts(cb) { watch(collection(db, 'products'), s => cb(s.docs.map(d => ({ id: d.id, ...d.data() })))); },
-    saveProduct(p) { const { id, ...rest } = p; return setDoc(doc(db, 'products', id), rest); },
-    deleteProduct(id) { return deleteDoc(doc(db, 'products', id)); },
+    onProducts(cb) { syncColl('products', cb); },
+    saveProduct(p) { const { id, ...rest } = p; return setDoc(doc(db, 'products', id), { ...rest, _at: Date.now() }); },
+    async deleteProduct(id) { await deleteDoc(doc(db, 'products', id)); synced.products && synced.products.drop(id); await bumpEpoch(); },
     async saveProducts(list, onProgress) {
       for (let i = 0; i < list.length; i += 400) {
         const b = writeBatch(db);
-        list.slice(i, i + 400).forEach(({ id, ...rest }) => b.set(doc(db, 'products', id), rest));
+        list.slice(i, i + 400).forEach(({ id, ...rest }) => b.set(doc(db, 'products', id), { ...rest, _at: Date.now() }));
         await b.commit(); onProgress && onProgress(Math.min(list.length, i + 400));
       }
     },
@@ -119,7 +190,7 @@ function firebaseStore() {
     saveSettings(s) { return setDoc(doc(db, 'config', 'settings'), s); },
     onRecentBills(cb) { watch(query(collection(db, 'bills'), orderBy('created', 'desc'), limit(60)), s => cb(s.docs.map(d => ({ ...d.data(), id: d.id })))); },
     saveBill(b) { const { id, ...rest } = b; return setDoc(doc(db, 'bills', id), rest); },
-    saveClip(id, c) { return setDoc(doc(db, 'voiceClips', id), c); },
+    saveClip(id, c) { return setDoc(doc(db, 'voiceClips', id), { ...c, bytes: String(c.audio || '').length }); },
     async loadPaid(from) { const s = await getDocs(query(collection(db, 'bills'), where('paidAt', '>=', from), limit(1000))); return s.docs.map(d => ({ ...d.data(), id: d.id })); },
     async loadUnpaid() { const s = await getDocs(query(collection(db, 'bills'), where('unpaid', '==', true), limit(1000))); return s.docs.map(d => ({ ...d.data(), id: d.id })); },
     async loadRange(from, to) {
@@ -142,16 +213,16 @@ function firebaseStore() {
     savePurchase(p) { const { id, ...rest } = p; return setDoc(doc(db, 'purchases', id), rest); },
     async deletePurchase(id) { await deleteDoc(doc(db, 'purchases', id)); await deleteDoc(doc(db, 'purchaseImg', id)).catch(() => {}); },
     // the photo sits in its own record so the month list stays light; opened only when asked
-    savePurchaseImg(id, img) { return setDoc(doc(db, 'purchaseImg', id), { img, at: Date.now() }); },
+    savePurchaseImg(id, img) { return setDoc(doc(db, 'purchaseImg', id), { img, bytes: String(img || '').length, at: Date.now() }); },
     async getPurchaseImg(id) { const d = await getDoc(doc(db, 'purchaseImg', id)); return d.exists() ? d.data().img : null; },
     removeStockIn(id) { return deleteDoc(doc(db, 'stockIn', id)); },
 
-    onPrices(cb) { watch(collection(db, 'prices'), s => { const o = {}; s.docs.forEach(d => { o[d.id] = d.data(); }); cb(o); }); },
-    savePrice(k, d) { return setDoc(doc(db, 'prices', k), d); },
+    onPrices(cb) { syncColl('prices', list => { const o = {}; list.forEach(({ id, ...d }) => { o[id] = d; }); cb(o); }); },
+    savePrice(k, d) { return setDoc(doc(db, 'prices', k), { ...d, _at: Date.now() }); },
     async savePriceDocs(list, onProgress) {
       for (let i = 0; i < list.length; i += 100) {
         const b = writeBatch(db);
-        list.slice(i, i + 100).forEach(([k, d]) => b.set(doc(db, 'prices', k), d));
+        list.slice(i, i + 100).forEach(([k, d]) => b.set(doc(db, 'prices', k), { ...d, _at: Date.now() }));
         await b.commit(); onProgress && onProgress(Math.min(list.length, i + 100));
       }
     },
@@ -202,9 +273,53 @@ function firebaseStore() {
       }
       await setDoc(doc(db, 'config', 'counter'), { next: 1 });
       await setDoc(doc(db, 'config', 'settings'), { nextDoc: 1 }, { merge: true });
+      if (opt.prices) await bumpEpoch(); // other devices drop their saved copy of prices
       return n;
     },
     onCounter(cb) { watch(doc(db, 'config', 'counter'), s => cb(s.exists() ? +s.data().next || 1 : null)); },
+    /* ---- space and free quotas (เมนู > ตั้งค่า > พื้นที่และโควตา) ---- */
+    flushUsage: flushUse,
+    async usageDays(n = 7) {
+      const out = [];
+      for (let i = 0; i < n; i++) { const k = quotaDay(Date.now() - i * 864e5); const s = await getDoc(doc(db, 'usage', k)).catch(() => null); out.push({ day: k, ...(s && s.exists() ? s.data() : {}) }); }
+      return out;
+    },
+    // how many records each part holds and, for photos/voice, their size (counting costs 1 read per 1,000 records)
+    async storageStats(cols) {
+      const out = {};
+      for (const [c, withBytes] of cols) {
+        try {
+          const n = (await getCountFromServer(collection(db, c))).data().count; U.r += Math.max(1, Math.ceil(n / 1000));
+          let bytes = 0, known = 0;
+          if (withBytes && n) { const a = (await getAggregateFromServer(query(collection(db, c), where('bytes', '>', 0)), { k: count(), b: sum('bytes') })).data(); known = a.k || 0; bytes = a.b || 0; U.r += 1; }
+          out[c] = { n, bytes, known };
+        } catch (e) { console.warn('count', c, e); out[c] = { n: 0, bytes: 0, known: 0, err: true }; }
+      }
+      return out;
+    },
+    async countOlder(c, before, after = 0) {
+      const q = after ? query(collection(db, c), where('at', '<', before), where('at', '>=', after)) : query(collection(db, c), where('at', '<', before));
+      const n = (await getCountFromServer(q)).data().count; U.r += 1; return n;
+    },
+    onStorageCfg(cb) { watch(doc(db, 'config', 'storage'), s => cb(s.exists() ? s.data() : {})); },
+    saveStorageCfg(o) { return setDoc(doc(db, 'config', 'storage'), o, { merge: true }); },
+    // photos / voice clips between two times, a page at a time (each one is up to ~1 MB, so never all at once)
+    async mediaPage(c, from, to, after, n = 25) {
+      const parts = [collection(db, c), where('at', '>=', from), where('at', '<', to), orderBy('at')];
+      if (after) parts.push(startAfter(after));
+      parts.push(limit(n));
+      const s = await getDocs(query(...parts));
+      return { list: s.docs.map(d => ({ id: d.id, ...d.data() })), last: s.docs[s.docs.length - 1] || null };
+    },
+    // delete by id (the ids come from the archive run, so nothing big has to be read again)
+    async deleteIds(c, ids, onProgress) {
+      let n = 0;
+      for (let i = 0; i < ids.length; i += 300) {
+        const b = writeBatch(db); ids.slice(i, i + 300).forEach(id => b.delete(doc(db, c, id))); await b.commit();
+        n += Math.min(300, ids.length - i); onProgress && onProgress(n);
+      }
+      return n;
+    },
     /* ---- LINE bot ---- */
     onInbox(cb) { watch(query(collection(db, 'inbox'), where('status', 'in', ['new', 'draft'])), s => cb(s.docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => (a.okAt || a.first || a.at || 0) - (b.okAt || b.first || b.at || 0)))); },
     deleteInbox(id) { return deleteDoc(doc(db, 'inbox', id)); },
@@ -226,3 +341,4 @@ function firebaseStore() {
 
 export let firebaseApp = null;
 export const store = cloud ? firebaseStore() : localStore();
+if (typeof __EMU__ !== 'undefined' && __EMU__) window.__store = store; // local tests only

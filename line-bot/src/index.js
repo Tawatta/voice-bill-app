@@ -11,6 +11,16 @@ let botUrlSaved = false, menuChecked = false;
 
 export default {
   async fetch(req, env, ctx) {
+    USE.q++;
+    const hold = {};
+    const res = await route(req, env, ctx, hold);
+    // count what this request used (reads/writes/AI) into usage/<day> for the app's พื้นที่และโควตา page
+    ctx.waitUntil(Promise.resolve(hold.work).catch(() => {}).then(() => flushUse(env)).catch(e => console.log('usage', e)));
+    return res;
+  },
+};
+
+async function route(req, env, ctx, hold) {
     const url = new URL(req.url);
     if (req.method === 'GET') {
       const m = url.pathname.match(/^\/r\/([A-Za-z0-9]+)$/);
@@ -39,13 +49,39 @@ export default {
     if (!menuChecked) { menuChecked = true; ctx.waitUntil(ensureMenu(env).catch(e => { menuChecked = false; console.log('menu', e); })); }
     if (!botUrlSaved) { botUrlSaved = true; ctx.waitUntil(fs(env).patch('config/line', { botUrl: url.origin }, ['botUrl']).catch(e => { botUrlSaved = false; console.log('botUrl', e); })); }
     // LINE work must finish within ~30s, so each event gets a deadline and answers before it.
-    ctx.waitUntil(Promise.all((data.events || []).map(ev => handle(ev, { ...env, deadline: Date.now() + 23000 }).catch(async e => {
+    ctx.waitUntil(hold.work = Promise.all((data.events || []).map(ev => handle(ev, { ...env, deadline: Date.now() + 23000 }).catch(async e => {
       console.error('event failed', e && e.stack || e);
       if (ev.replyToken && !(ev.source && (ev.source.groupId || ev.source.roomId))) await reply(env, ev.replyToken, [{ type: 'text', text: 'ขอโทษครับ อ่านไม่สำเร็จ (' + String(e && e.message || e).slice(0, 120) + ') ลองส่งใหม่อีกครั้ง' }]).catch(() => {});
     }))));
     return new Response('ok');
-  },
-};
+}
+
+/* ---------------- usage counter (free quotas) ---------------- */
+// Firestore free plan: 50,000 reads, 20,000 writes, 20,000 deletes a day, reset at midnight US Pacific time
+// (15:00 Thai time in winter). Gemini free: each model has its own requests-per-day. The bot adds what it used
+// to usage/<Pacific day>; the app adds its own share and shows both in ตั้งค่า > พื้นที่และโควตา.
+const USE = { r: 0, w: 0, d: 0, q: 0, ai: {} };
+function quotaDay(t = Date.now()) { return new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }); }
+function useAI(model, f) {
+  const k = String(model).replace(/[^a-zA-Z0-9]/g, '_');
+  const a = USE.ai[k] || (USE.ai[k] = { n: 0, i: 0, o: 0, e: 0 });
+  for (const x in f) a[x] += +f[x] || 0;
+}
+async function flushUse(env) {
+  const u = { r: USE.r, w: USE.w, d: USE.d, q: USE.q }, ai = USE.ai;
+  if (!u.r && !u.w && !u.d && !Object.keys(ai).length) return; // nothing worth a write (plain page views add up next time)
+  USE.r = USE.w = USE.d = USE.q = 0; USE.ai = {};
+  const tr = [];
+  const inc = (f, v) => { if (v) tr.push({ fieldPath: f, increment: { integerValue: String(Math.round(v)) } }); };
+  inc('r', u.r); inc('w', u.w + 1); inc('d', u.d); inc('bot.r', u.r); inc('bot.w', u.w + 1); inc('bot.d', u.d); inc('bot.q', u.q);
+  for (const [k, a] of Object.entries(ai)) { inc(`ai.${k}.n`, a.n); inc(`ai.${k}.i`, a.i); inc(`ai.${k}.o`, a.o); inc(`ai.${k}.e`, a.e); }
+  const root = `projects/${env.PROJECT_ID}/databases/(default)/documents`;
+  const res = await fetch(`https://firestore.googleapis.com/v1/${root}:commit`, {
+    method: 'POST', headers: { authorization: 'Bearer ' + (await idToken(env)), 'content-type': 'application/json' },
+    body: JSON.stringify({ writes: [{ transform: { document: `${root}/usage/${quotaDay()}`, fieldTransforms: tr } }] }),
+  });
+  if (!res.ok) console.log('usage write', res.status);
+}
 
 /* ---------------- events ---------------- */
 async function handle(ev, env) {
@@ -255,7 +291,8 @@ async function groupHold(env, db, input, who, why) {
   if (input.kind === 'image' && input.media) {
     bill.imgId = id; bill.imgKey = await editKey(env, 'img:' + id);
     const small = input.media.body.byteLength < 700000;
-    await db.set('srcImg/' + id, { msgId: String(input.msgId || ''), type: input.media.type, b64: small ? b64(input.media.body) : '', at: now }).catch(() => {});
+    await db.set('srcImg/' + id, { msgId: String(input.msgId || ''), type: input.media.type, b64: small ? b64(input.media.body) : '', bytes: small ? b64len(input.media.body) : 0, at: now }).catch(() => {});
+    pruneImgs(db).catch(() => {});
   }
   await db.set('inbox/' + id, bill);
   for (const m of bill.srcMsgs) await db.set('lineSrc/' + m, { draft: id, at: now }).catch(() => {});
@@ -289,7 +326,7 @@ async function markDelivered(env, db, k, input, who) {
   if (!b) { console.log('delivered: no bill', JSON.stringify(k)); return null; }
   const id = 'D' + Date.now().toString(36);
   const small = input.media && input.media.body.byteLength < 700000;
-  if (input.media) await db.set('srcImg/' + id, { msgId: String(input.msgId || ''), type: input.media.type, b64: small ? b64(input.media.body) : '', at: Date.now() }).catch(() => {});
+  if (input.media) { await db.set('srcImg/' + id, { msgId: String(input.msgId || ''), type: input.media.type, b64: small ? b64(input.media.body) : '', bytes: small ? b64len(input.media.body) : 0, at: Date.now() }).catch(() => {}); pruneImgs(db).catch(() => {}); }
   await db.patch('bills/' + b.id, { deliveredAt: Date.now(), deliveredBy: String(k.by || '').slice(0, 40), deliveredImg: id, deliveredPostedBy: who }, ['deliveredAt', 'deliveredBy', 'deliveredImg', 'deliveredPostedBy']);
   return null;
 }
@@ -478,7 +515,7 @@ async function order(env, db, ev, who, input) {
   if (input.kind === 'image' && input.media) {
     bill.imgId = id; bill.imgKey = await editKey(env, 'img:' + id);
     const small = input.media.body.byteLength < 700000;
-    await db.set('srcImg/' + id, { msgId: String(input.msgId || ''), type: input.media.type, b64: small ? b64(input.media.body) : '', at: Date.now() }).catch(e => console.log('srcImg', e));
+    await db.set('srcImg/' + id, { msgId: String(input.msgId || ''), type: input.media.type, b64: small ? b64(input.media.body) : '', bytes: small ? b64len(input.media.body) : 0, at: Date.now() }).catch(e => console.log('srcImg', e));
     pruneImgs(db).catch(() => {});
   }
   if (input.kind === 'audio') bill.clip = id + '_v';
@@ -495,7 +532,7 @@ async function order(env, db, ev, who, input) {
   await db.set('lineLast/' + uid, { id, at: Date.now() }).catch(() => {});
   // keep the voice (LINE m4a is small) to pair with the confirmed bill later
   if (input.kind === 'audio' && input.media && input.media.body.byteLength < 700000) {
-    await db.set('voiceClips/' + bill.clip, { audio: b64(input.media.body), mime: input.media.type, heard, final: '', bill: id, at: Date.now(), from: 'line' }).catch(e => console.log('clip', e));
+    await db.set('voiceClips/' + bill.clip, { audio: b64(input.media.body), mime: input.media.type, heard, final: '', bill: id, bytes: b64len(input.media.body), at: Date.now(), from: 'line' }).catch(e => console.log('clip', e));
   }
   if (G) {
     // a later Reply (quote) to the original message, or to an earlier one of the same bill, finds this draft
@@ -754,7 +791,7 @@ async function rememberPrices(db, b) {
   const k = ckey(b.customer); const pd = (await db.get('prices/' + k).catch(() => null)) || {};
   const items = { ...(pd.items || {}) };
   for (const i of its0) { const v = { u: i.price / i.qty, unit: i.unit, name: i.name, at: b.date }; items[ikey(i.pid)] = v; items[ikey(i.pid) + '~' + (i.unit || '')] = v; }
-  await db.set('prices/' + k, { ...pd, customer: pd.customer || b.customer, items, at: Date.now(), lastAt: Math.max(+pd.lastAt || 0, b.date) });
+  await db.set('prices/' + k, { ...pd, customer: pd.customer || b.customer, items, at: Date.now(), _at: Date.now(), lastAt: Math.max(+pd.lastAt || 0, b.date) });
 }
 /* The customer written on the first or last line of an order that also has item lines (lines with numbers), or ''. */
 function orderCust(text, cat) {
@@ -1011,11 +1048,21 @@ async function srcImage(env, id, key) {
   else return new Response('ไม่พบรูป', { status: 404 });
   return new Response(body, { headers: { 'content-type': type, 'cache-control': 'private, max-age=86400', 'access-control-allow-origin': '*' } });
 }
-// keep only about a week of order photos (free Firestore space)
+// Order/delivery photos and voice clips stay in the cloud for N days (app: ตั้งค่า > พื้นที่และโควตา, config/storage.photoDays,
+// default 30), then are deleted to keep inside the free 1 GB. The app warns a few days before and can save them to the computer first.
+let pruneAt = 0;
 async function pruneImgs(db) {
-  const old = await db.query('srcImg', 'at', 'LESS_THAN', Date.now() - 7 * 864e5, ['at']);
-  for (const x of old.slice(0, 40)) await db.del('srcImg/' + x.id).catch(() => {});
+  if (Date.now() - pruneAt < 30 * 60e3) return; // at most every half hour per worker
+  pruneAt = Date.now();
+  const s = await db.get('config/storage').catch(() => null);
+  const days = Math.max(3, +(s && s.photoDays) || 30);
+  const cut = Date.now() - days * 864e5;
+  for (const c of ['srcImg', 'voiceClips']) {
+    const old = await db.query(c, 'at', 'LESS_THAN', cut, ['at']);
+    if (old.length) await db.delMany(old.slice(0, 200).map(x => c + '/' + x.id)).catch(e => console.log('prune', e));
+  }
 }
+function b64len(buf) { return Math.ceil(buf.byteLength / 3) * 4; }
 
 /* ---------- orders board: the work queue inside LINE (what still needs checking / printing / money) ---------- */
 const dayStart = () => { const d = 864e5, tz = 7 * 3600e3; return Math.floor((Date.now() + tz) / d) * d - tz; };
@@ -1455,63 +1502,94 @@ function shortlist(products, text, max = 150) {
 }
 
 /* ---------------- Gemini ---------------- */
-// Other free models to fall back on when the main one is busy or out of free quota (each model has its own quota).
-let backupModels = null;
+// Free tier (checked in AI Studio for this project, Dec 2026): Flash-Lite models 500 requests/day and 15/minute each,
+// Flash models only 20/day and 5/minute each. So: photos try the Flash models first (better at handwriting), everything
+// falls back through the free Flash-Lite models, and a model that said "used up" is skipped for a while.
+// Optional GEMINI_PAID_KEY (a key from a second Google project WITH billing and a budget cap) is used only when every
+// free model is used up, so the shop pays only for the overflow.
+let backupModels = null, flashModels = [];
+const tired = {}; // model -> time it may be tried again
 async function modelsToTry(env) {
   if (!backupModels) {
     backupModels = [];
     try {
       const j = await (await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': env.GEMINI_KEY }, signal: AbortSignal.timeout(3000) })).json();
-      backupModels = (j.models || [])
-        .filter(m => (m.supportedGenerationMethods || []).includes('generateContent') && /flash-lite/.test(m.name) && !/image|tts|audio|live|embed|think|preview|exp/.test(m.name))
-        .map(m => m.name.replace(/^models\//, ''))
-        .filter(n => n !== env.AI_MODEL)
-        .sort((a, b) => (/lite/.test(b) - /lite/.test(a)) || b.localeCompare(a, 'en', { numeric: true }))
-        .slice(0, 2);
+      const ok = (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent') && !/image|tts|audio|live|embed|think|preview|exp/.test(m.name)).map(m => m.name.replace(/^models\//, ''));
+      const newest = (a, b) => b.localeCompare(a, 'en', { numeric: true });
+      backupModels = ok.filter(n => /flash-lite/.test(n) && n !== env.AI_MODEL).sort(newest).slice(0, 2);
+      flashModels = ok.filter(n => /flash/.test(n) && !/lite/.test(n) && n !== env.IMAGE_MODEL).sort(newest).slice(0, 2);
     } catch (e) { console.log('models', e); }
   }
   return [env.AI_MODEL, ...backupModels];
 }
 
 async function callGemini(env, parts, cfg, opt = {}) {
-  let last;
-  const models = [...(opt.first ? [opt.first] : []), ...(await modelsToTry(env)).filter(m => m !== opt.first)];
+  let last, quota = false;
+  const lites = await modelsToTry(env);
+  // the better (Flash) models get a time cap so the fast one still has time to answer before LINE gives up
+  const firsts = opt.first ? [opt.first, ...flashModels.filter(m => m !== opt.first)] : [];
+  const models = [...firsts, ...lites.filter(m => !firsts.includes(m))];
+  let skipFirsts = false;
   for (let i = 0; i < models.length; i++) {
+    const isFirst = firsts.includes(models[i]);
+    if (isFirst && skipFirsts) continue;
+    if ((tired[models[i]] || 0) > Date.now()) { quota = true; continue; }
     for (let attempt = 0; attempt < 2; attempt++) {
       const left = (env.deadline || Date.now() + 23000) - Date.now();
       if (left < 2500) throw last || new Error('AI ตอบช้าเกินไป');
-      const isFirst = opt.first && models[i] === opt.first;
       const wait = isFirst ? Math.min(left - 1500, opt.firstMs || 14000) : left - 1500;
-      let res;
-      try {
-        res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${models[i]}:generateContent`, {
-        signal: AbortSignal.timeout(wait),
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_KEY },
-        body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0, ...cfg } }),
-        });
-      } catch (e) {
-        if (isFirst) { console.log('slow', models[i]); last = new Error('AI ตอบช้าเกินไป ลองส่งใหม่อีกครั้ง'); break; } // the better model was too slow: use the fast one
-        throw new Error('AI ตอบช้าเกินไป ลองส่งใหม่อีกครั้ง');
-      }
-      const j = await res.json().catch(() => ({}));
-      if (res.ok) {
-        const c = j.candidates && j.candidates[0];
-        const txt = c && c.content && (c.content.parts || []).map(p => p.text || '').join('');
-        if (txt) { if (i) console.log('used backup model', models[i]); return txt; }
-        last = new Error('AI ไม่ตอบ ' + ((c && c.finishReason) || (j.promptFeedback && j.promptFeedback.blockReason) || ''));
-      } else {
-        const msg = (j.error && j.error.message) || '';
-        console.log('gemini', models[i], res.status, msg.slice(0, 300));
-        last = new Error(res.status === 429 ? 'AI ฟรีใช้ครบโควตาแล้ว (429) รอสักครู่แล้วส่งใหม่'
-          : res.status >= 500 ? `AI ไม่ว่าง (${res.status})` : `AI ${res.status} ${msg.slice(0, 80)}`);
-        if (res.status === 429 || res.status === 404 || isFirst) break; // this model is out or busy: try the next one
-        if (res.status < 500) throw last;
-      }
-      await new Promise(r => setTimeout(r, 1000));
+      const r = await geminiOnce(env, env.GEMINI_KEY, models[i], parts, cfg, wait);
+      if (r.txt) { if (i) console.log('used backup model', models[i]); return r.txt; }
+      last = r.err;
+      if (r.slow) { if (isFirst) { skipFirsts = true; break; } throw last; } // the better model was too slow: use the fast one
+      if (r.status === 429) { quota = true; tired[models[i]] = Date.now() + (/PerDay/i.test(r.msg) ? 60 * 60e3 : 60e3); break; } // used up: try the next model
+      if (r.status === 404 || isFirst) break;
+      if (r.status && r.status < 500 && r.status !== 200) throw last;
+      await new Promise(res => setTimeout(res, 1000));
     }
   }
-  throw last;
+  // every free model is used up: one try on the paid key, if the owner added one
+  if (quota && env.GEMINI_PAID_KEY) {
+    const left = (env.deadline || Date.now() + 23000) - Date.now();
+    const pparts = parts.some(p => p.fileData) ? (opt.inline ? parts.map(p => p.fileData ? { inlineData: opt.inline() } : p) : null) : parts;
+    if (pparts && left > 3000) {
+      const model = env.PAID_MODEL || env.AI_MODEL;
+      const r = await geminiOnce(env, env.GEMINI_PAID_KEY, model, pparts, cfg, left - 1500, 'paid_');
+      if (r.txt) { console.log('used paid key', model); return r.txt; }
+      console.log('paid key failed', r.status, r.msg);
+    }
+  }
+  throw last || new Error('AI ฟรีใช้ครบโควตาแล้ว (429) รอสักครู่แล้วส่งใหม่');
+}
+async function geminiOnce(env, key, model, parts, cfg, wait, tag = '') {
+  let res;
+  try {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      signal: AbortSignal.timeout(wait),
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0, ...cfg } }),
+    });
+  } catch (e) {
+    console.log('slow', model);
+    return { slow: true, err: new Error('AI ตอบช้าเกินไป ลองส่งใหม่อีกครั้ง') };
+  }
+  const j = await res.json().catch(() => ({}));
+  if (res.ok) {
+    const m = j.usageMetadata || {};
+    useAI(tag + model, { n: 1, i: m.promptTokenCount, o: (m.candidatesTokenCount || 0) + (m.thoughtsTokenCount || 0) });
+    const c = j.candidates && j.candidates[0];
+    const txt = c && c.content && (c.content.parts || []).map(p => p.text || '').join('');
+    if (txt) return { txt };
+    return { status: 200, err: new Error('AI ไม่ตอบ ' + ((c && c.finishReason) || (j.promptFeedback && j.promptFeedback.blockReason) || '')) };
+  }
+  const msg = (j.error && j.error.message) || '';
+  console.log('gemini', tag + model, res.status, msg.slice(0, 300));
+  if (res.status === 429) useAI(tag + model, { e: 1 });
+  return {
+    status: res.status, msg: msg + ' ' + JSON.stringify((j.error && j.error.details) || '').slice(0, 2000),
+    err: new Error(res.status === 429 ? 'AI ฟรีใช้ครบโควตาแล้ว (429) รอสักครู่แล้วส่งใหม่' : res.status >= 500 ? `AI ไม่ว่าง (${res.status})` : `AI ${res.status} ${msg.slice(0, 80)}`),
+  };
 }
 
 // Step 1 for photos and voice: write down exactly what is there, as plain text.
@@ -1616,7 +1694,8 @@ async function transcribe(env, input) {
     : 'ฟังเสียงนี้ ซึ่งเป็นคนสั่งของร้านขายส่งของชำ (ภาษาไทย) แล้วเขียนสิ่งที่พูดออกมาเป็นข้อความ ไม่ต้องอธิบายอื่น ถ้าไม่มีเสียงพูดให้ตอบว่างเปล่า\nคนพูดมักพูดเร็วและย่อชื่อสินค้า ให้เขียนชื่อสินค้าตามรายการสินค้าของร้านด้านล่างเมื่อเสียงใกล้เคียง (เช่น ได้ยิน "รอเรือ" แต่ในรายการมี "รสดี" ให้เขียน รสดี) และชื่อลูกค้าตามรายชื่อลูกค้า';
   const hints = (input.heardHint ? `\n\nโทรศัพท์ฟังได้ว่า (อาจผิด ให้เชื่อเสียงมากกว่า): ${input.heardHint}` : '') + (input.vocab ? `\n\nรายการสินค้าของร้าน (ชื่อ / ชื่อเรียกอื่น):\n${input.vocab}\n\nลูกค้าที่เคยมี: ${input.people || '-'}${input.kind === 'image' ? '\n(ใช้รายการนี้ช่วยอ่านลายมือที่ไม่ชัด แต่ถ้าที่เขียนไม่ใช่สินค้าในรายการ ให้เขียนตามที่เห็น)' : ''}` : '');
   // photos: a stronger model reads handwriting better; falls back to the fast one if it is slow or busy
-  return callGemini(env, [{ text: prompt + hints }, { fileData: { mimeType: f.mimeType, fileUri: f.uri } }], {}, input.kind === 'image' ? { first: env.IMAGE_MODEL || 'gemini-3.5-flash', firstMs: 11000 } : {});
+  const inline = () => ({ mimeType: input.media.type || f.mimeType, data: b64(input.media.body) }); // the paid key's project can't see files uploaded with the free key
+  return callGemini(env, [{ text: prompt + hints }, { fileData: { mimeType: f.mimeType, fileUri: f.uri } }], {}, input.kind === 'image' ? { first: env.IMAGE_MODEL || 'gemini-3.5-flash', firstMs: 11000, inline } : { inline });
 }
 
 // Step 2: turn the order text into {customer, items} using the shop's product list.
@@ -1741,6 +1820,7 @@ function fs(env) {
       method, headers: { authorization: 'Bearer ' + (await idToken(env)), 'content-type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined,
     });
+    if (method === 'GET') USE.r++; else if (method === 'DELETE') USE.d++; else USE.w++;
     if (res.status === 404 && method === 'GET') return null;
     const j = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error('ฐานข้อมูล ' + res.status + ' ' + (j.error && j.error.message || ''));
@@ -1750,8 +1830,10 @@ function fs(env) {
     const root = `projects/${env.PROJECT_ID}/databases/(default)/documents`;
     const res = await fetch(`https://firestore.googleapis.com/v1/${root}:commit`, {
       method: 'POST', headers: { authorization: 'Bearer ' + (await idToken(env)), 'content-type': 'application/json' },
-      body: JSON.stringify({ writes: [{ transform: { document: `${root}/${path}`, fieldTransforms: [{ fieldPath: field, [op]: { values: [toVal(v)] } }] }, currentDocument: { exists: true } }] }),
+      // also stamps _at so the app's copy of products picks up the change without re-reading the whole list
+      body: JSON.stringify({ writes: [{ update: { name: `${root}/${path}`, fields: { _at: toVal(Date.now()) } }, updateMask: { fieldPaths: ['_at'] }, updateTransforms: [{ fieldPath: field, [op]: { values: [toVal(v)] } }], currentDocument: { exists: true } }] }),
     });
+    USE.w++;
     if (!res.ok) throw new Error('ฐานข้อมูล ' + res.status);
   };
   return {
@@ -1761,13 +1843,23 @@ function fs(env) {
     del(path) { return call('DELETE', path); },
     arrayAdd(path, field, v) { return xf(path, field, 'appendMissingElements', v); },
     arrayRemove(path, field, v) { return xf(path, field, 'removeAllFromArray', v); },
-    async list(coll) { const d = await call('GET', coll, null, '?pageSize=300'); return ((d && d.documents) || []).map(x => ({ ...fromFields(x.fields || {}), id: x.name.split('/').pop() })); },
+    async list(coll) { const d = await call('GET', coll, null, '?pageSize=300'); const l = ((d && d.documents) || []); USE.r += Math.max(0, l.length - 1); return l.map(x => ({ ...fromFields(x.fields || {}), id: x.name.split('/').pop() })); },
+    // many deletes in one request (Cloudflare free allows only 50 outgoing requests per event)
+    async delMany(paths) {
+      if (!paths.length) return;
+      const root = `projects/${env.PROJECT_ID}/databases/(default)/documents`;
+      const res = await fetch(`https://firestore.googleapis.com/v1/${root}:commit`, { method: 'POST', headers: { authorization: 'Bearer ' + (await idToken(env)), 'content-type': 'application/json' },
+        body: JSON.stringify({ writes: paths.map(p => ({ delete: `${root}/${p}` })) }) });
+      USE.d += paths.length;
+      if (!res.ok) throw new Error('ฐานข้อมูล ' + res.status);
+    },
     async query(coll, field, op, value, only) {
       const root = `projects/${env.PROJECT_ID}/databases/(default)/documents`;
       const res = await fetch(`https://firestore.googleapis.com/v1/${root}:runQuery`, { method: 'POST', headers: { authorization: 'Bearer ' + (await idToken(env)), 'content-type': 'application/json' },
         body: JSON.stringify({ structuredQuery: { from: [{ collectionId: coll }], where: { fieldFilter: { field: { fieldPath: field }, op, value: toVal(value) } }, ...(only ? { select: { fields: only.map(f => ({ fieldPath: f })) } } : {}), limit: 500 } }) });
       if (!res.ok) throw new Error('ฐานข้อมูล ' + res.status);
-      const j = await res.json(); return (Array.isArray(j) ? j : []).filter(r => r.document).map(r => ({ ...fromFields(r.document.fields || {}), id: r.document.name.split('/').pop() }));
+      const j = await res.json(); const docs = (Array.isArray(j) ? j : []).filter(r => r.document); USE.r += Math.max(1, docs.length);
+      return docs.map(r => ({ ...fromFields(r.document.fields || {}), id: r.document.name.split('/').pop() }));
     },
   };
 }
