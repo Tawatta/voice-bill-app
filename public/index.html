@@ -68,7 +68,7 @@ body.docked main.wrap{padding-bottom:110px}body.docked .toast{bottom:90px}
 @media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
 .box{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px}
 .qwarn{width:100%;text-align:left;font-weight:700;background:#fff4d6;border:1px solid #e8c25a;color:#7a5b00;border-radius:14px;padding:10px 12px;margin-bottom:10px}.qwarn.red{background:#fde2e2;border-color:#e59a9a;color:#a8281b}
-.qdot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#e74c3c;vertical-align:middle}
+.qdot[hidden]{display:none}.qdot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#e74c3c;vertical-align:middle}
 .ubody{display:grid;gap:12px;max-width:640px}.urow{display:grid;gap:4px}.urow .ut{display:flex;justify-content:space-between;gap:8px;font-size:15px}.urow .ut b{font-weight:700}
 .ubar{height:12px;border-radius:999px;background:#eef1ef;overflow:hidden}.ubar i{display:block;height:100%;background:#27ae60;border-radius:999px}.ubar i.y{background:#f1c40f}.ubar i.r{background:#e74c3c}
 .utbl{width:100%;border-collapse:collapse;font-size:14px}.utbl td,.utbl th{padding:4px 6px;border-bottom:1px solid var(--line);text-align:right}.utbl td:first-child,.utbl th:first-child{text-align:left}
@@ -254,6 +254,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
       <button data-v="buy" class="sec"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 11h11.2L21 8H7 M10 20a1 1 0 1 0 0-.01 M18 20a1 1 0 1 0 0-.01"/></svg></span><span>ซื้อเข้า</span></button>
       <button data-v="stk" class="sec"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6v3H9z M7 5H5v16h14V5h-2 M9 11h6 M9 15h6"/></svg></span><span>สต็อก</span></button>
       <button data-v="set" class="sec"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9 M17 6h3 M15 4v4 M4 12h3 M11 12h9 M9 10v4 M4 18h11 M19 18h1 M17 16v4"/></svg></span><span>ตั้งค่า</span></button>
+      <button data-v="use" class="sec"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l9-4 9 4v10l-9 4-9-4z M3 7l9 4 9-4 M12 11v10"/></svg></span><span>พื้นที่ <span class="qdot" id="useDot2" hidden></span></span></button>
       <button data-v="more" class="mob"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z"/></svg></span><span>เมนู</span></button>
     </nav>
     <div id="status">กำลังโหลดข้อมูล…</div>
