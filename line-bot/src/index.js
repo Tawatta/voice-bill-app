@@ -118,8 +118,24 @@ const ORDER_UNIT = new RegExp('\\d\\s*(' + [...UNITS.map(u => u.replace('.', '\\
 function looksOrder(t) {
   const ls = String(t || '').split('\n').map(x => x.trim()).filter(Boolean);
   const num = ls.filter(l => /\d/.test(l));
+  if (!ls.some(l => /[ก-๙a-z]/i.test(l.replace(/บาท|บ\.?/g, '')))) return false; // "550 / 1060" = prices, not an order
   if (num.length >= 2) return true;
   return num.length === 1 && ORDER_UNIT.test(num[0]) && ls.length <= 4;
+}
+/* "550\n1060\n1000" (or "550 1060 1000") answering a ticket: unit prices for its lines in order (dad's prices are per unit).
+   Fills the lines that have no price yet when the counts match, else every line when that count matches; otherwise null. */
+function priceOnly(text, draft) {
+  const t = String(text || '').replace(/,/g, '').replace(/บาท|บ\./g, ' ').replace(/[@=]/g, ' ').trim();
+  if (!t || !/^[\d.\s]+$/.test(t) || !draft || !(draft.items || []).length) return null;
+  const nums = t.split(/\s+/).map(Number).filter(n => n > 0);
+  if (!nums.length) return null;
+  const its = draft.items;
+  const open = its.map((i, k) => (+i.price > 0 ? -1 : k)).filter(k => k >= 0);
+  const idx = nums.length === open.length ? open : nums.length === its.length ? its.map((_, k) => k) : null;
+  if (!idx) return null;
+  const items = its.map(i => ({ ...i }));
+  idx.forEach((k, j) => { const i = items[k]; i.each = nums[j]; i.price = Math.round(nums[j] * (+i.qty || 1) * 100) / 100; });
+  return items;
 }
 async function memberName(env, gid, uid, room) {
   if (!uid) return '';
@@ -175,7 +191,7 @@ async function handleGroup(ev, env, gid) {
         // "รสดี 550" is a price for a line of this bill, not a name
         const word = norm(t.replace(/[\d.,@*x×]+/g, ' '));
         const itemWord = /\d/.test(t) && word.length >= 2 && (d.items || []).some(i => { const n = norm(i.raw || i.name || ''); return n && (n.includes(word) || word.includes(n) || dice(n, word) >= 0.6); });
-        const isName = one && (f.name || (!bare && !itemWord && !chat.test(t) && custKey(t).length >= 2) || (bare && !d.customer && (d.items || []).every(i => +i.price > 0)));
+        const isName = one && (f.name || (!bare && /[ก-๙a-z]/i.test(t) && !itemWord && !chat.test(t) && custKey(t).length >= 2) || (bare && !d.customer && (d.items || []).every(i => +i.price > 0)));
         if (isName) {
           await db.patch('inbox/' + q.draft, { customer: f.name || cleanCust(t) }, ['customer']);
           await db.set('lineSrc/' + msg.id, { draft: q.draft, at: Date.now() }).catch(() => {});
@@ -188,7 +204,16 @@ async function handleGroup(ev, env, gid) {
     if (looksOrder(t)) {
       // the same items sent again with prices ("ซันไลต์เติม 3 550 ...") fill the prices of that recent draft instead of a new bill
       const d = await samePricedDraft(db, t, gid).catch(() => null);
-      return order(env, db, ev, who, d ? { ...base, draftId: d } : base);
+      return order(env, db, ev, who, d ? { ...base, draftId: d } : base).catch(e => groupHold(env, db, base, who, 'บอทอ่านไม่สำเร็จ (' + String(e && e.message || e).slice(0, 60) + ')'));
+    }
+    // prices sent on their own right after the sender's ticket (no Reply): fill that ticket when the count fits
+    if (/^[\d.,@=\sบาท.]+$/.test(t) && /\d/.test(t)) {
+      const last = await db.get('lineLast/' + key).catch(() => null);
+      if (last && last.id && Date.now() - (+last.at || 0) < 30 * 60 * 1000) {
+        const d = await db.get('inbox/' + last.id).catch(() => null);
+        if (d && d.status === 'draft' && priceOnly(t, d)) return order(env, db, ev, who, { ...base, draftId: last.id });
+      }
+      return;
     }
     // a customer name on its own right after the sender's draft ("เจ้ใมห่")
     if (!/\d/.test(t) && t.length <= 40 && !t.includes('\n')) {
@@ -207,9 +232,31 @@ async function handleGroup(ev, env, gid) {
     return; // chat
   }
   if (msg.type === 'image' || msg.type === 'audio') {
-    const media = await lineContent(env, msg.id);
-    return order(env, db, ev, who, { media, kind: msg.type, msgId: msg.id, group: G });
+    const inp = { kind: msg.type, msgId: msg.id, group: G };
+    try {
+      inp.media = await lineContent(env, msg.id);
+      return await order(env, db, ev, who, inp);
+    } catch (e) {
+      console.error('group media', e && e.stack || e);
+      if (msg.type === 'image') return groupHold(env, db, inp, who, 'บอทอ่านรูปไม่สำเร็จ (' + String(e && e.message || e).slice(0, 60) + ')');
+    }
   }
+}
+/* A group ticket the bot could not read: keep it in the app's ไม่แน่ใจ list with the photo/text, so nothing is lost. */
+async function groupHold(env, db, input, who, why) {
+  const id = 'L' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const now = Date.now();
+  const bill = { customer: '', items: [], by: who, uid: input.group.key, from: 'line', status: 'draft', at: now, first: now, group: input.group.gid, unsure: why,
+    src: (input.kind === 'image' ? '📷 รูปตั๋ว' : String(input.text || '').slice(0, 160)), orig: String(input.text || '').slice(0, 2000), origKind: input.kind || 'text', srcMsgs: [String(input.msgId || '')].filter(Boolean) };
+  if (input.kind === 'image' && input.media) {
+    bill.imgId = id; bill.imgKey = await editKey(env, 'img:' + id);
+    const small = input.media.body.byteLength < 700000;
+    await db.set('srcImg/' + id, { msgId: String(input.msgId || ''), type: input.media.type, b64: small ? b64(input.media.body) : '', at: now }).catch(() => {});
+  }
+  await db.set('inbox/' + id, bill);
+  for (const m of bill.srcMsgs) await db.set('lineSrc/' + m, { draft: id, at: now }).catch(() => {});
+  await db.set('lineLast/' + input.group.key, { id, at: now }).catch(() => {});
+  return null;
 }
 /* First line of a group photo's transcription: "ชนิด: ตั๋ว|บิลพิมพ์|ใบส่งของ|อื่นๆ". */
 function imageKind(text) {
@@ -327,6 +374,7 @@ async function order(env, db, ev, who, input) {
     }
     if (G && input.kind === 'audio' && !looksOrder(text)) return null; // a voice note that is just talk
     if (input.kind === 'image') { const w = warehouseOnly(text); heard = text = w.text; input.skipped = w.skipped; }
+    if (!text && G && input.kind === 'image') return groupHold(env, db, input, who, 'อ่านตัวหนังสือในรูปไม่ออก');
     if (!text) return say([{ type: 'text', text: input.kind === 'image' ? 'อ่านตัวหนังสือในรูปไม่ออก ลองถ่ายใหม่ให้ชัด ตรง ไม่เอียง หรือพิมพ์/พูดมาแทนได้' : 'ฟังเสียงไม่ออก ลองพูดใหม่ใกล้ๆ ไมค์ หรือพิมพ์มาแทนได้' }]);
   }
   text = maiLines(text);
@@ -374,8 +422,11 @@ async function order(env, db, ev, who, input) {
   }
   const hab = await habits(db, text, customers, draft, byId, cat).catch(e => { console.log('habits', e); return null; });
   if (hab) { const have = new Set(list.map(p => p.id)); hab.list.forEach(h => { if (!have.has(h.p.id)) list.push(h.p); }); }
-  const r = await gemini(env, { text, kind: input.kind, ocr: input.ocr, habits: hab }, list, customers, draft);
-  const isEdit = !!draft && r.mode === 'edit';
+  // prices only ("550 1060 1000") answering a ticket: put them on its lines in order, no AI
+  const pf = quotedDraft && input.kind === undefined ? priceOnly(text, draft) : null;
+  const r = pf ? { mode: 'edit', customer: draft.customer || '', items: [] } : await gemini(env, { text, kind: input.kind, ocr: input.ocr, habits: hab, replied: quotedDraft }, list, customers, draft);
+  // a Reply to a ticket (or the same items re-sent with prices) is always a change of that ticket
+  const isEdit = !!draft && (r.mode === 'edit' || (quotedDraft && !!G));
   const items0 = (r.items || []).filter(x => x && (x.id || x.said)).map(x => {
     let p = exactPick(products, String(x.said || '')) || (x.id && byId.get(String(x.id)));
     if (p && !sizeOk(String(x.said || ''), p)) p = null; // wrong size: leave it red rather than guess
@@ -389,10 +440,11 @@ async function order(env, db, ev, who, input) {
       price: calcOf(x) ? calcOf(x) : +x.total > 0 ? +x.total : (+x.each > 0 ? Math.round(+x.each * (+x.qty || 1) * 100) / 100 : ''),
     };
   });
-  const items = perUnit(fixItems(items0, text, draft, isEdit), text);
+  const items = pf ? pf : perUnit(fixItems(items0, text, draft, isEdit), text);
   await fillPrices(db, items, hab, draft).catch(e => console.log('prices', e));
   const short = s => (s.length > 200 ? s.slice(0, 200) + '…' : s);
   if (!items.length) {
+    if (G && !isEdit && (input.kind === 'image' || looksOrder(text))) return groupHold(env, db, { ...input, text: input.kind === 'image' ? '' : text }, who, 'อ่านรายการไม่ออก');
     return say([{ type: 'text', text: 'อ่านรายการไม่ออก' + (heard ? `\nอ่าน/ได้ยินว่า: ${short(heard)}` : '') + '\nลองพิมพ์หรือพูดใหม่ เช่น เจ๊หนิง อายิ500 2 ลัง' }]);
   }
   const msgs = [];
@@ -410,7 +462,7 @@ async function order(env, db, ev, who, input) {
   const said = cleanCust((isEdit && String(r.rename || '').trim()) || guess || (isEdit ? draft.customer || '' : ''));
   // the shop's name for this customer ("เจ๊ฝน" -> "เจ้ฝนลูกชิ้น") when exactly one fits
   const customer = (said && findCust(said, cat && cat.official, cat && cat.alias).name) || said;
-  const bill = { customer, items, by: who, uid, from: 'line', status: 'draft', heard: input.kind === 'audio' ? short(heard) : '', at: Date.now(),
+  const bill = { customer, items, by: G && isEdit && draft && draft.by ? draft.by : who, uid, from: 'line', status: 'draft', heard: input.kind === 'audio' ? short(heard) : '', at: Date.now(),
     src: isEdit && draft && draft.src ? draft.src : (input.kind === 'image' ? '📷 ' : input.kind === 'audio' ? '🎤 ' : '') + short(String(input.kind === 'audio' ? heard : text || '')).slice(0, 160),
     first: isEdit && draft ? (draft.first || draft.at || Date.now()) : Date.now(), urgent: !!(isEdit && draft && draft.urgent),
     // the original order, shown on top of the editor so nobody has to remember it
@@ -1602,7 +1654,7 @@ ${input.habits.list.map(h => [h.p.id, h.p.name, h.unit, h.n, h.said.join('/')].j
 ลูกค้า: ${draft.customer || '(ว่าง)'}
 รายการ (said|id|ชื่อ|qty|unit|each|total):
 ${draft.items.map(i => [i.raw, i.pid || '', i.name, i.qty, i.unit, i.each || 0, (i.each ? 0 : i.price) || 0].join('|')).join('\n')}
-ข้อความออเดอร์ข้างบนอาจเป็นการแก้บิลร่างนี้ (เช่น "อายิ500ไม่ใช่1000" "เพิ่มน้ำปลา 2 ลัง" "ลบมาม่า" "น้ำมัน 3 ลัง" "ลูกค้าชื่อเจ๊หนิง" "ราคา 800") หรือเป็นออเดอร์ใหม่ของลูกค้าอีกคน
+${input.replied ? 'ข้อความนี้กด "ตอบกลับ" ที่บิลร่างนี้โดยตรง จึงเป็นการแก้บิลร่างนี้แน่นอน ให้ mode เป็น "edit" เสมอ ถ้ามีแต่ตัวเลขหลายตัวคือราคาต่อหน่วยของรายการตามลำดับ\n' : ''}ข้อความออเดอร์ข้างบนอาจเป็นการแก้บิลร่างนี้ (เช่น "อายิ500ไม่ใช่1000" "เพิ่มน้ำปลา 2 ลัง" "ลบมาม่า" "น้ำมัน 3 ลัง" "ลูกค้าชื่อเจ๊หนิง" "ราคา 800") หรือเป็นออเดอร์ใหม่ของลูกค้าอีกคน
 - rename: ถ้าข้อความสั่งเปลี่ยนหรือบอกชื่อลูกค้าใหม่ (เช่น "เปลี่ยนชื่อเป็น 8309 ซอยไก่" "ลูกค้าชื่อ..." หรือพิมพ์มาแค่ชื่อลูกค้าเฉยๆ เช่น "ซอยไก่8309") ให้ใส่ชื่อใหม่ตามที่พิมพ์ทุกตัวอักษรรวมตัวเลข (ตัดแค่คำสั่ง เช่น "เปลี่ยนชื่อเป็น") ไม่งั้นให้เป็น ""
 - mode: "edit" ถ้าเป็นการแก้ แล้วตอบ customer และ items เป็นบิลทั้งใบหลังแก้ รายการที่ไม่ได้พูดถึงให้คงไว้เหมือนเดิมทุกช่อง (said เดิม id เดิม) รายการที่แก้ให้คง said เดิมไว้ แล้วเปลี่ยนเฉพาะช่องที่บอก
 - mode: "new" ถ้าเป็นออเดอร์ใหม่ (มีรายการสินค้าหลายอย่างหรือชื่อลูกค้าใหม่) แล้วตอบเฉพาะออเดอร์ใหม่
