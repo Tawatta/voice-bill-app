@@ -139,6 +139,8 @@ async function order(env, db, ev, who, input) {
       if (d && d.status === 'draft') { draft = d; draftId = last.id; }
     }
   }
+  // An order naming a different customer is a new bill, never a correction of the open draft (เจ๊แก้วกาแฟ must not join เจ้ฝน's draft).
+  if (draft && input.kind !== 'image') { const nc = orderCust(text, cat); if (nc && !sameCust(nc, draft.customer, cat)) { draft = null; draftId = null; } }
   // "ลูกค้า เจ๊หนิง" while a draft is open sets the customer straight away, no AI
   const cm = draft && input.kind !== 'image' && text.match(/^\s*(?:ชื่อ)?ลูกค้า\s*(?:คือ|ชื่อ)?\s*[:=]?\s*([^\n]{1,60})\s*$/);
   if (cm) return setCustomer(env, db, ev, 'cs', draftId, cm[1].trim());
@@ -411,7 +413,8 @@ const ukey = (pid, u) => String(pid).replace(/^p/, '') + '|' + (u || '');
 /* No price written: use this customer's last price for the same product and unit, or the shop's latest price when that is old or missing. */
 async function fillPrices(db, items, hab, draft) {
   const need = items.filter(i => i.pid && (i.price === '' || i.price == null) && !(+i.each > 0));
-  if (!need.length) return;
+  const typed = items.filter(i => i.pid && !i.auto && (+i.each > 0 || +i.price > 0));
+  if (!need.length && !typed.length) return;
   let pd = hab && hab.prices;
   if (!pd && draft && draft.customer) pd = await db.get('prices/' + ckey(draft.customer)).catch(() => null);
   const lp = (await db.get('config/lastPrices').catch(() => null)) || {};
@@ -423,6 +426,16 @@ async function fillPrices(db, items, hab, draft) {
     const pick = c && (!s || Date.now() - c.at < 45 * 864e5 || c.at >= s.at) ? c : s;
     if (!pick) continue;
     i.each = Math.round(pick.u * 100) / 100; i.price = Math.round(i.each * (+i.qty || 1) * 100) / 100; i.auto = pick === c ? 'c' : 'g';
+  }
+  // A written price far from what this product usually costs ("280" when it is 2,280) gets a warning, not a silent change.
+  for (const i of typed) {
+    const its = (pd && pd.items) || {};
+    const a = its[ikey(i.pid) + '~' + (i.unit || '')] || (its[ikey(i.pid)] && its[ikey(i.pid)].unit === i.unit ? its[ikey(i.pid)] : null);
+    const g = lp[ukey(i.pid, i.unit)];
+    const known = a && +a.u > 0 && Date.now() - (+a.at || 0) < 180 * 864e5 ? +a.u : g && +g.u > 0 ? +g.u : 0;
+    const e = +i.each > 0 ? +i.each : +i.price / (+i.qty || 1);
+    delete i.warn;
+    if (known && e > 0 && (e < known * 0.6 || e > known * 1.7)) i.warn = Math.round(known * 100) / 100;
   }
 }
 /* A confirmed LINE bill teaches the same price memory the app uses. */
@@ -438,6 +451,25 @@ async function rememberPrices(db, b) {
   const items = { ...(pd.items || {}) };
   for (const i of its0) { const v = { u: i.price / i.qty, unit: i.unit, name: i.name, at: b.date }; items[ikey(i.pid)] = v; items[ikey(i.pid) + '~' + (i.unit || '')] = v; }
   await db.set('prices/' + k, { ...pd, customer: pd.customer || b.customer, items, at: Date.now(), lastAt: Math.max(+pd.lastAt || 0, b.date) });
+}
+/* The customer written on the first or last line of an order that also has item lines (lines with numbers), or ''. */
+function orderCust(text, cat) {
+  const ls = String(text || '').split('\n').map(x => x.trim()).filter(Boolean);
+  if (ls.length < 2) return '';
+  for (const [l, rest] of [[ls[ls.length - 1], ls.slice(0, -1)], [ls[0], ls.slice(1)]]) {
+    if (!rest.some(x => /\d/.test(x)) || /\d\s*(ลัง|แพ็ค|แพค|ห่อ|มัด|ลูก|โล|กล่อง|ขวด|หิ้ว|โหล|กระสอบ|ถุง|แผง|ถัง|ปี๊บ)/.test(l) || /^(เพิ่ม|ลบ|เอาออก|ไม่เอา|แก้|เปลี่ยน|ราคา)/.test(l)) continue;
+    const f = cat ? findCust(l, cat.official, cat.alias) : { name: '' };
+    if (f.name) return f.name;
+    if (!/\d/.test(l) && CK_HON.test(custKey(l)) && custKey(l).length >= 4) return l;
+  }
+  return '';
+}
+function sameCust(a, b, cat) {
+  if (!a || !b) return !b; // a draft with no customer yet can take one by correction
+  const ka = custKey(a), kb = custKey(b);
+  if (ka === kb) return true;
+  const fa = cat ? findCust(a, cat.official, cat.alias).name : '', fb = cat ? findCust(b, cat.official, cat.alias).name : '';
+  return !!(fa && fb && fa === fb);
 }
 function mentioned(name, text) {
   const g = grams(norm(name)), T = new Set(grams(norm(text)));
@@ -864,7 +896,7 @@ async function billFlex(id, b, shop, edited, env) {
   const row = (i, n) => ({
     type: 'box', layout: 'horizontal', spacing: 'sm', action: { type: 'postback', label: 'แก้', data: `fx:${id}:${n}`, displayText: `แก้ ${i.raw || i.name}`.slice(0, 300) }, contents: [
       { type: 'text', text: String(i.qty), flex: 1, size: 'sm' },
-      { type: 'text', text: `${i.name} ${uDesc(i)}${i.auto ? (i.auto === 'c' ? ' · ราคาครั้งก่อน' : ' · ราคาล่าสุดร้าน') : ''}`, flex: 7, size: 'sm', wrap: true, color: i.pid ? '#111111' : '#C0392B' },
+      { type: 'text', text: `${i.name} ${uDesc(i)}${i.auto ? (i.auto === 'c' ? ' · ราคาครั้งก่อน' : ' · ราคาล่าสุดร้าน') : ''}${i.warn ? ` ⚠️ ราคาปกติ ${money(i.warn)} ตรวจด้วย` : ''}`, flex: 7, size: 'sm', wrap: true, color: !i.pid ? '#C0392B' : i.warn ? '#B9770E' : '#111111' },
       { type: 'text', text: i.price === '' ? '-' : Number(i.price).toLocaleString('en-US'), flex: 3, size: 'sm', align: 'end' },
     ],
   });
@@ -1263,7 +1295,8 @@ ${draft.items.map(i => [i.raw, i.pid || '', i.name, i.qty, i.unit, i.each || 0, 
 ข้อความออเดอร์ข้างบนอาจเป็นการแก้บิลร่างนี้ (เช่น "อายิ500ไม่ใช่1000" "เพิ่มน้ำปลา 2 ลัง" "ลบมาม่า" "น้ำมัน 3 ลัง" "ลูกค้าชื่อเจ๊หนิง" "ราคา 800") หรือเป็นออเดอร์ใหม่ของลูกค้าอีกคน
 - rename: ถ้าข้อความสั่งเปลี่ยนหรือบอกชื่อลูกค้าใหม่ (เช่น "เปลี่ยนชื่อเป็น 8309 ซอยไก่" "ลูกค้าชื่อ..." หรือพิมพ์มาแค่ชื่อลูกค้าเฉยๆ เช่น "ซอยไก่8309") ให้ใส่ชื่อใหม่ตามที่พิมพ์ทุกตัวอักษรรวมตัวเลข (ตัดแค่คำสั่ง เช่น "เปลี่ยนชื่อเป็น") ไม่งั้นให้เป็น ""
 - mode: "edit" ถ้าเป็นการแก้ แล้วตอบ customer และ items เป็นบิลทั้งใบหลังแก้ รายการที่ไม่ได้พูดถึงให้คงไว้เหมือนเดิมทุกช่อง (said เดิม id เดิม) รายการที่แก้ให้คง said เดิมไว้ แล้วเปลี่ยนเฉพาะช่องที่บอก
-- mode: "new" ถ้าเป็นออเดอร์ใหม่ (มีรายการสินค้าหลายอย่างหรือชื่อลูกค้าใหม่) แล้วตอบเฉพาะออเดอร์ใหม่`;
+- mode: "new" ถ้าเป็นออเดอร์ใหม่ (มีรายการสินค้าหลายอย่างหรือชื่อลูกค้าใหม่) แล้วตอบเฉพาะออเดอร์ใหม่
+- ถ้าข้อความมีชื่อลูกค้าที่ไม่ใช่ลูกค้าในบิลร่าง พร้อมรายการสินค้า ให้เป็น "new" เสมอ ห้ามเอาไปรวมกับบิลร่าง`;
   const schema = {
     type: 'OBJECT',
     properties: {
