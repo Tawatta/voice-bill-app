@@ -253,7 +253,7 @@ ${s.foot?`<div class="ft">${esc(s.foot)}</div>`:''}`}
 function showItems(){requestAnimationFrame(()=>{const h=$('#itemsHead');if(!h||!$('#v-bill').classList.contains('on'))return;const r=h.getBoundingClientRect();if(r.top<70||r.top>innerHeight*.45)h.scrollIntoView({behavior:'smooth',block:'start'})})}
 /* The next order waiting in ออเดอร์ › ต้องทำ (same order as that list), so a printed bill can go straight to the next one. */
 function nextTodo(){const {drafts,today}=ordRows();const rows=[...drafts,...today.filter(x=>x.st==='prn')].filter(x=>x.b.id!==fromInbox&&!(editingBill&&x.b.id===editingBill.id));
-  rows.sort((a,b)=>((b.b.urgent?1:0)-(a.b.urgent?1:0))||(a.at-b.at));return rows[0]||null}
+  rows.sort((a,b)=>a.at-b.at);return rows[0]||null}
 function openNext(){const x=nextTodo();if(!x){toast('ไม่มีออเดอร์รอแล้ว 🎉');renderDock();return}
   if(x.k==='d'){openInbox(x.b);toast(`เปิดออเดอร์ถัดไป: ${x.b.customer||'(ไม่มีชื่อ)'}`,3000)}else openBill(x.b);showItems()}
 function renderNext(){let x=null;try{x=justPrinted?nextTodo():null}catch{}const t=x?`ถัดไป: ${(x.b.customer||'ออเดอร์').slice(0,12)} ›`:'';
@@ -885,11 +885,11 @@ function renderOrd(){const n=$('#ordN');const {drafts,today}=ordRows();const tod
   const q=norm($('#ordQ').value);
   let rows=ORD.mode==='todo'?[...drafts,...today.filter(x=>x.st==='prn')]:ORD.mode==='done'?today.filter(x=>x.st==='ok'):[...drafts,...today];
   if(q)rows=rows.filter(x=>norm(x.b.customer).includes(q));
-  rows.sort((a,b)=>ORD.mode==='todo'?((b.b.urgent?1:0)-(a.b.urgent?1:0))||(a.at-b.at):(b.at-a.at));
+  rows.sort((a,b)=>a.at-b.at); // strictly in the order they came in (user); ⚡ is only a mark
   const lbl={chk:'ต้องตรวจ',prn:'รอพิมพ์',ok:'พิมพ์แล้ว'};
   const tot=rows.reduce((a,x)=>a+billTotal(x.b),0);
-  $('#ordList').innerHTML=(rows.length?`<p class="small" style="margin:0 0 6px">${rows.length} บิล${tot?` · ${esc(money(tot))} บาท`:''}${ORD.mode==='todo'?' · เรียงอันที่มาก่อนไว้บน แตะเพื่อเปิด':''}</p>`:'')+(rows.length?rows.map(x=>{const b=x.b;const its=b.items||[];const tm=new Date(x.at||Date.now()).toTimeString().slice(0,5);
-    return `<div class="orow" data-k="${x.k}" data-id="${esc(b.id)}" role="button" tabindex="0"><div class="who"><b>${b.urgent?'⚡ ':''}${esc(b.customer||'(ไม่มีชื่อลูกค้า)')}</b><span class="st ${x.st}">${lbl[x.st]}</span>${x.k==='b'&&b.unpaid?'<span class="st un">ยังไม่จ่าย</span>':''}${b.from==='line'||x.k==='d'?'<span class="st src">LINE</span>':''}<span>${x.k==='b'?'#'+esc(b.doc)+' · ':''}${tm} น. · ${its.length} รายการ${x.k==='d'&&(b.okBy||b.by)?' · ส่งโดย '+esc(b.okBy||b.by):''}</span><span class="pit">${esc(payItems(b))}</span></div><em>${billTotal(b)?esc(money(billTotal(b))):'<span class="small">ไม่มีราคา</span>'}</em></div>`}).join('')
+  $('#ordList').innerHTML=(rows.length?`<p class="small" style="margin:0 0 6px">${rows.length} บิล${tot?` · ${esc(money(tot))} บาท`:''} · เรียงตามเวลาที่ส่งมา มาก่อนอยู่บน</p>`:'')+(rows.length?rows.map((x,qi)=>{const b=x.b;const its=b.items||[];const tm=new Date(x.at||Date.now()).toTimeString().slice(0,5);
+    return `<div class="orow" data-k="${x.k}" data-id="${esc(b.id)}" role="button" tabindex="0"><span class="qn">${qi+1}</span><div class="who"><b>${esc(b.customer||'(ไม่มีชื่อลูกค้า)')}</b>${b.urgent?'<span class="st un">⚡ ด่วน</span>':''}<span class="st ${x.st}">${lbl[x.st]}</span>${x.k==='b'&&b.unpaid?'<span class="st un">ยังไม่จ่าย</span>':''}${b.from==='line'||x.k==='d'?'<span class="st src">LINE</span>':''}<span><b class="tm">มา ${tm} น.</b> · ${x.k==='b'?'#'+esc(b.doc)+' · ':''}${its.length} รายการ${x.k==='d'&&(b.okBy||b.by)?' · ส่งโดย '+esc(b.okBy||b.by):''}</span><span class="pit">${esc(payItems(b))}</span></div><em>${billTotal(b)?esc(money(billTotal(b))):'<span class="small">ไม่มีราคา</span>'}</em></div>`}).join('')
     :`<p class="empty">${ORD.mode==='todo'?'ไม่มีงานค้าง 🎉':'ยังไม่มีบิลวันนี้'}</p>`)}
 $('#ordTabs').addEventListener('click',e=>{const b=e.target.closest('[data-o]');if(!b)return;ORD.mode=b.dataset.o;$('#ordTabs').querySelectorAll('[data-o]').forEach(x=>x.setAttribute('aria-selected',x===b?'true':'false'));renderOrd()});
 $('#ordQ').addEventListener('input',renderOrd);
