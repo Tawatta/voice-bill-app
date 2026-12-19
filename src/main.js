@@ -62,7 +62,7 @@ function setProduct(it,p){const was=it.pid;it.pid=p.id;it.name=p.name;it.sure=1;
 /* What the shop sells often, and what this customer buys, wins between look-alike names (data from the old program + new bills). */
 /* One customer, many names: "เจ๊ฝน" = "เจ้ฝนลูกชิ้น", "331" = "ร้าน331". Tone marks and spaces don't count, เจ๊/เจ้/เจ are the same.
    Returns {name, list}: name set when exactly one known customer fits (or a taught nickname), list = the candidates. */
-const CK_HON = /^(เจ|เฮีย|ป้า|พี่|น้า|ลุง|อา|ยาย|ตา|ร้าน|คุณ|น้อง|ครู)/;
+const CK_HON = /^(เจ|เฮีย|ปา|พี|นา|ลุง|อา|ยาย|ตา|ราน|คุณ|นอง|ครู)/;
 function custKey(s) { return String(s || '').toLowerCase().replace(/[\s.\-_,()'"]/g, '').replace(/[่-๋็์]/g, ''); }
 function findCust(q, official, alias) {
   const k = custKey(q); if (k.length < 2) return { name: '', list: [] };

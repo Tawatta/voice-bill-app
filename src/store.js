@@ -167,7 +167,7 @@ function firebaseStore() {
       return o;
     },
     async resetData(opt = {}, onProgress) {
-      const cols = ['bills', 'inbox', 'lineLast', 'lineFix', 'srcImg'];
+      const cols = ['bills', 'inbox', 'lineLast', 'lineFix', 'lineMsg', 'srcImg'];
       if (opt.stock) cols.push('stock', 'stockIn');
       if (opt.prices) cols.push('prices');
       if (opt.clips) cols.push('voiceClips');
