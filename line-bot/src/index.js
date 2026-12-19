@@ -41,7 +41,7 @@ export default {
     // LINE work must finish within ~30s, so each event gets a deadline and answers before it.
     ctx.waitUntil(Promise.all((data.events || []).map(ev => handle(ev, { ...env, deadline: Date.now() + 23000 }).catch(async e => {
       console.error('event failed', e && e.stack || e);
-      if (ev.replyToken) await reply(env, ev.replyToken, [{ type: 'text', text: 'ขอโทษครับ อ่านไม่สำเร็จ (' + String(e && e.message || e).slice(0, 120) + ') ลองส่งใหม่อีกครั้ง' }]).catch(() => {});
+      if (ev.replyToken && !(ev.source && (ev.source.groupId || ev.source.roomId))) await reply(env, ev.replyToken, [{ type: 'text', text: 'ขอโทษครับ อ่านไม่สำเร็จ (' + String(e && e.message || e).slice(0, 120) + ') ลองส่งใหม่อีกครั้ง' }]).catch(() => {});
     }))));
     return new Response('ok');
   },
@@ -49,6 +49,8 @@ export default {
 
 /* ---------------- events ---------------- */
 async function handle(ev, env) {
+  const gid = ev.source && (ev.source.groupId || ev.source.roomId);
+  if (gid) return handleGroup(ev, env, gid);
   const uid = ev.source && ev.source.userId;
   if (!uid || !ev.replyToken) return;
   const db = fs(env);
@@ -82,7 +84,7 @@ async function handle(ev, env) {
       const fix = await db.get('lineFix/' + uid).catch(() => null);
       if (fix && Date.now() - (+fix.at || 0) < 10 * 60 * 1000 && await searchForFix(env, db, ev, fix, t)) return;
     }
-    return order(env, db, ev, who, { text: t, quoted: msg.quotedMessageId || '' });
+    return order(env, db, ev, who, { text: t, quoted: msg.quotedMessageId || '', msgId: msg.id });
   }
   if (msg.type === 'audio' || msg.type === 'image') {
     const media = await lineContent(env, msg.id);
@@ -107,6 +109,166 @@ function helpText() {
   return { type: 'text', text: 'ส่งออเดอร์มาได้ 3 แบบ:\n• พิมพ์ เช่น เจ๊หนิง อายิ500 2 ลัง น้ำมะขามใหญ่ 1 ลัง\n• กดไมค์ส่งข้อความเสียง พูดแบบเดียวกัน\n• ถ่ายรูปใบสั่งที่เขียนมือ\nบอทจะส่งบิลกลับมาให้ตรวจ กด "ยืนยัน" จะได้ใบเสร็จพร้อมปุ่มพิมพ์\nผิดหลายอย่าง กด ✏️ แก้บิลนี้ ในบิลร่าง\nเมนูด้านล่าง "ออเดอร์วันนี้" = หน้ารวมงาน บอกว่าบิลไหน ①ต้องตรวจ ②รอพิมพ์ ③เสร็จแล้ว เรียงตามเวลาที่ส่งมา มาก่อนอยู่บน กด ⚡ ทำเครื่องหมายอันด่วน แตะบิลเพื่อแก้' };
 }
 
+/* ---------------- the shop's work group ----------------
+   The bot sits in the family LINE group and stays quiet: order slips and order texts become drafts in the app's ออเดอร์ list,
+   a photo of a printed bill marks that bill delivered (by the name written on it), chat is ignored.
+   It answers only "<ลูกค้า> ส่งยัง" and the pairing code. */
+const STATUS_Q = /(ส่ง|จัด|ไป|ได้|ออก)\s*(ของ)?\s*(แล้ว)?\s*(หรือ)?\s*(ยัง|รึยัง|ยังอ่ะ|ยังคะ|ยังครับ|ไหม|มั้ย)\s*[?？]*\s*$/;
+const ORDER_UNIT = new RegExp('\\d\\s*(' + [...UNITS.map(u => u.replace('.', '\\.')), 'หิ้ว', 'ลูก', 'โล', 'แพค', 'ล(?![ก-ฮ])'].join('|') + ')');
+function looksOrder(t) {
+  const ls = String(t || '').split('\n').map(x => x.trim()).filter(Boolean);
+  const num = ls.filter(l => /\d/.test(l));
+  if (num.length >= 2) return true;
+  return num.length === 1 && ORDER_UNIT.test(num[0]) && ls.length <= 4;
+}
+async function memberName(env, gid, uid, room) {
+  if (!uid) return '';
+  try { const p = await lineApi(env, 'GET', `/v2/bot/${room ? 'room' : 'group'}/${gid}/member/${uid}`); return p.displayName || ''; } catch { return ''; }
+}
+async function handleGroup(ev, env, gid) {
+  const db = fs(env);
+  const room = !ev.source.groupId;
+  if (ev.type === 'join') {
+    return reply(env, ev.replyToken, [{ type: 'text', text: 'สวัสดีครับ บอทลงบิลโชคชู\nให้คนในร้านเปิดแอป > ตั้งค่า > LINE กดขอรหัส แล้วพิมพ์ในกลุ่มนี้ว่า "เชื่อม" ตามด้วยรหัส เช่น เชื่อม 123456\nหลังจากนั้นบอทจะเงียบ ไม่ตอบในกลุ่ม ตั๋วที่ส่งมาจะไปขึ้นในแอปแท็บ ออเดอร์ เอง' }]);
+  }
+  if (ev.type === 'leave') {
+    const line = (await db.get('config/line')) || {};
+    const g = { ...(line.groups || {}) }; delete g[gid];
+    return db.patch('config/line', { groups: g }, ['groups']);
+  }
+  if (ev.type !== 'message') return;
+  const msg = ev.message;
+  const line = (await db.get('config/line')) || {};
+  if (msg.type === 'text') {
+    const m = msg.text.trim().match(/^(?:เชื่อม|link)\s*(\d{4,8})$/i);
+    if (m) {
+      if (!line.pairCode || String(line.pairCode) !== m[1] || (line.pairUntil && Date.now() > line.pairUntil)) return reply(env, ev.replyToken, [{ type: 'text', text: 'รหัสไม่ถูกหรือหมดอายุ ขอรหัสใหม่ในแอป (ตั้งค่า > LINE)' }]);
+      let name = 'กลุ่ม';
+      try { if (!room) { const s = await lineApi(env, 'GET', '/v2/bot/group/' + gid + '/summary'); name = s.groupName || name; } } catch {}
+      await db.patch('config/line', { groups: { ...(line.groups || {}), [gid]: { name, at: Date.now() } }, pairCode: '', pairUntil: 0 }, ['groups', 'pairCode', 'pairUntil']);
+      return reply(env, ev.replyToken, [{ type: 'text', text: `เชื่อมกลุ่ม "${name}" แล้วครับ\nต่อจากนี้บอทจะเงียบ:\n• ตั๋ว (ข้อความหรือรูป) → ขึ้นในแอป แท็บ ออเดอร์\n• ราคาตามมาทีหลัง → กด ตอบกลับ ที่ข้อความตั๋วนั้น แล้วพิมพ์ราคา\n• รูปบิลที่เขียนชื่อคนส่งแล้ว → แอปขึ้นว่า ส่งแล้ว โดย …\n• ถามได้ เช่น "เจ้ฝนส่งยัง"\n• ข้อความคุยกันทั่วไป บอทไม่สนใจ` }]);
+    }
+  }
+  if (!(line.groups || {})[gid]) return; // not paired: say nothing
+  const uid = ev.source.userId || '';
+  const key = 'g' + gid.slice(-10) + '_' + (uid || 'x').slice(-12);
+  const who = (await memberName(env, gid, uid, room)) || 'กลุ่ม';
+  const G = { gid, key };
+  if (msg.type === 'text') {
+    const t = msg.text.trim();
+    const cat = await db.get('config/catalog').catch(() => null);
+    if (STATUS_Q.test(t) && !looksOrder(t)) return statusReply(env, db, ev, t, cat);
+    if (/^(ออเดอร์(วันนี้)?|ยังไม่จ่าย|ค้างจ่าย|บิลวันนี้)$/.test(t)) return boardSummary(env, db, ev, /จ่าย/.test(t) ? 'un' : 'new');
+    const base = { text: t, quoted: msg.quotedMessageId || '', msgId: msg.id, group: G };
+    if (msg.quotedMessageId) {
+      const q = (await db.get('lineSrc/' + msg.quotedMessageId).catch(() => null)) || (await db.get('lineMsg/' + msg.quotedMessageId).catch(() => null));
+      if (q && q.draft) {
+        // a Reply to an order: numbers or a fix change that draft ("550 1060 1000", "รสดี 2 ลัง ไม่ใช่ 3"); a bare name sets its customer; "อย่าลืมนะ" is just chat
+        if (/\d/.test(t) || EDIT_WORDS.test(t)) return order(env, db, ev, who, base);
+        const f = cat ? findCust(t, cat.official, cat.alias) : { name: '' };
+        if (!t.includes('\n') && t.length <= 40 && (f.name || (CK_HON.test(custKey(t)) && custKey(t).length >= 3))) {
+          const d = await db.get('inbox/' + q.draft).catch(() => null);
+          if (d && d.status === 'draft') await db.patch('inbox/' + q.draft, { customer: f.name || cleanCust(t) }, ['customer']);
+        }
+        return;
+      }
+    }
+    if (looksOrder(t)) {
+      // the same items sent again with prices ("ซันไลต์เติม 3 550 ...") fill the prices of that recent draft instead of a new bill
+      const d = await samePricedDraft(db, t, gid).catch(() => null);
+      return order(env, db, ev, who, d ? { ...base, draftId: d } : base);
+    }
+    // a customer name on its own right after the sender's draft ("เจ้ใมห่")
+    if (!/\d/.test(t) && t.length <= 40 && !t.includes('\n')) {
+      const f = cat ? findCust(t, cat.official, cat.alias) : { name: '' };
+      if (f.name || (CK_HON.test(custKey(t)) && custKey(t).length >= 3)) {
+        const last = await db.get('lineLast/' + key).catch(() => null);
+        if (last && last.id && Date.now() - (+last.at || 0) < 15 * 60 * 1000) {
+          const d = await db.get('inbox/' + last.id).catch(() => null);
+          if (d && d.status === 'draft' && !d.customer) {
+            await db.patch('inbox/' + last.id, { customer: f.name || cleanCust(t) }, ['customer']);
+            await db.set('lineSrc/' + msg.id, { draft: last.id, at: Date.now() }).catch(() => {});
+          }
+        }
+      }
+    }
+    return; // chat
+  }
+  if (msg.type === 'image' || msg.type === 'audio') {
+    const media = await lineContent(env, msg.id);
+    return order(env, db, ev, who, { media, kind: msg.type, msgId: msg.id, group: G });
+  }
+}
+/* First line of a group photo's transcription: "ชนิด: ตั๋ว|บิลพิมพ์|ใบส่งของ|อื่นๆ". */
+function imageKind(text) {
+  const ls = String(text || '').split('\n');
+  const m = (ls[0] || '').match(/^\s*ชนิด\s*[:：]\s*(.+)$/);
+  if (!m) return { kind: ls.filter(l => /\d/.test(l)).length ? 'unknown' : 'other', text };
+  const k = m[1].trim(), rest = ls.slice(1).join('\n').trim();
+  if (/บิลพิมพ์/.test(k)) {
+    const get = n => ((rest.match(new RegExp(n + '\\s*[:：]\\s*([^\\n]*)')) || [])[1] || '').trim();
+    return { kind: 'printed', doc: get('เลขที่บิล').replace(/[^\d]/g, ''), customer: get('ลูกค้า'), by: get('คนส่ง'), total: +get('ยอด').replace(/[^\d.]/g, '') || 0 };
+  }
+  if (/ตั๋ว/.test(k)) return { kind: rest ? 'order' : 'other', text: rest };
+  return { kind: 'other' };
+}
+/* A photo of a printed bill after delivery: find the bill by its number (or customer + total) and mark it delivered. */
+async function markDelivered(env, db, k, input, who) {
+  const since = Date.now() - 7 * 864e5;
+  let cand = [];
+  if (k.doc) for (const d of [...new Set([String(+k.doc), k.doc])]) { if (!cand.length) cand = (await db.query('bills', 'doc', 'EQUAL', d).catch(() => [])).filter(b => (b.created || 0) >= since && !b.void); }
+  if (!cand.length && k.customer) {
+    const cat = await db.get('config/catalog').catch(() => null);
+    const name = (cat && findCust(k.customer, cat.official, cat.alias).name) || k.customer;
+    cand = (await db.query('bills', 'customer', 'EQUAL', name).catch(() => [])).filter(b => (b.created || 0) >= since && !b.deliveredAt && (!k.total || Math.abs((+b.total || 0) - k.total) < 1));
+  }
+  const b = cand.sort((x, y) => (y.created || 0) - (x.created || 0))[0];
+  if (!b) { console.log('delivered: no bill', JSON.stringify(k)); return null; }
+  const id = 'D' + Date.now().toString(36);
+  const small = input.media && input.media.body.byteLength < 700000;
+  if (input.media) await db.set('srcImg/' + id, { msgId: String(input.msgId || ''), type: input.media.type, b64: small ? b64(input.media.body) : '', at: Date.now() }).catch(() => {});
+  await db.patch('bills/' + b.id, { deliveredAt: Date.now(), deliveredBy: String(k.by || '').slice(0, 40), deliveredImg: id, deliveredPostedBy: who }, ['deliveredAt', 'deliveredBy', 'deliveredImg', 'deliveredPostedBy']);
+  return null;
+}
+/* Same item names as a recent group draft that still lacks prices, and this message carries prices: it is the price reply. */
+async function samePricedDraft(db, text, gid) {
+  const lines = String(text).split('\n').map(l => l.trim()).filter(l => /\d/.test(l));
+  const priced = lines.filter(l => (l.replace(/,/g, '').match(/\d+(?:\.\d+)?/g) || []).filter(n => +n >= 20).length >= 1 && (l.match(/\d+/g) || []).length >= 2);
+  if (!priced.length) return null;
+  const nm = s => norm(String(s).replace(/\d+(?:\.\d+)?/g, ' ').replace(new RegExp('(' + UNITS.map(u => u.replace('.', '\\.')).join('|') + '|หิ้ว|ลูก|โล|บาท|@)', 'g'), ' '));
+  const names = lines.map(nm).filter(x => x.length >= 2);
+  if (!names.length) return null;
+  const since = Date.now() - 3 * 3600e3;
+  const drafts = (await db.list('inbox')).filter(d => d.status === 'draft' && d.group === gid && (d.first || d.at || 0) >= since && (d.items || []).some(i => i.price === '' || i.price == null));
+  let best = null, bestScore = 0;
+  for (const d of drafts) {
+    const dn = (d.items || []).map(i => nm(i.raw || i.name)).filter(Boolean);
+    const hit = names.filter(n => dn.some(x => x.includes(n) || n.includes(x) || dice(x, n) >= 0.7)).length / names.length;
+    if (hit >= 0.6 && (hit > bestScore || (hit === bestScore && (d.first || 0) > (best.first || 0)))) { best = d; bestScore = hit; }
+  }
+  return best ? best.id : null;
+}
+/* "<ลูกค้า> ส่งยัง": today's (or the latest) bill for that customer and where it is. */
+async function statusReply(env, db, ev, t, cat) {
+  const q = t.replace(STATUS_Q, '').replace(/^(บิล|ตั๋ว|ของ)\s*/, '').trim();
+  if (custKey(q).length < 2) return null;
+  const f = cat ? findCust(q, cat.official, cat.alias) : { name: '' };
+  const name = f.name || cleanCust(q);
+  const since = Date.now() - 2 * 864e5;
+  const bills = (await db.query('bills', 'customer', 'EQUAL', name).catch(() => [])).filter(b => (b.created || 0) >= since && !b.void).sort((a, b) => (b.created || 0) - (a.created || 0));
+  const drafts = (await db.list('inbox').catch(() => [])).filter(d => d.status === 'draft' && sameCust(d.customer || '', name, cat) && d.customer);
+  const hm = x => { const d = new Date(+x + 7 * 3600e3); return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0'); };
+  let out;
+  if (bills.length) {
+    const b = bills[0];
+    out = `${name} บิล #${b.doc}: ` + (b.deliveredAt ? `ส่งแล้ว ${hm(b.deliveredAt)}${b.deliveredBy ? ' โดย ' + b.deliveredBy : ''}` : b.printedAt ? `พิมพ์แล้ว ${hm(b.printedAt)} ยังไม่มีรูปบิลส่งของ` : 'ลงบิลแล้ว ยังไม่ได้พิมพ์');
+    if (bills.length > 1) out += `\n(2 วันนี้มี ${bills.length} บิล)`;
+  } else if (drafts.length) out = `${name}: ได้รับตั๋วแล้ว ยังไม่ได้ลงบิล`;
+  else if (f.name || bills.length) out = `${name}: ยังไม่มีบิลใน 2 วันนี้`;
+  else return null; // not a customer we know: stay quiet
+  return reply(env, ev.replyToken, [{ type: 'text', text: out }]);
+}
+
 /* ---------------- reading an order ---------------- */
 /* พี่ต่าย's skewer orders: a line "7-5" means ไม้7 อ้วน 5 ลัง, and "6 -" with no number means none. */
 // "6 - 2", "- 8 - 2" (dash = same as above), "ไม้ 7 - 2", or a slip copied as "6 | 2 | ลัง": size N, M ลัง
@@ -129,7 +291,10 @@ function maiLines(text) {
   return out.map(x => typeof x === 'string' ? x : `ไม้${x.mai} อ้วน ${x.n} ลัง${price ? ' @' + price : ''}`).join('\n');
 }
 async function order(env, db, ev, who, input) {
-  const uid = ev.source.userId;
+  // in the work group the bot never talks: drafts go to the app's ออเดอร์ list
+  const G = input.group || null;
+  const uid = G ? G.key : ev.source.userId;
+  const say = msgs => G ? null : reply(env, ev.replyToken, msgs);
   const [cat, line] = await Promise.all([db.get('config/catalog'), db.get('config/line')]);
   const products = parseCatalog(cat && cat.list);
   const customers = (cat && cat.customers) || [];
@@ -140,8 +305,17 @@ async function order(env, db, ev, who, input) {
     input.vocab = products.map(p => [p.name, ...p.aliases].join(' / ')).join('\n');
     input.people = customers.slice(0, 300).join(', ');
     heard = text = (await transcribe(env, input)).trim();
+    if (G && input.kind === 'image') {
+      // group photos: only order slips become drafts; a photo of a printed bill marks it delivered; anything else is ignored
+      const k = imageKind(text);
+      if (k.kind === 'printed') return markDelivered(env, db, k, input, who);
+      if (k.kind === 'other') return null;
+      if (k.kind === 'unknown') input.unsure = 'ไม่แน่ใจว่ารูปนี้เป็นตั๋ว';
+      heard = text = k.text;
+    }
+    if (G && input.kind === 'audio' && !looksOrder(text)) return null; // a voice note that is just talk
     if (input.kind === 'image') { const w = warehouseOnly(text); heard = text = w.text; input.skipped = w.skipped; }
-    if (!text) return reply(env, ev.replyToken, [{ type: 'text', text: input.kind === 'image' ? 'อ่านตัวหนังสือในรูปไม่ออก ลองถ่ายใหม่ให้ชัด ตรง ไม่เอียง หรือพิมพ์/พูดมาแทนได้' : 'ฟังเสียงไม่ออก ลองพูดใหม่ใกล้ๆ ไมค์ หรือพิมพ์มาแทนได้' }]);
+    if (!text) return say([{ type: 'text', text: input.kind === 'image' ? 'อ่านตัวหนังสือในรูปไม่ออก ลองถ่ายใหม่ให้ชัด ตรง ไม่เอียง หรือพิมพ์/พูดมาแทนได้' : 'ฟังเสียงไม่ออก ลองพูดใหม่ใกล้ๆ ไมค์ หรือพิมพ์มาแทนได้' }]);
   }
   text = maiLines(text);
   // A typed or spoken message right after a draft may be a correction of that draft ("อายิ500ไม่ใช่1000").
@@ -149,11 +323,16 @@ async function order(env, db, ev, who, input) {
   // Replying (quote) to a draft's message always edits that draft, even when other orders came in after it.
   let quotedDraft = false;
   if (input.quoted) {
-    const q = await db.get('lineMsg/' + input.quoted).catch(() => null);
+    const q = (await db.get('lineMsg/' + input.quoted).catch(() => null)) || (await db.get('lineSrc/' + input.quoted).catch(() => null));
     const d = q && q.draft ? await db.get('inbox/' + q.draft).catch(() => null) : null;
     if (d && d.status === 'draft') { draft = d; draftId = q.draft; quotedDraft = true; }
   }
-  if (!draft && input.kind !== 'image') {
+  if (!draft && input.draftId) {
+    const d = await db.get('inbox/' + input.draftId).catch(() => null);
+    if (d && d.status === 'draft') { draft = d; draftId = input.draftId; quotedDraft = true; }
+  }
+  // in the group only a clear fix ("แก้" "ไม่ใช่" "เพิ่ม" ...) or a customer name sent right after goes onto the sender's last draft
+  if (!draft && input.kind !== 'image' && (!G || EDIT_WORDS.test(text) || input.nameOnly)) {
     const last = await db.get('lineLast/' + uid).catch(() => null);
     if (last && last.id && Date.now() - (+last.at || 0) < 60 * 60 * 1000) {
       const d = await db.get('inbox/' + last.id).catch(() => null);
@@ -168,9 +347,9 @@ async function order(env, db, ev, who, input) {
     if ((nc && !sameCust(nc, draft.customer, cat)) || (lines >= 2 && !EDIT_WORDS.test(text))) { draft = null; draftId = null; }
   }
   // "ลูกค้า เจ๊หนิง" while a draft is open sets the customer straight away, no AI
-  const cm = draft && input.kind !== 'image' && text.match(/^\s*(?:ชื่อ)?ลูกค้า\s*(?:คือ|ชื่อ)?\s*[:=]?\s*([^\n]{1,60})\s*$/);
+  const cm = !G && draft && input.kind !== 'image' && text.match(/^\s*(?:ชื่อ)?ลูกค้า\s*(?:คือ|ชื่อ)?\s*[:=]?\s*([^\n]{1,60})\s*$/);
   if (cm) return setCustomer(env, db, ev, 'cs', draftId, cm[1].trim());
-  if (draft && input.kind === undefined) {
+  if (!G && draft && input.kind === undefined) {
     const pairs = parseIsLines(text, draft.items);
     if (pairs) return nameItems(env, db, ev, who, pairs, draft, draftId, cat, products, line);
   }
@@ -202,7 +381,7 @@ async function order(env, db, ev, who, input) {
   await fillPrices(db, items, hab, draft).catch(e => console.log('prices', e));
   const short = s => (s.length > 200 ? s.slice(0, 200) + '…' : s);
   if (!items.length) {
-    return reply(env, ev.replyToken, [{ type: 'text', text: 'อ่านรายการไม่ออก' + (heard ? `\nอ่าน/ได้ยินว่า: ${short(heard)}` : '') + '\nลองพิมพ์หรือพูดใหม่ เช่น เจ๊หนิง อายิ500 2 ลัง' }]);
+    return say([{ type: 'text', text: 'อ่านรายการไม่ออก' + (heard ? `\nอ่าน/ได้ยินว่า: ${short(heard)}` : '') + '\nลองพิมพ์หรือพูดใหม่ เช่น เจ๊หนิง อายิ500 2 ลัง' }]);
   }
   const msgs = [];
   if (input.skipped && input.skipped.length) msgs.push({ type: 'text', text: `ลงเฉพาะบรรทัดที่มี ก (ของโกดัง) ${items.length} รายการ\nไม่ลง ${input.skipped.length} บรรทัด (ของหน้าร้าน): ${input.skipped.join(', ').slice(0, 400)}\nถ้าขาดบรรทัดไหน กด ✏️ แก้บิลนี้ เพิ่มได้` });
@@ -234,11 +413,26 @@ async function order(env, db, ev, who, input) {
   }
   if (input.kind === 'audio') bill.clip = id + '_v';
   else if (isEdit && draft.clip) bill.clip = draft.clip;
+  if (G) {
+    bill.group = G.gid;
+    // not sure it is an order, or most lines unknown: the app lists it under "ไม่แน่ใจ" (open = make the bill, ลบ = not a bill)
+    const unknown = items.filter(i => !i.pid).length;
+    const why = input.unsure || (unknown * 2 >= items.length ? `ไม่รู้จักสินค้า ${unknown} จาก ${items.length} รายการ` : '');
+    if (why && !(isEdit && draft && !draft.unsure)) bill.unsure = why;
+    if (isEdit && draft && draft.srcMsgs) bill.srcMsgs = draft.srcMsgs;
+  }
   await db.set('inbox/' + id, bill);
   await db.set('lineLast/' + uid, { id, at: Date.now() }).catch(() => {});
   // keep the voice (LINE m4a is small) to pair with the confirmed bill later
   if (input.kind === 'audio' && input.media && input.media.body.byteLength < 700000) {
     await db.set('voiceClips/' + bill.clip, { audio: b64(input.media.body), mime: input.media.type, heard, final: '', bill: id, at: Date.now(), from: 'line' }).catch(e => console.log('clip', e));
+  }
+  if (G) {
+    // a later Reply (quote) to the original message, or to an earlier one of the same bill, finds this draft
+    const ids = [...new Set([...(bill.srcMsgs || []), String(input.msgId || '')].filter(Boolean))].slice(-10);
+    for (const m of ids) await db.set('lineSrc/' + m, { draft: id, at: Date.now() }).catch(() => {});
+    if (ids.length) await db.patch('inbox/' + id, { srcMsgs: ids }, ['srcMsgs']).catch(() => {});
+    return null;
   }
   msgs.unshift(await billFlex(id, bill, (line && line.shop) || '', isEdit, env));
   const sent = await reply(env, ev.replyToken, msgs);
@@ -1320,8 +1514,18 @@ async function transcribe(env, input) {
     } catch (e) { console.log('typhoon failed, using Gemini', String(e && e.message || e)); }
   }
   const f = await geminiUpload(env, input.media);
+  const groupHead = input.group && input.kind === 'image' ? `รูปนี้ส่งมาในกลุ่ม LINE ของร้าน บรรทัดแรกสุดต้องตอบชนิดของรูปก่อนเสมอ อย่างใดอย่างหนึ่ง:
+"ชนิด: ตั๋ว" = รายการสินค้าที่ลูกค้าสั่ง (ใบสั่งลายมือ กระดาษจด ภาพแชทสั่งของ หรือรูปที่มีชื่อสินค้ากับจำนวน)
+"ชนิด: บิลพิมพ์" = บิลเงินสดที่ร้านโชคชูพิมพ์ออกมาแล้ว (กระดาษใบเสร็จยาว มีหัวร้านโชคชู Doc No ชื่อลูกค้า Grand total) มักมีลายมือปากกาเขียนเพิ่ม
+"ชนิด: ใบส่งของ" = บิลหรือใบส่งของจากบริษัทอื่นที่มาส่งของให้ร้าน
+"ชนิด: อื่นๆ" = รูปทั่วไปที่ไม่มีรายการสินค้า เช่น รูปโกดัง รูปสินค้า รูปคน
+ถ้าเป็น "บิลพิมพ์" ตอบแค่บรรทัดเหล่านี้: "ชนิด: บิลพิมพ์" / "เลขที่บิล: <ตัวเลข Doc No>" / "ลูกค้า: <ชื่อลูกค้าในบิล>" / "คนส่ง: <ชื่อที่เขียนด้วยปากกา มักอยู่ด้านบนคู่กับวันที่ เช่น 'พี่ไผ่ 19/12' ไม่ใช่ชื่อลูกค้า ไม่ใช่ชื่อสินค้า ถ้าไม่มีให้เว้นว่าง>" / "ยอด: <Grand total>"
+ถ้าเป็น "ใบส่งของ" หรือ "อื่นๆ" ตอบแค่บรรทัดชนิด
+ถ้าเป็น "ตั๋ว" ให้ตอบบรรทัดชนิดแล้วคัดลอกตามวิธีด้านล่าง
+
+` : '';
   const prompt = input.kind === 'image'
-    ? `นี่คือรูปออเดอร์ของร้านขายส่งของชำในไทย อาจเป็น (ก) ใบสั่งเขียนลายมือ (ข) บิลเงินสดที่พิมพ์ออกมา (ค) ภาพแชท LINE หรือ (ง) รูปที่มีตัวเลขพิมพ์แปะทับ ให้คัดลอกออกมาเป็นข้อความทีละบรรทัดตามจริง
+    ? groupHead + `นี่คือรูปออเดอร์ของร้านขายส่งของชำในไทย อาจเป็น (ก) ใบสั่งเขียนลายมือ (ข) บิลเงินสดที่พิมพ์ออกมา (ค) ภาพแชท LINE หรือ (ง) รูปที่มีตัวเลขพิมพ์แปะทับ ให้คัดลอกออกมาเป็นข้อความทีละบรรทัดตามจริง
 บรรทัดแรก: "ลูกค้า: ..." 
 - บิลที่พิมพ์: ใช้ค่าในช่อง "ชื่อลูกค้า" เท่านั้น (ลายมือปากกาด้านบนบิล เช่น ชื่อคนและวันที่ ไม่ใช่ลูกค้า ไม่ต้องคัดลอก)
 - ใบสั่งลายมือ: ชื่อบรรทัดบนสุด (ไม่เอาวันที่ เช่น 16/12) ถ้ามีตัวเลขเขียนอยู่กับชื่อลูกค้าด้านบน เช่น "8309" กับ "ซอยไก่" ให้รวมเป็นชื่อเดียว "8309 ซอยไก่" ห้ามตัดตัวเลขทิ้ง
