@@ -401,13 +401,13 @@ async function habits(db, text, customers, draft, byId, cat) {
     c = hits.sort((a, b) => norm(b).length - norm(a).length)[0];
   }
   if (!c) return null;
-  const [bills, pd] = await Promise.all([db.query('bills', 'customer', 'EQUAL', c, ['items', 'created']), db.get('prices/' + ckey(c)).catch(() => null)]);
+  const [bills, pd] = await Promise.all([db.query('bills', 'customer', 'EQUAL', c, ['items', 'created', 'void']), db.get('prices/' + ckey(c)).catch(() => null)]);
   const m = new Map();
   for (const t of (pd && Array.isArray(pd.top) ? pd.top : [])) {
     const p = t && t.p && byId.get(t.p); if (!p) continue;
     m.set(p.id, { p, n: +t.n || 1, units: new Map([[t.u || '', +t.n || 1]]), said: new Set() });
   }
-  for (const b of bills) for (const i of b.items || []) {
+  for (const b of bills) if (!b.void) for (const i of b.items || []) {
     const p = i.pid && byId.get(i.pid); if (!p) continue;
     const h = m.get(p.id) || { p, n: 0, units: new Map(), said: new Set() };
     h.n++; h.units.set(i.unit || '', (h.units.get(i.unit || '') || 0) + 1); if (i.raw) h.said.add(i.raw);
@@ -761,7 +761,7 @@ const gotAt = x => +(x.got || x.first || x.at || x.created || 0);
 const needsPrint = x => x.from === 'line' && !x.printedAt;
 async function boardData(env, db) {
   const t0 = dayStart();
-  const [inbox, unpaid, today] = await Promise.all([db.list('inbox'), db.query('bills', 'unpaid', 'EQUAL', true), db.query('bills', 'created', 'GREATER_THAN_OR_EQUAL', t0)]);
+  const [inbox, unpaid, today] = await Promise.all([db.list('inbox'), db.query('bills', 'unpaid', 'EQUAL', true), db.query('bills', 'created', 'GREATER_THAN_OR_EQUAL', t0)]).then(([a, u, t]) => [a, u, t.filter(x => !x.void)]);
   const drafts = inbox.filter(x => x.status === 'draft');
   const waiting = today.filter(needsPrint);
   // strictly the order they came in, first one on top (user); ⚡ urgent is only a mark

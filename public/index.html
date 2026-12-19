@@ -211,6 +211,10 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
 #dockNext{white-space:nowrap}
 @media(min-width:761px){nav .ic .nb{top:-10px;right:-12px}#itemsHead{scroll-margin-top:150px}}
 @media(min-width:1000px){#v-bill .side{position:sticky;top:150px;align-self:start;max-height:calc(100vh - 160px);overflow:auto}}
+.hb.void .who b,.hb.void .amt{text-decoration:line-through;color:var(--mute)}
+.badge.vd{background:#eee;color:#555}
+.h-void{color:#b4233c}
+.vdnote{margin:4px 0 0;color:#b4233c}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -400,6 +404,12 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
       <div class="acts"><button class="pri" id="linePair">สร้างรหัสเชื่อม LINE</button></div>
       <p id="lineCode"></p>
       <div class="bills" id="lineUsers" style="max-width:640px"></div>
+    </div>
+    <div>
+      <h2>สำรองข้อมูล</h2>
+      <p class="small">ดาวน์โหลดบิลทั้งหมด (ทุกบรรทัดสินค้า ราคา สถานะจ่ายเงิน/ยกเลิก) เป็นไฟล์เปิดด้วย Excel ได้ แนะนำให้กดเก็บไว้เดือนละครั้ง</p>
+      <div class="acts"><button class="pri" id="bkAll">ดาวน์โหลดบิลทั้งหมด (Excel)</button></div>
+      <p class="small" id="bkMsg"></p>
     </div>
     <div id="resetBox" hidden>
       <h2>เริ่มใหม่ (ล้างข้อมูลทดลอง)</h2>
