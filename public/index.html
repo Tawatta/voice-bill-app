@@ -67,6 +67,11 @@ body.docked main.wrap{padding-bottom:110px}body.docked .toast{bottom:90px}
 .grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:24px;align-items:start}
 @media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
 .box{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px}
+.qwarn{width:100%;text-align:left;font-weight:700;background:#fff4d6;border:1px solid #e8c25a;color:#7a5b00;border-radius:14px;padding:10px 12px;margin-bottom:10px}.qwarn.red{background:#fde2e2;border-color:#e59a9a;color:#a8281b}
+.qdot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#e74c3c;vertical-align:middle}
+.ubody{display:grid;gap:12px;max-width:640px}.urow{display:grid;gap:4px}.urow .ut{display:flex;justify-content:space-between;gap:8px;font-size:15px}.urow .ut b{font-weight:700}
+.ubar{height:12px;border-radius:999px;background:#eef1ef;overflow:hidden}.ubar i{display:block;height:100%;background:#27ae60;border-radius:999px}.ubar i.y{background:#f1c40f}.ubar i.r{background:#e74c3c}
+.utbl{width:100%;border-collapse:collapse;font-size:14px}.utbl td,.utbl th{padding:4px 6px;border-bottom:1px solid var(--line);text-align:right}.utbl td:first-child,.utbl th:first-child{text-align:left}
 .say{display:grid;grid-template-columns:auto minmax(0,1fr);gap:14px;align-items:start}
 #mic{width:96px;height:96px;border-radius:50%;background:var(--g);color:#fff;border:0;display:grid;place-items:center;padding:0}
 #mic svg{width:44px;height:44px}
@@ -257,6 +262,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
 </header>
 <main class="wrap">
   <section class="view on" id="v-bill">
+    <button type="button" class="qwarn" id="quotaWarn" data-go="use" hidden></button>
     <div class="bills inbox" id="inbox" hidden></div>
     <div class="grid">
       <div>
@@ -307,7 +313,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
     <h3 class="mh">ร้าน</h3>
     <div class="mlist"><button data-go="buy"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 11h11.2L21 8H7 M10 20a1 1 0 1 0 0-.01 M18 20a1 1 0 1 0 0-.01"/></svg></span><span class="mt"><b>ซื้อเข้า / กำไรขาดทุน</b><small>ถ่ายรูปบิลซื้อ ของเข้าสต็อก กำไรรายเดือน</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="prod"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4z M3 7v10l9 4 9-4V7 M12 11v10"/></svg></span><span class="mt"><b>สินค้า</b><small>รายการสินค้า ชื่อเรียก นำเข้าจาก Excel</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="stk"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6v3H9z M7 5H5v16h14V5h-2 M9 11h6 M9 15h6"/></svg></span><span class="mt"><b>สต็อก</b><small>ของเหลือ ของเข้า หลายหน่วย</small></span><span class="chev" aria-hidden="true">›</span></button></div>
     <h3 class="mh">ระบบ</h3>
-    <div class="mlist"><button data-go="set"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9 M17 6h3 M15 4v4 M4 12h3 M11 12h9 M9 10v4 M4 18h11 M19 18h1 M17 16v4"/></svg></span><span class="mt"><b>ตั้งค่า</b><small>หัว/ท้ายบิล ผู้ใช้ LINE ล้างข้อมูลทดลอง</small></span><span class="chev" aria-hidden="true">›</span></button><button data-act="easy"><span class="mi">👵</span><span class="mt"><b>โหมดง่าย</b><small>ปุ่มใหญ่ ไมค์ใหญ่ สำหรับแม่</small></span><span class="chev">›</span></button><button data-act="install" id="mInstall" hidden><span class="mi">📲</span><span class="mt"><b>ติดตั้งแอป</b><small>เพิ่มไอคอนบนหน้าจอ</small></span><span class="chev">›</span></button><button data-act="logout" id="mLogout"><span class="mi">↩</span><span class="mt"><b>ออกจากระบบ</b><small>เปลี่ยนผู้ใช้</small></span><span class="chev">›</span></button></div>
+    <div class="mlist"><button data-go="set"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9 M17 6h3 M15 4v4 M4 12h3 M11 12h9 M9 10v4 M4 18h11 M19 18h1 M17 16v4"/></svg></span><span class="mt"><b>ตั้งค่า</b><small>หัว/ท้ายบิล ผู้ใช้ LINE ล้างข้อมูลทดลอง</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="use"><span class="mi">📦</span><span class="mt"><b>พื้นที่และโควตาฟรี <span class="qdot" id="useDot" hidden></span></b><small>ใกล้เต็มหรือยัง · เก็บรูปและบิลเก่าลงเครื่อง</small></span><span class="chev" aria-hidden="true">›</span></button><button data-act="easy"><span class="mi">👵</span><span class="mt"><b>โหมดง่าย</b><small>ปุ่มใหญ่ ไมค์ใหญ่ สำหรับแม่</small></span><span class="chev">›</span></button><button data-act="install" id="mInstall" hidden><span class="mi">📲</span><span class="mt"><b>ติดตั้งแอป</b><small>เพิ่มไอคอนบนหน้าจอ</small></span><span class="chev">›</span></button><button data-act="logout" id="mLogout"><span class="mi">↩</span><span class="mt"><b>ออกจากระบบ</b><small>เปลี่ยนผู้ใช้</small></span><span class="chev">›</span></button></div>
   </section>
   <section class="view" id="v-prod">
     <button class="backbtn" data-go="more">‹ เมนู</button>
@@ -411,6 +417,34 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
     <div id="stkList"></div>
   </section>
 
+  <section class="view" id="v-use">
+    <button class="backbtn" data-go="more">‹ เมนู</button>
+    <h2 style="margin-top:0">พื้นที่และโควตาฟรี</h2>
+    <p class="small">ระบบนี้ใช้บริการฟรีทั้งหมด แต่ละอย่างมีเพดานต่อวัน ถ้าเกินจะหยุดทำงานชั่วคราวจนถึง <b>15:00 น.</b> (เวลาที่ตัวเลขรีเซ็ต) แถบจะเป็นสีเหลืองเมื่อใช้ไป 70% และแดงเมื่อ 90% แอปจะขึ้นเตือนที่หน้าลงบิลด้วย</p>
+    <div class="acts"><button id="uRefresh">🔄 ดูตัวเลขล่าสุด</button></div>
+    <div id="uBody" class="ubody"><p class="small">กำลังโหลด…</p></div>
+
+    <h2>เก็บรูปไว้บนคลาวด์กี่วัน</h2>
+    <div class="box" style="display:grid;gap:10px;max-width:640px">
+      <p class="small" style="margin:0">รูปตั๋ว/รูปบิลที่ส่งของแล้ว และเสียงสั่งของ กินพื้นที่มากที่สุด รูปที่เก่ากว่านี้จะถูกลบจากคลาวด์เอง (บิลและตัวเลขทั้งหมดอยู่ครบ ไม่ถูกลบ) ก่อนลบ 3 วันแอปจะเตือนให้กดเก็บลงเครื่องก่อน</p>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label for="uDays" style="margin:0">เก็บรูปบนคลาวด์</label>
+        <select id="uDays" style="max-width:160px"><option value="7">7 วัน</option><option value="14">14 วัน</option><option value="30">30 วัน</option><option value="45">45 วัน</option><option value="60">60 วัน</option><option value="90">90 วัน</option></select></div>
+      <p class="small" id="uDaysInfo" style="margin:0"></p>
+    </div>
+
+    <h2>เก็บข้อมูลเก่าลงเครื่อง</h2>
+    <div class="box" style="display:grid;gap:10px;max-width:640px">
+      <p class="small" style="margin:0">บันทึกบิล (ไฟล์เปิดด้วย Excel) รูป และเสียง ของช่วงวันที่เลือก ลงคอมหรือมือถือเครื่องนี้ บนคอม (Chrome/Edge) จะให้เลือกโฟลเดอร์ แล้วสร้างโฟลเดอร์ย่อยให้เอง บนมือถือจะได้ไฟล์ .zip ไฟล์เดียว (ช่วงยาวมากอาจหนักเครื่อง แนะนำทีละเดือน)</p>
+      <div class="pform" style="grid-template-columns:1fr 1fr"><div><label for="aFrom">ตั้งแต่วันที่</label><input type="date" id="aFrom"></div><div><label for="aTo">ถึงวันที่</label><input type="date" id="aTo"></div></div>
+      <div><label class="chk"><input type="checkbox" id="aBills" checked> บิล (Excel)</label> <label class="chk"><input type="checkbox" id="aImgs" checked> รูป</label> <label class="chk"><input type="checkbox" id="aClips" checked> เสียง</label></div>
+      <div class="acts"><button class="pri" id="aGo">💾 บันทึกลงเครื่อง</button></div>
+      <p class="small" id="aMsg" style="margin:0"></p>
+      <div id="aDelBox" hidden><button id="aDel" style="background:#c0392b;color:#fff;border-color:#c0392b"></button><p class="small" style="margin:6px 0 0">ลบเฉพาะรูปและเสียงที่เพิ่งบันทึกลงเครื่องสำเร็จ บิลยังอยู่บนคลาวด์ครบ</p></div>
+    </div>
+
+    <h2>ดูตัวเลขจริงจากผู้ให้บริการ</h2>
+    <p class="small">ตัวเลขในหน้านี้แอปนับเอง (ใกล้เคียงแต่ไม่ตรง 100%) ดูของจริงได้ที่ <a href="https://console.firebase.google.com/project/chokchu-bill/usage" target="_blank" rel="noopener">Firebase (ฐานข้อมูล)</a> และ <a href="https://aistudio.google.com/rate-limit?project=chokchu-bill" target="_blank" rel="noopener">AI Studio (Gemini)</a></p>
+  </section>
   <section class="view" id="v-set">
     <button class="backbtn" data-go="more">‹ เมนู</button>
     <h2 style="margin-top:0">หัวบิลและท้ายบิล</h2>
