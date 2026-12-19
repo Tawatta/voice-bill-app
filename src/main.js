@@ -283,7 +283,9 @@ const ckey=c=>'c'+hkey(c);const ikey=i=>i.pid?('p'+String(i.pid).replace(/[^A-Za
 function lastFor(it){const c=$('#cust').value.trim();if(!c||!it.name)return null;const d=prices[ckey(c)];return d&&d.items?d.items[ikey(it)]||null:null}
 async function savePrices(b){
   if(!b.customer)return;const k=ckey(b.customer);const old=prices[k]||{items:{}};const its={...(old.items||{})};let ch=false;
-  const lp={};for(const i of b.items){if(i.price===''||!(+i.qty)||!(+i.price>0))continue;const v={u:+i.price/(+i.qty),unit:i.unit,name:i.name,at:b.date};its[ikey(i)]=v;its[ikey(i)+'~'+(i.unit||'')]=v;ch=true;if(i.pid){lp[ukey(i.pid,i.unit)]={u:r2(v.u),at:b.date};lastP[ukey(i.pid,i.unit)]=lp[ukey(i.pid,i.unit)]}}
+  // an edited bill counts as the price in use now (its own date if it is newer); an older bill never replaces a newer price
+  const at=Math.max(+b.date||0,Date.now());
+  const lp={};const put=(k,v)=>{if(!its[k]||(+its[k].at||0)<=v.at)its[k]=v};for(const i of b.items){if(i.price===''||!(+i.qty)||!(+i.price>0))continue;const v={u:+i.price/(+i.qty),unit:i.unit,name:i.name,at};put(ikey(i),v);put(ikey(i)+'~'+(i.unit||''),v);ch=true;if(i.pid){const k=ukey(i.pid,i.unit);if(!lastP[k]||(+lastP[k].at||0)<=at){lp[k]={u:r2(v.u),at};lastP[k]=lp[k]}}}
   if(Object.keys(lp).length&&store.saveLastPrices)store.saveLastPrices(lp).catch(()=>{});
   const doc={...old,customer:b.customer,items:its,at:Date.now(),lastAt:Math.max(+old.lastAt||0,+b.date||0)};prices[k]=doc;refreshCust();
   if(!ch&&old.customer)return;
