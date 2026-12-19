@@ -2,6 +2,7 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
+<meta name="app-version" content="shop-v59">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ลงบิลด้วยเสียง</title>
 <meta name="theme-color" content="#00a86b">
@@ -37,7 +38,7 @@ nav button[aria-current=page]{background:#fff;color:#00563a;border-color:#fff}
 #status{font-size:13px;opacity:.9;width:100%}
 main.wrap{padding-top:20px;padding-bottom:60px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}.chips:empty{display:none}.chips button{min-height:40px;padding:6px 12px;border-radius:999px;font-weight:500;font-size:15px}.chips .lbl{font-size:13px;color:var(--mute);width:100%}
-#repeatBox[hidden],#topBox[hidden]{display:none}
+#repeatBox[hidden],#topBox[hidden],#rcPlan[hidden],#rcMediaRow[hidden]{display:none}
 .custhint:empty{display:none}.custhint{margin-top:6px;font-size:.9em}.custhint .lbl{display:block;margin-bottom:4px}
 .note.odd{color:#9a5b00;background:#fff1e0;border-radius:6px;padding:2px 6px;font-size:.85em;font-weight:600}
 .note.auto{color:#8a6d00;background:#fff8e1;border-radius:6px;padding:2px 6px;font-size:.85em}
@@ -483,11 +484,36 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
       </ol>
       <p class="small">ถ้าบิลออกมาตัวเล็กหรือขอบไม่พอดี ให้ตั้งขนาดกระดาษของเครื่องพิมพ์เป็น 80 มม. ในหน้าตั้งค่าเครื่องพิมพ์ (Printing preferences)</p>
     </div>
-    <div>
-      <h2>สำรองข้อมูล</h2>
-      <p class="small">ดาวน์โหลดบิลทั้งหมด (ทุกบรรทัดสินค้า ราคา สถานะจ่ายเงิน/ยกเลิก) เป็นไฟล์เปิดด้วย Excel ได้ แนะนำให้กดเก็บไว้เดือนละครั้ง</p>
-      <div class="acts"><button class="pri" id="bkAll">ดาวน์โหลดบิลทั้งหมด (Excel)</button></div>
+    <div id="fullBox">
+      <h2>สำรองข้อมูลทั้งหมด</h2>
+      <div class="box" style="display:grid;gap:10px;max-width:640px">
+        <p class="small" style="margin:0">เก็บ<b>ทุกอย่าง</b>ของร้านไว้ในไฟล์เดียว (.zip): บิล ออเดอร์จาก LINE สินค้าและชื่อเรียกที่สอนไว้ ลูกค้าและราคาครั้งก่อน สต็อก ซื้อเข้า ผู้ใช้ หัว/ท้ายบิล<br>ในไฟล์มีคู่มืออธิบายข้อมูลทุกส่วน ถ้าวันหนึ่งแอปหายหรืออยากทำแอปใหม่ ส่งไฟล์นี้ให้ Claude ก็อ่านเข้าใจและทำกลับมาได้ · แนะนำกดเดือนละครั้ง เก็บไว้ในคอมและ Google Drive</p>
+        <label class="chk"><input type="checkbox" id="fbMedia" checked> รวมรูปตั๋ว รูปบิลซื้อเข้า และเสียงด้วย (ไฟล์ใหญ่ขึ้น)</label>
+        <div class="acts" style="margin:0"><button class="pri" id="fbGo">📦 สำรองทั้งหมด</button></div>
+        <p class="small" id="fbMsg" style="margin:0"></p>
+        <p class="small" id="fbLast" style="margin:0;color:#667"></p>
+      </div>
+      <p class="small" style="margin-top:12px">หรือดาวน์โหลดเฉพาะบิลทั้งหมด (ทุกบรรทัดสินค้า ราคา สถานะจ่ายเงิน/ยกเลิก) เป็นไฟล์เปิดด้วย Excel</p>
+      <div class="acts"><button id="bkAll">ดาวน์โหลดบิลทั้งหมด (Excel)</button></div>
       <p class="small" id="bkMsg"></p>
+    </div>
+    <div id="restoreBox" hidden>
+      <h2>กู้คืนจากไฟล์สำรอง</h2>
+      <div class="box" style="display:grid;gap:10px;max-width:640px;border:1px solid #f0d9a8">
+        <p class="small" style="margin:0">เอาข้อมูลจากไฟล์ "สำรองทั้งหมด" (.zip ไม่ต้องแตกไฟล์) กลับเข้าแอป ข้อมูลที่มีในไฟล์จะทับของเดิมที่เป็นรายการเดียวกัน ส่วนของที่ทำหลังวันสำรอง (ไม่มีในไฟล์) <b>ยังอยู่ ไม่ถูกลบ</b> เลขบิลไม่ถอยหลัง<br>ถ้าข้อมูลเยอะ แอปจะหยุดก่อนเกินโควตาฟรีของวัน แล้ววันถัดไปเลือกไฟล์เดิมกดอีกครั้ง จะทำต่อจากที่ค้าง</p>
+        <div class="acts" style="margin:0"><button id="rcPick">📂 เลือกไฟล์สำรอง</button><input type="file" id="rcFile" accept=".zip,.json,application/zip,application/json" hidden></div>
+        <div id="rcPlan" hidden style="display:grid;gap:8px">
+          <div id="rcSum" class="small"></div>
+          <details><summary class="small">ตัวเลือกเพิ่ม (ปกติไม่ต้องใช้)</summary>
+          <label class="chk" id="rcMediaRow"><input type="checkbox" id="rcMedia" checked> กู้รูปและเสียงด้วย</label>
+          <label class="chk"><input type="checkbox" id="rcMembers"> กู้รายชื่อผู้ใช้ด้วย (คนที่เอาออกไปแล้วจะกลับมาเข้าได้)</label>
+          <label class="chk"><input type="checkbox" id="rcUsage"> กู้ตัวนับโควตาด้วย</label></details>
+          <label class="chk"><input type="checkbox" id="rcFirst" checked> สำรองข้อมูลตอนนี้เก็บไว้ก่อน (แนะนำ)</label>
+          <div><label for="rcWord">พิมพ์คำว่า <b>กู้คืน</b> เพื่อยืนยัน</label><input id="rcWord" autocomplete="off" style="max-width:200px"></div>
+          <div><button id="rcGo" style="background:#b9770e;color:#fff;border-color:#b9770e" disabled>กู้คืนข้อมูล</button></div>
+        </div>
+        <p class="small" id="rcMsg" style="margin:0"></p>
+      </div>
     </div>
     <div id="resetBox" hidden>
       <h2>เริ่มใหม่ (ล้างข้อมูลทดลอง)</h2>

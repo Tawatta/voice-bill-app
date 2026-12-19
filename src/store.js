@@ -6,6 +6,7 @@ import {
   collection, doc, setDoc as setDoc0, deleteDoc as deleteDoc0, onSnapshot, query, where, orderBy, limit, getDocs as getDocs0, getDoc as getDoc0,
   runTransaction as runTransaction0, writeBatch as writeBatch0, updateDoc as updateDoc0, deleteField, getDocsFromCache, increment,
   getCountFromServer, getAggregateFromServer, count, sum, startAfter, connectFirestoreEmulator,
+  getDocsFromServer, documentId, Timestamp, GeoPoint, Bytes, DocumentReference,
 } from 'firebase/firestore';
 import { firebaseConfig, LOGIN_DOMAIN } from './config.js';
 
@@ -26,6 +27,17 @@ const runTransaction = (db, fn) => { U.r++; U.w++; return runTransaction0(db, fn
 const writeBatch = db => {
   const b = writeBatch0(db);
   return { set: (...a) => { U.w++; return b.set(...a); }, update: (...a) => { U.w++; return b.update(...a); }, delete: (...a) => { U.d++; return b.delete(...a); }, commit: () => b.commit() };
+};
+/* Full backup: Firestore values that JSON can't hold are written as small tagged objects and turned back on restore.
+   The app itself only stores numbers (ms since 1970), strings, booleans, arrays and maps, so these are rare. */
+export const encVal = v => {
+  if (v == null || typeof v !== 'object') return v;
+  if (Array.isArray(v)) return v.map(encVal);
+  if (v instanceof Timestamp) return { $ts: v.toMillis() };
+  if (v instanceof GeoPoint) return { $geo: [v.latitude, v.longitude] };
+  if (v instanceof Bytes) return { $bytes: v.toBase64() };
+  if (v instanceof DocumentReference) return { $ref: v.path };
+  const o = {}; for (const k of Object.keys(v)) o[k] = encVal(v[k]); return o;
 };
 export function quotaDay(t = Date.now()) { return new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }); }
 
@@ -86,6 +98,26 @@ function localStore() {
     async savePurchaseImg(id, img) { const o = LS.get('purchaseImg', {}); o[id] = img; LS.set('purchaseImg', o); },
     async getPurchaseImg(id) { return LS.get('purchaseImg', {})[id] || null; },
     async removeStockIn(id) { const a = LS.get('stockIn', []).filter(x => x.id !== id); LS.set('stockIn', a); (subs.stock || []).forEach(f => f(LS.get('stock', {}), a)); },
+    // full backup in demo mode: this browser's saved data in the same shape as the cloud collections
+    async dumpCollection(c, opt = {}) {
+      const arr = k => LS.get(k, []).map(({ id, ...d }) => ({ id: String(id), data: d }));
+      const obj = k => Object.entries(LS.get(k, {}) || {}).map(([id, d]) => ({ id, data: typeof d === 'object' ? d : { img: d } }));
+      const m = { bills: () => arr('bills'), products: () => arr('products'), purchases: () => arr('purchases'), stockIn: () => arr('stockIn'),
+        prices: () => obj('prices'), stock: () => obj('stock'), purchaseImg: () => obj('purchaseImg'),
+        config: () => [['settings', all('settings')], ['custAlias', LS.get('custAlias', null)], ['lastPrices', LS.get('lastPrices', null)]].filter(x => x[1]).map(([id, data]) => ({ id, data })) };
+      const out = m[c] ? m[c]() : [];
+      if (opt.each) { await opt.each(out); return []; }
+      return out;
+    },
+    async restoreDocs(c, docs) {
+      const put = (k, isObj) => { if (isObj) { const o = LS.get(k, {}) || {}; for (const x of docs) o[x.id] = k === 'purchaseImg' ? x.data.img : x.data; LS.set(k, o); } else { const ids = new Set(docs.map(x => x.id)); LS.set(k, LS.get(k, []).filter(x => !ids.has(String(x.id))).concat(docs.map(x => ({ ...x.data, id: x.id })))); } };
+      if (['bills', 'products', 'purchases', 'stockIn'].includes(c)) put(c, false);
+      else if (['prices', 'stock', 'purchaseImg'].includes(c)) put(c, true);
+      else if (c === 'config') for (const x of docs) if (['settings', 'custAlias', 'lastPrices'].includes(x.id)) LS.set(x.id, x.data);
+      return docs.length;
+    },
+    async raiseCounter() {},
+    async bumpSync() {},
     async nextDocNo(suggest) { const s = all('settings') || {}; const n = Math.max(+s.nextDoc || 1, +suggest || 0); LS.set('settings', { ...s, nextDoc: n + 1 }); return n; },
   };
 }
@@ -320,6 +352,56 @@ function firebaseStore() {
       }
       return n;
     },
+    /* ---- full backup / restore (ตั้งค่า > สำรองทั้งหมด). Reads straight from the server so an offline device can't make a half backup. ---- */
+    async dumpCollection(c, opt = {}) {
+      const n = opt.n || 400, out = [];
+      let after = null;
+      for (;;) {
+        const parts = [collection(db, c), orderBy(documentId())];
+        if (after) parts.push(startAfter(after));
+        parts.push(limit(n));
+        const s = await getDocsFromServer(query(...parts)); U.r += Math.max(1, s.size);
+        const page = s.docs.map(d => ({ id: d.id, data: encVal(d.data()) }));
+        if (opt.each) await opt.each(page); else out.push(...page);
+        opt.onPage && opt.onPage(page.length);
+        if (s.size < n) break;
+        after = s.docs[s.docs.length - 1];
+      }
+      return out;
+    },
+    // write documents back (same id = replaced by the file's version; nothing else is deleted). Batches stay small enough for photos.
+    async restoreDocs(c, docs) {
+      const dec = v => {
+        if (v == null || typeof v !== 'object') return v;
+        if (Array.isArray(v)) return v.map(dec);
+        const k = Object.keys(v);
+        if (k.length === 1) {
+          if (k[0] === '$ts') return Timestamp.fromMillis(+v.$ts);
+          if (k[0] === '$geo') return new GeoPoint(+v.$geo[0], +v.$geo[1]);
+          if (k[0] === '$bytes') return Bytes.fromBase64String(v.$bytes);
+          if (k[0] === '$ref') return doc(db, v.$ref);
+        }
+        const o = {}; for (const x of k) o[x] = dec(v[x]); return o;
+      };
+      let i = 0;
+      while (i < docs.length) {
+        const b = writeBatch(db); let size = 0, k = 0;
+        while (i < docs.length && k < 400 && (k === 0 || size < 3e6)) {
+          const x = docs[i++]; k++;
+          size += JSON.stringify(x.data).length;
+          if (c === 'config') b.set(doc(db, c, x.id), dec(x.data || {}), { merge: true }); // settings docs: keep keys added after the backup (new LINE links etc.)
+          else b.set(doc(db, c, x.id), dec(x.data || {}));
+        }
+        await b.commit();
+      }
+      return docs.length;
+    },
+    // the bill number never goes backwards (bills made after the backup keep their numbers)
+    async raiseCounter(n) {
+      const ref = doc(db, 'config', 'counter');
+      await runTransaction(db, async t => { const s = await t.get(ref); const cur = s.exists() ? +s.data().next || 1 : 1; if (+n > cur) t.set(ref, { next: +n }); });
+    },
+    bumpSync: bumpEpoch,
     /* ---- LINE bot ---- */
     onInbox(cb) { watch(query(collection(db, 'inbox'), where('status', 'in', ['new', 'draft'])), s => cb(s.docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => (a.okAt || a.first || a.at || 0) - (b.okAt || b.first || b.at || 0)))); },
     deleteInbox(id) { return deleteDoc(doc(db, 'inbox', id)); },

@@ -1,5 +1,6 @@
 import { store, cloud } from './store.js';
 import { initAI, aiReady, readOrder, startRecording } from './ai.js';
+import { initBackup } from './backup.js';
 
 const UNITS=['ลัง','แพ็ค','โหล','กระสอบ','ห่อ','มัด','ถุง','ขวด','แกลลอน','ปี๊บ','กล่อง','ซอง','แผง','ถัง','กก.','โล','ลูก','หิ้ว','พับ','กระป๋อง','กระปุก','ม้วน','แผ่น','ถาด','ใบ','หลอด','ก้อน','ชุด','พวง','ชิ้น'];
 const UNIT_ALIAS={'แพค':'แพ็ค','แพ็ก':'แพ็ค','แพก':'แพ็ค','แพ๊ค':'แพ็ค','pack':'แพ็ค','แกลอน':'แกลลอน','แกลลอน':'แกลลอน','กิโลฯ':'โล','ปิ๊บ':'ปี๊บ','ปี๊ป':'ปี๊บ','กิโล':'กก.','กิโลกรัม':'กก.','กก':'กก.','ลูก':'ลูก'};
@@ -1169,7 +1170,9 @@ async function runPL(){const m=$('#plMon').value||curMon();$('#plMon').value=m;c
 $('#plMon').addEventListener('change',runPL);
 /* ---------- reset test data (owner only; backup file first) ---------- */
 const OWNER_UID='0ih9Gp5pqPdz1uKCPAFHueytriA3';
-function showReset(){const u=store.user&&store.user();$('#resetBox').hidden=!(!cloud||(store.myUid&&store.myUid()===OWNER_UID)||(u&&u.name&&u.name!=='linebot'))}
+const canReset=()=>{const u=store.user&&store.user();return !cloud||(store.myUid&&store.myUid()===OWNER_UID)||!!(u&&u.name&&u.name!=='linebot')};
+let BK=null;
+function showReset(){$('#resetBox').hidden=!canReset();if(!BK)BK=initBackup({$,toast,esc,fmtN,fmtMB,billRows,csvCell,canRestore:canReset,version:'web '+(document.querySelector('meta[name=app-version]')?.content||'')});BK.showBox()}
 $('#rsWord').addEventListener('input',()=>{$('#rsGo').disabled=$('#rsWord').value.trim()!=='ลบ'});
 $('#rsGo').onclick=async()=>{if($('#rsWord').value.trim()!=='ลบ')return;
   const opt={prices:$('#rsPrices').checked,clips:$('#rsClips').checked,stock:$('#rsStock').checked},msg=$('#rsMsg');$('#rsGo').disabled=true;
