@@ -206,6 +206,11 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
 /* bill preview is paper: always white with black text, also in dark mode (iPhone) */
 .paper.paper{background:#fff;color:#111;color-scheme:light;border-color:#ddd}
 .paper.paper *{border-color:#111}
+/* v49: jump to the bill lines, next-order button, nav badge on PC */
+#itemsHead{scroll-margin-top:70px}
+#dockNext{white-space:nowrap}
+@media(min-width:761px){nav .ic .nb{top:-10px;right:-12px}#itemsHead{scroll-margin-top:150px}}
+@media(min-width:1000px){#v-bill .side{position:sticky;top:150px;align-self:start;max-height:calc(100vh - 160px);overflow:auto}}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -254,7 +259,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
           <button id="clearTxt">ล้างข้อความ</button>
         </div>
         <div id="topBox" hidden><h3 class="sm" id="topLbl">แตะเพิ่มเร็ว (ขายบ่อย)</h3><div class="chips" id="topChips"></div></div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><h2>รายการในบิล</h2><label class="chk ok"><input type="checkbox" id="paid"> รับเงินแล้ว</label></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><h2 id="itemsHead">รายการในบิล</h2><label class="chk ok"><input type="checkbox" id="paid"> รับเงินแล้ว</label></div>
         <div class="acts" id="lastBox" style="display:none;margin:0 0 10px"><button id="useLast">ใช้ราคาครั้งก่อนของลูกค้านี้</button></div>
         <details class="srcbox" id="srcBox" open hidden><summary><span id="srcHead">📷 ต้นฉบับ</span><span><span id="srcTog">ซ่อน ▴</span> <button type="button" id="srcX" aria-label="ปิดต้นฉบับ">✕</button></span></summary><div id="srcBody"></div></details>
         <div class="items" id="items"></div>
@@ -266,6 +271,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
           <button class="blk" id="print">พิมพ์บิล</button>
           <button id="copy">คัดลอกเป็นข้อความ</button>
           <button id="newBill">บิลใหม่</button>
+          <button class="pri" id="nextOrd" hidden>ถัดไป ›</button>
         </div>
         <p class="hint" style="text-align:center" id="printHint">กด "พิมพ์บิล" แล้วเลือกเครื่องพิมพ์ใบเสร็จ</p>
       </div>
@@ -411,7 +417,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
   </section>
 </main>
 <div id="net" hidden>⚠ ไม่มีอินเทอร์เน็ต · ลงบิลต่อได้ บิลจะส่งขึ้นเองเมื่อเน็ตกลับมา</div>
-<div id="dock" hidden><div id="dockInfo"></div><button id="dockNew" hidden>บิลใหม่</button><button class="blk" id="dockPrint">พิมพ์บิล</button></div>
+<div id="dock" hidden><div id="dockInfo"></div><button id="dockNew" hidden>บิลใหม่</button><button class="pri" id="dockNext" hidden>ถัดไป ›</button><button class="blk" id="dockPrint">พิมพ์บิล</button></div>
 
 <div class="dlg" id="bulkDlg"><div class="box">
   <h2 style="margin-top:0">วางรายการสินค้า</h2>
