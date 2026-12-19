@@ -22,7 +22,7 @@ async function saveProduct(p){
   await store.saveProduct({...p,aliases:p.aliases||[]}).catch(fail('บันทึกสินค้าไม่สำเร็จ'))}
 async function deleteProduct(id){products=products.filter(p=>p.id!==id);renderProducts();refreshDatalist();await store.deleteProduct(id).catch(fail('ลบไม่สำเร็จ'))}
 async function saveSettings(){await store.saveSettings({...settings}).catch(fail('บันทึกตั้งค่าไม่สำเร็จ'))}
-function saveBill(b){const i=bills.findIndex(x=>x.id===b.id);if(i<0)bills.unshift(b);else bills[i]=b;renderBills();payPut(b);
+function saveBill(b){const i=bills.findIndex(x=>x.id===b.id);if(i<0)bills.unshift(b);else bills[i]=b;renderBills();payPut(b);setTimeout(renderOrd);
   // with the offline cache the write is queued and syncs later, so printing never waits on it
   store.saveBill(b).catch(fail('บันทึกบิลไม่สำเร็จ'));saveVoiceClip(b)}
 /* Keep the voice with the bill as it was finally saved: later these pairs can teach a speech model the shop's words. */
@@ -804,7 +804,7 @@ $('#sSave').onclick=async()=>{Object.assign(settings,{title:$('#sTitle').value,s
 /* ---------- nav ---------- */
 const SEC=['hist','prod','stk','set','more'];
 function show(v){setTimeout(renderDock);document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));document.querySelectorAll('nav button').forEach(x=>{if(x.dataset.v===v||(x.dataset.v==='more'&&SEC.includes(v)))x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});window.scrollTo(0,0)}
-function go(v){show(v);if(v==='sum'){runDash();runSum()}if(v==='stk'){fillStockNames();refreshSold()}if(v==='pay')loadPay();if(v==='more')renderMore()}
+function go(v){show(v);if(v==='sum'){runDash();runSum()}if(v==='stk'){fillStockNames();refreshSold()}if(v==='pay')loadPay();if(v==='ord')renderOrd();if(v==='more')renderMore()}
 function renderMore(){$('#mWho').textContent=($('#whoName').textContent||'').replace(/^ผู้ใช้:\s*/,'')||'ร้านโชคชู';$('#mStatus').textContent=$('#status').textContent;$('#mInstall').hidden=$('#install').hidden;$('#mLogout').hidden=$('#logout').hidden;
   $('#v-more [data-act=easy] small').textContent=document.body.classList.contains('easy')?'เปิดอยู่ · แตะเพื่อปิด':'ปุ่มใหญ่ ไมค์ใหญ่ สำหรับแม่'}
 document.querySelector('nav').addEventListener('click',e=>{const v=e.target.closest('[data-v]')?.dataset.v;if(v)go(v)});
@@ -837,7 +837,7 @@ function startData(){
   store.onPrices(o=>{prices=o||{};refreshCust();quick();syncCatalog();if(items.length)renderItems()});
   if(store.onLastPrices)store.onLastPrices(o=>{lastP=o||{}});
   if(store.onStock)store.onStock((s,ins)=>{const newBase=Object.keys(s).some(k=>!stockCfg[k]||stockCfg[k].baseAt!==s[k].baseAt);stockCfg=s||{};stockIns=ins||[];if(newBase&&$('#v-stk').classList.contains('on'))refreshSold();else setTimeout(renderStock)});
-  let drafted=false;store.onRecentBills(list=>{bills=list;renderBills();quick();if(!drafted){drafted=true;restoreDraft()}});setTimeout(loadRecent,1500);
+  let drafted=false;store.onRecentBills(list=>{bills=list;renderBills();setTimeout(renderOrd);quick();if(!drafted){drafted=true;restoreDraft()}});setTimeout(loadRecent,1500);
   if(store.onMembers){$('#userBox').hidden=false;store.onMembers(list=>{members=list;renderMembers()})}
   openInboxFromLink();
   if(store.onInbox){$('#lineBox').hidden=false;store.onInbox(list=>{inbox=list;renderInbox()});store.onLine(o=>{lineCfg=o||{};renderLine()})}
@@ -858,14 +858,34 @@ async function openInboxFromLink(){const id=new URLSearchParams(location.search)
   if(!store.getInbox){toast('เปิดบิลจาก LINE ได้เมื่อเข้าสู่ระบบแล้ว');return}
   try{const b=await store.getInbox(id);if(!b){toast('ไม่พบบิลร่างนี้แล้ว (อาจยืนยันหรือยกเลิกไปแล้ว)',5000);return}openInbox(b);toast('เปิดบิลร่างจาก LINE แล้ว แก้ได้เลย ▾ เลือกสินค้า แล้วกดพิมพ์บิล',5000)}catch(e){console.error(e);toast('เปิดบิลจาก LINE ไม่ได้ ('+(e.code||'')+')',5000)}}
 function renderInbox(){const box=$('#inbox');box.hidden=!inbox.length;
-  box.innerHTML=`<h2>บิลร่างจาก LINE ยังไม่ยืนยัน (${inbox.length})</h2><p class="small" style="margin:0 0 6px">กดเปิด ตรวจ แล้วพิมพ์บิลในแอปได้เลย หรือกดยืนยันใน LINE ก็ได้ (ยืนยันแล้วจะไปอยู่ในประวัติ)</p>`+inbox.map(b=>`<div class="b" data-id="${esc(b.id)}"><div><b>${esc(b.customer||'(ไม่มีชื่อลูกค้า)')}</b> <span class="small">${b.items.length} รายการ · ส่งโดย ${esc(b.okBy||b.by||'')} · ${new Date(b.okAt||b.first||b.at).toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit'})}</span></div><div><button class="pri ib-open">เปิด</button> <button class="ib-del">ลบ</button></div></div>`).join('')}
-$('#inbox').addEventListener('click',async e=>{const row=e.target.closest('.b');if(!row)return;const b=inbox.find(x=>x.id===row.dataset.id);if(!b)return;
-  if(e.target.classList.contains('ib-del')){if(!e.target.dataset.sure){e.target.dataset.sure=1;e.target.textContent='ยืนยันลบ';return}store.deleteInbox(b.id).catch(()=>toast('ลบไม่สำเร็จ'));return}
-  if(e.target.classList.contains('ib-open')){
-    if(items.length&&!editingBill&&fromInbox!==b.id&&!e.target.dataset.sure){e.target.dataset.sure=1;e.target.textContent='มีบิลค้างอยู่ กดอีกครั้งเพื่อแทนที่';return}
-    items=b.items.map(i=>({id:uid(),raw:i.raw||i.name,pid:i.pid||null,name:i.name,qty:i.qty,unit:i.unit||'ลัง',price:i.price===undefined?'':i.price,each:+i.each>0?+i.each:'',sure:i.pid?.9:0}));
-    editingBill=null;fromInbox=b.id;setSource(inboxSource(b));$('#cust').value=b.customer||'';$('#docno').value=settings.nextDoc;$('#cust').dispatchEvent(new Event('change'));renderItems();
-    toast('เปิดบิลจาก LINE แล้ว ตรวจแล้วกดพิมพ์บิล',3500);$('#items').scrollIntoView({behavior:'smooth'})}});
+  box.innerHTML=inbox.length?`<button type="button" class="golink" data-go2="ord">📋 บิลร่างจาก LINE รอตรวจ ${inbox.length} ใบ · ดูรายชื่อ ›</button>`:'';renderOrd()}
+$('#inbox').addEventListener('click',e=>{if(e.target.closest('[data-go2]'))go('ord')});
+/* Load a LINE draft into the bill editor (printing deletes the draft and saves the bill). */
+function openDraft(b){if(items.length&&!editingBill&&fromInbox!==b.id&&!confirm('มีบิลที่ยังไม่พิมพ์ค้างอยู่ เปิดบิลนี้แทน?'))return;openInbox(b);toast('เปิดบิลจาก LINE แล้ว ตรวจแล้วกดพิมพ์บิล',3500)}
+function openBill(b){editingBill=b;fromInbox=null;justPrinted=false;setSource(null);$('#paid').checked=!b.unpaid;$('#cust').value=b.customer||'';$('#docno').value=b.doc||'';items=(b.items||[]).map(i=>({...i,id:uid(),raw:i.raw||i.name,sure:1}));renderItems();show('bill')}
+/* ออเดอร์: today's orders as one list of names, like the LINE board. ต้องทำ = LINE drafts to check + LINE bills not printed yet. */
+let ORD={mode:'todo'};
+function ordRows(){const t0=dayKey(Date.now());
+  const drafts=inbox.map(b=>({k:'d',b,at:b.okAt||b.first||b.at||0,st:'chk'}));
+  const today=bills.filter(b=>(b.created||b.date)>=t0).map(b=>({k:'b',b,at:b.got||b.created||b.date,st:b.from==='line'&&!b.printedAt?'prn':'ok'}));
+  return {drafts,today}}
+function renderOrd(){const n=$('#ordN');const {drafts,today}=ordRows();const todo=drafts.length+today.filter(x=>x.st==='prn').length;
+  if(n){n.hidden=!todo;n.textContent=todo}
+  if(!$('#v-ord').classList.contains('on'))return;
+  const q=norm($('#ordQ').value);
+  let rows=ORD.mode==='todo'?[...drafts,...today.filter(x=>x.st==='prn')]:ORD.mode==='done'?today.filter(x=>x.st==='ok'):[...drafts,...today];
+  if(q)rows=rows.filter(x=>norm(x.b.customer).includes(q));
+  rows.sort((a,b)=>ORD.mode==='todo'?((b.b.urgent?1:0)-(a.b.urgent?1:0))||(a.at-b.at):(b.at-a.at));
+  const lbl={chk:'ต้องตรวจ',prn:'รอพิมพ์',ok:'พิมพ์แล้ว'};
+  const tot=rows.reduce((a,x)=>a+billTotal(x.b),0);
+  $('#ordList').innerHTML=(rows.length?`<p class="small" style="margin:0 0 6px">${rows.length} บิล${tot?` · ${esc(money(tot))} บาท`:''}${ORD.mode==='todo'?' · เรียงอันที่มาก่อนไว้บน แตะเพื่อเปิด':''}</p>`:'')+(rows.length?rows.map(x=>{const b=x.b;const its=b.items||[];const tm=new Date(x.at||Date.now()).toTimeString().slice(0,5);
+    return `<div class="orow" data-k="${x.k}" data-id="${esc(b.id)}" role="button" tabindex="0"><div class="who"><b>${b.urgent?'⚡ ':''}${esc(b.customer||'(ไม่มีชื่อลูกค้า)')}</b><span class="st ${x.st}">${lbl[x.st]}</span>${x.k==='b'&&b.unpaid?'<span class="st un">ยังไม่จ่าย</span>':''}${b.from==='line'||x.k==='d'?'<span class="st src">LINE</span>':''}<span>${x.k==='b'?'#'+esc(b.doc)+' · ':''}${tm} น. · ${its.length} รายการ${x.k==='d'&&(b.okBy||b.by)?' · ส่งโดย '+esc(b.okBy||b.by):''}</span><span class="pit">${esc(payItems(b))}</span></div><em>${billTotal(b)?esc(money(billTotal(b))):'<span class="small">ไม่มีราคา</span>'}</em></div>`}).join('')
+    :`<p class="empty">${ORD.mode==='todo'?'ไม่มีงานค้าง 🎉':'ยังไม่มีบิลวันนี้'}</p>`)}
+$('#ordTabs').addEventListener('click',e=>{const b=e.target.closest('[data-o]');if(!b)return;ORD.mode=b.dataset.o;$('#ordTabs').querySelectorAll('[data-o]').forEach(x=>x.setAttribute('aria-selected',x===b?'true':'false'));renderOrd()});
+$('#ordQ').addEventListener('input',renderOrd);
+$('#ordList').addEventListener('click',e=>{const r=e.target.closest('.orow');if(!r)return;
+  if(r.dataset.k==='d'){const b=inbox.find(x=>x.id===r.dataset.id);if(b)openDraft(b)}else{const b=bills.find(x=>x.id===r.dataset.id);if(b)openBill(b)}});
+$('#ordList').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.closest('.orow'))e.target.click()});
 function renderLine(){const u=lineCfg.users||{};const ids=Object.keys(u);
   const live=lineCfg.pairCode&&lineCfg.pairUntil>Date.now();
   $('#lineCode').innerHTML=live?`ส่งข้อความนี้ในแชท LINE ของบอท: <b style="font-size:22px">เชื่อม ${esc(lineCfg.pairCode)}</b> <span class="small">(ใช้ได้ 15 นาที)</span>`:'';
