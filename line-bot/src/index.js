@@ -82,7 +82,7 @@ async function handle(ev, env) {
       const fix = await db.get('lineFix/' + uid).catch(() => null);
       if (fix && Date.now() - (+fix.at || 0) < 10 * 60 * 1000 && await searchForFix(env, db, ev, fix, t)) return;
     }
-    return order(env, db, ev, who, { text: t });
+    return order(env, db, ev, who, { text: t, quoted: msg.quotedMessageId || '' });
   }
   if (msg.type === 'audio' || msg.type === 'image') {
     const media = await lineContent(env, msg.id);
@@ -132,7 +132,14 @@ async function order(env, db, ev, who, input) {
   text = maiLines(text);
   // A typed or spoken message right after a draft may be a correction of that draft ("อายิ500ไม่ใช่1000").
   let draft = null, draftId = null;
-  if (input.kind !== 'image') {
+  // Replying (quote) to a draft's message always edits that draft, even when other orders came in after it.
+  let quotedDraft = false;
+  if (input.quoted) {
+    const q = await db.get('lineMsg/' + input.quoted).catch(() => null);
+    const d = q && q.draft ? await db.get('inbox/' + q.draft).catch(() => null) : null;
+    if (d && d.status === 'draft') { draft = d; draftId = q.draft; quotedDraft = true; }
+  }
+  if (!draft && input.kind !== 'image') {
     const last = await db.get('lineLast/' + uid).catch(() => null);
     if (last && last.id && Date.now() - (+last.at || 0) < 60 * 60 * 1000) {
       const d = await db.get('inbox/' + last.id).catch(() => null);
@@ -140,7 +147,12 @@ async function order(env, db, ev, who, input) {
     }
   }
   // An order naming a different customer is a new bill, never a correction of the open draft (เจ๊แก้วกาแฟ must not join เจ้ฝน's draft).
-  if (draft && input.kind !== 'image') { const nc = orderCust(text, cat); if (nc && !sameCust(nc, draft.customer, cat)) { draft = null; draftId = null; } }
+  // A full order (2+ lines with numbers) is a new bill too unless it says it is a fix ("แก้" "ไม่ใช่" "เพิ่ม" ...), so many orders sent at once stay apart.
+  if (draft && !quotedDraft && input.kind !== 'image') {
+    const nc = orderCust(text, cat);
+    const lines = String(text).split('\n').filter(l => /\d/.test(l)).length;
+    if ((nc && !sameCust(nc, draft.customer, cat)) || (lines >= 2 && !EDIT_WORDS.test(text))) { draft = null; draftId = null; }
+  }
   // "ลูกค้า เจ๊หนิง" while a draft is open sets the customer straight away, no AI
   const cm = draft && input.kind !== 'image' && text.match(/^\s*(?:ชื่อ)?ลูกค้า\s*(?:คือ|ชื่อ)?\s*[:=]?\s*([^\n]{1,60})\s*$/);
   if (cm) return setCustomer(env, db, ev, 'cs', draftId, cm[1].trim());
@@ -189,7 +201,7 @@ async function order(env, db, ev, who, input) {
   let guess = String(r.customer || '').trim();
   // only a name that is really in the message (photo text included); never one picked from old customers
   if (guess && !(isEdit && draft && guess === draft.customer) && !mentioned(guess, text)) guess = '';
-  const said = (isEdit && String(r.rename || '').trim()) || guess || (isEdit ? draft.customer || '' : '');
+  const said = cleanCust((isEdit && String(r.rename || '').trim()) || guess || (isEdit ? draft.customer || '' : ''));
   // the shop's name for this customer ("เจ๊ฝน" -> "เจ้ฝนลูกชิ้น") when exactly one fits
   const customer = (said && findCust(said, cat && cat.official, cat && cat.alias).name) || said;
   const bill = { customer, items, by: who, uid, from: 'line', status: 'draft', heard: input.kind === 'audio' ? short(heard) : '', at: Date.now(),
@@ -214,7 +226,11 @@ async function order(env, db, ev, who, input) {
     await db.set('voiceClips/' + bill.clip, { audio: b64(input.media.body), mime: input.media.type, heard, final: '', bill: id, at: Date.now(), from: 'line' }).catch(e => console.log('clip', e));
   }
   msgs.unshift(await billFlex(id, bill, (line && line.shop) || '', isEdit, env));
-  return reply(env, ev.replyToken, msgs);
+  const sent = await reply(env, ev.replyToken, msgs);
+  // remember which LINE message shows this draft, so a reply quoting it edits this one
+  const mid = sent && sent.sentMessages && sent.sentMessages[0] && sent.sentMessages[0].id;
+  if (mid) await db.set('lineMsg/' + mid, { draft: id, at: Date.now() }).catch(() => {});
+  return sent;
 }
 
 // "รสดีหมู105บ" must not become "รสดีหมู63บ.": if both name a size and no number matches, it is not this product.
@@ -387,7 +403,11 @@ async function habits(db, text, customers, draft, byId, cat) {
 }
 /* One customer, many names: "เจ๊ฝน" = "เจ้ฝนลูกชิ้น", "331" = "ร้าน331". Tone marks and spaces don't count, เจ๊/เจ้/เจ are the same.
    Returns {name, list}: name set when exactly one known customer fits (or a taught nickname), list = the candidates. */
-const CK_HON = /^(เจ|เฮีย|ป้า|พี่|น้า|ลุง|อา|ยาย|ตา|ร้าน|คุณ|น้อง|ครู)/;
+// keys have no tone marks (custKey), so the honorifics are written without them: ป้า=ปา พี่=พี น้อง=นอง ร้าน=ราน
+const CK_HON = /^(เจ|เฮีย|ปา|พี|นา|ลุง|อา|ยาย|ตา|ราน|คุณ|นอง|ครู)/;
+const EDIT_WORDS = /(^|\n)\s*(แก้|เพิ่ม|ลบ|เอาออก|ไม่เอา|เปลี่ยน)|ไม่ใช่|ผิด/; // a fix, not a new order ("โกดังเพิ่ม" in an order does not count)
+/* "น้องครีมมาเอาที่โกดัง" -> "น้องครีม": how the goods go out is not part of the name. */
+function cleanCust(s) { return String(s || '').replace(/\s*(?:มา)?(?:เอา|รับ)(?:ของ)?\s*(?:ที่|เอง)?\s*(?:โกดัง|หน้าร้าน|ร้าน|เอง)?\s*$/, '').replace(/\s*(?:ค่ะ|คะ|ครับ|นะ|จ้า)\s*$/, '').trim() || String(s || '').trim(); }
 function custKey(s) { return String(s || '').toLowerCase().replace(/[\s.\-_,()'"]/g, '').replace(/[่-๋็์]/g, ''); }
 function findCust(q, official, alias) {
   const k = custKey(q); if (k.length < 2) return { name: '', list: [] };
@@ -435,6 +455,10 @@ async function fillPrices(db, items, hab, draft) {
     const known = a && +a.u > 0 && Date.now() - (+a.at || 0) < 180 * 864e5 ? +a.u : g && +g.u > 0 ? +g.u : 0;
     const e = +i.each > 0 ? +i.each : +i.price / (+i.qty || 1);
     delete i.warn;
+    // "แป้งว่าว 20 295": 295 is the usual price per ลัง, not the line total
+    if (known && !(+i.each > 0) && (+i.qty || 1) > 1 && +i.price >= known * 0.8 && +i.price <= known * 1.25) {
+      i.each = +i.price; i.price = Math.round(i.each * (+i.qty || 1) * 100) / 100; continue;
+    }
     if (known && e > 0 && (e < known * 0.6 || e > known * 1.7)) i.warn = Math.round(known * 100) / 100;
   }
 }
@@ -456,7 +480,8 @@ async function rememberPrices(db, b) {
 function orderCust(text, cat) {
   const ls = String(text || '').split('\n').map(x => x.trim()).filter(Boolean);
   if (ls.length < 2) return '';
-  for (const [l, rest] of [[ls[ls.length - 1], ls.slice(0, -1)], [ls[0], ls.slice(1)]]) {
+  for (const [l0, rest] of [[ls[ls.length - 1], ls.slice(0, -1)], [ls[0], ls.slice(1)]]) {
+    const l = cleanCust(l0);
     if (!rest.some(x => /\d/.test(x)) || /\d\s*(ลัง|แพ็ค|แพค|ห่อ|มัด|ลูก|โล|กล่อง|ขวด|หิ้ว|โหล|กระสอบ|ถุง|แผง|ถัง|ปี๊บ)/.test(l) || /^(เพิ่ม|ลบ|เอาออก|ไม่เอา|แก้|เปลี่ยน|ราคา)/.test(l)) continue;
     const f = cat ? findCust(l, cat.official, cat.alias) : { name: '' };
     if (f.name) return f.name;
@@ -916,7 +941,7 @@ async function billFlex(id, b, shop, edited, env) {
           { type: 'separator', margin: 'md' },
           { type: 'text', text: `[Total Unit ${units}]`, size: 'sm' },
           ...(unknown ? [{ type: 'text', text: `สีแดง = ไม่แน่ใจว่าเป็นสินค้าไหน หรือไม่มีขนาดนี้ในรายการ ${unknown} รายการ แตะที่รายการเพื่อเลือกสินค้าที่ถูก`, size: 'xs', color: '#C0392B', wrap: true }] : []),
-          { type: 'text', text: 'แก้หลายอย่าง กดปุ่ม ✏️ แก้บิลนี้ | ผิดตัวเดียว แตะที่รายการนั้น หรือพิมพ์/พูดแก้ เช่น "อายิ500 ไม่ใช่ 1000" "เพิ่มน้ำปลา 2 ลัง"\nบิลค้างทั้งหมด ดูที่เมนู 📋 ออเดอร์วันนี้', size: 'xs', color: '#888888', wrap: true, margin: 'md' },
+          { type: 'text', text: 'แก้หลายอย่าง กดปุ่ม ✏️ แก้บิลนี้ | ผิดตัวเดียว แตะที่รายการนั้น หรือกดค้างที่บิลนี้ > ตอบกลับ แล้วพิมพ์แก้ เช่น "อายิ500 ไม่ใช่ 1000" "เพิ่มน้ำปลา 2 ลัง"\nส่งออเดอร์ใหม่มาได้เลยหลายบิลพร้อมกัน แต่ละข้อความเป็นบิลใหม่\nบิลค้างทั้งหมด ดูที่เมนู 📋 ออเดอร์วันนี้', size: 'xs', color: '#888888', wrap: true, margin: 'md' },
           ...(ek && env.ORIGIN ? [{ type: 'button', style: 'primary', color: '#0B7A55', height: 'sm', margin: 'md', action: { type: 'uri', label: '✏️ แก้บิลนี้ (จำนวน/สินค้า/ราคา)', uri: env.ORIGIN + '/e/' + id + '?k=' + ek } }] : []),
           ...(b.heard ? [{ type: 'text', text: 'ได้ยินว่า: ' + b.heard, size: 'xs', color: '#888888', wrap: true }] : []),
         ],
@@ -1106,6 +1131,8 @@ async function readOnly(env, db, input) {
   const items = fixItems(items0, text, null, false);
   let customer = String(r.customer || '').trim();
   if (customer && !mentioned(customer, text)) customer = '';
+  customer = cleanCust(customer);
+  if (customer && cat) customer = findCust(customer, cat.official, cat.alias).name || customer;
   return { customer, items, heard };
 }
 
@@ -1269,7 +1296,7 @@ ${input.text}
 >>>
 
 ตอบเป็น JSON:
-- customer: ชื่อลูกค้า (ตอบเสมอ ถ้าไม่มีจริงๆ ให้เป็นค่าว่าง "") ถ้ามี "ลูกค้า:" / "ชื่อลูกค้า" ให้ใช้ค่านั้น ไม่งั้นคำที่อยู่ก่อนรายการสินค้าแรกคือชื่อลูกค้าทั้งหมด มักขึ้นต้นด้วยคำเรียก เช่น เจ๊ เฮีย ป้า พี่ น้า ลุง อา ยาย ตา ร้าน คุณ และมักมีคำต่อท้ายบอกว่าขายอะไรหรืออยู่ที่ไหน ให้รวมไว้ในชื่อด้วย เช่น "เฮียเล็กหอมกระเทียม" "พี่แจ็คโรงหมี่" "เจ๊หนิงตลาดใหม่" คำต่อท้ายพวกนี้ไม่ใช่สินค้าแม้จะคล้ายชื่อสินค้า (รายการสินค้าจริงมักมีจำนวนตามหลัง) ชื่อลูกค้าอาจอยู่บรรทัดสุดท้ายก็ได้ (บรรทัดที่ไม่มีจำนวนหรือราคา เช่น "ข้าวหมูแดงในดอกไม้") ต้องเป็นชื่อที่เขียนอยู่ในข้อความเท่านั้น ห้ามเอาชื่อจากลูกค้าที่เคยมีมาเดาเอง ถ้าไม่มีให้เป็น "" ชื่อเล่นแปลกๆ เช่น "ผีหลอก" หรือตัวเลขล้วน เช่น "331" ก็เป็นชื่อลูกค้าได้ "สั่ง<ชื่อ>" เช่น "สั่งวินวิน" คือร้านที่ไปสั่งของมา ไม่ใช่ลูกค้า ถ้าตรงหรือใกล้เคียงกับลูกค้าที่เคยมีให้ใช้ตัวสะกดแบบเดิม แต่ห้ามตัดคำหรือตัวเลขที่เขียนไว้ออก ตัวเลขที่อยู่กับชื่อเป็นส่วนของชื่อลูกค้า เช่น "8309 ซอยไก่" "331"
+- customer: ชื่อลูกค้า (ตอบเสมอ ถ้าไม่มีจริงๆ ให้เป็นค่าว่าง "") ถ้ามี "ลูกค้า:" / "ชื่อลูกค้า" ให้ใช้ค่านั้น ไม่งั้นคำที่อยู่ก่อนรายการสินค้าแรกคือชื่อลูกค้าทั้งหมด มักขึ้นต้นด้วยคำเรียก เช่น เจ๊ เฮีย ป้า พี่ น้า ลุง อา ยาย ตา ร้าน คุณ และมักมีคำต่อท้ายบอกว่าขายอะไรหรืออยู่ที่ไหน ให้รวมไว้ในชื่อด้วย เช่น "เฮียเล็กหอมกระเทียม" "พี่แจ็คโรงหมี่" "เจ๊หนิงตลาดใหม่" คำต่อท้ายพวกนี้ไม่ใช่สินค้าแม้จะคล้ายชื่อสินค้า (รายการสินค้าจริงมักมีจำนวนตามหลัง) ชื่อลูกค้าอาจอยู่บรรทัดสุดท้ายก็ได้ (บรรทัดที่ไม่มีจำนวนหรือราคา เช่น "ข้าวหมูแดงในดอกไม้") ต้องเป็นชื่อที่เขียนอยู่ในข้อความเท่านั้น ห้ามเอาชื่อจากลูกค้าที่เคยมีมาเดาเอง ถ้าไม่มีให้เป็น "" ชื่อเล่นแปลกๆ เช่น "ผีหลอก" หรือตัวเลขล้วน เช่น "331" ก็เป็นชื่อลูกค้าได้ "สั่ง<ชื่อ>" เช่น "สั่งวินวิน" คือร้านที่ไปสั่งของมา ไม่ใช่ลูกค้า ถ้าตรงหรือใกล้เคียงกับลูกค้าที่เคยมีให้ใช้ตัวสะกดแบบเดิม แต่ห้ามตัดคำหรือตัวเลขที่เขียนไว้ออก ตัวเลขที่อยู่กับชื่อเป็นส่วนของชื่อลูกค้า เช่น "8309 ซอยไก่" "331" คำบอกวิธีรับของท้ายชื่อ เช่น "มาเอาโกดัง" "มาเอาที่โกดัง" "มารับเอง" ไม่ใช่ส่วนของชื่อ (เช่น "น้องครีมมาเอาที่โกดัง" ลูกค้าคือ "น้องครีม")
 - items: เฉพาะสินค้าที่สั่ง (ไม่เอาชื่อร้าน ที่อยู่ ยอดรวมท้ายบิล) แต่ละรายการมี
   said (เฉพาะชื่อสินค้าที่เขียน ไม่รวมจำนวน หน่วย ราคา เช่น "ช้อนไก่คู่สีขาวสามหิ้ว380" → said "ช้อนไก่คู่สีขาว" qty 3 unit "หิ้ว" each 380), id (id สินค้าที่ตรงที่สุดจากรายการ ถ้าไม่มั่นใจให้เป็น ""), qty (จำนวน), unit (หน่วย ถ้าไม่ได้บอกให้เป็น ""),
   each (ราคาต่อหน่วย เช่น "@800" "ลังละ 800" หรือตัวเลขเดี่ยวๆ ท้ายบรรทัดที่ไม่ได้บอกว่าเป็นยอดรวม ถ้าไม่มีให้เป็น 0),
