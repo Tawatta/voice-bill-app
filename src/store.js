@@ -187,7 +187,7 @@ function firebaseStore() {
     },
     onCounter(cb) { watch(doc(db, 'config', 'counter'), s => cb(s.exists() ? +s.data().next || 1 : null)); },
     /* ---- LINE bot ---- */
-    onInbox(cb) { watch(query(collection(db, 'inbox'), where('status', '==', 'new')), s => cb(s.docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => (a.okAt || 0) - (b.okAt || 0)))); },
+    onInbox(cb) { watch(query(collection(db, 'inbox'), where('status', 'in', ['new', 'draft'])), s => cb(s.docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => (a.okAt || a.first || a.at || 0) - (b.okAt || b.first || b.at || 0)))); },
     deleteInbox(id) { return deleteDoc(doc(db, 'inbox', id)); },
     async getInbox(id) { const d = await getDoc(doc(db, 'inbox', id)); return d.exists() ? { ...d.data(), id: d.id } : null; },
     onLine(cb) { watch(doc(db, 'config', 'line'), s => cb(s.exists() ? s.data() : {})); },
