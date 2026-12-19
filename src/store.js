@@ -48,6 +48,9 @@ function localStore() {
     async saveStock(pid, d) { const o = LS.get('stock', {}); if (d) o[pid] = d; else delete o[pid]; LS.set('stock', o); (subs.stock || []).forEach(f => f(o, LS.get('stockIn', []))); },
     async addStockIn(r) { const a = LS.get('stockIn', []); a.push(r); LS.set('stockIn', a); (subs.stock || []).forEach(f => f(LS.get('stock', {}), a)); },
     async savePrice(k, d) { const o = all('prices'); o[k] = d; LS.set('prices', o); emit('prices', o); },
+    async savePriceDocs(list) { const o = all('prices'); for (const [k, d] of list) o[k] = d; LS.set('prices', o); emit('prices', o); },
+    onLastPrices(cb) { (subs.lastP = subs.lastP || []).push(cb); cb(LS.get('lastPrices', {})); },
+    async saveLastPrices(m) { const o = { ...LS.get('lastPrices', {}), ...m }; LS.set('lastPrices', o); (subs.lastP || []).forEach(f => f(o)); },
     async backupData() { const o = {}; for (const k of ['bills', 'prices', 'stock', 'stockIn', 'settings']) o[k] = LS.get(k, null); return o; },
     async resetData(opt = {}) {
       LS.set('bills', []); if (opt.stock) { LS.set('stock', {}); LS.set('stockIn', []); }
@@ -124,6 +127,16 @@ function firebaseStore() {
     addStockIn(r) { const { id, ...rest } = r; return setDoc(doc(db, 'stockIn', id), rest); },
     onPrices(cb) { watch(collection(db, 'prices'), s => { const o = {}; s.docs.forEach(d => { o[d.id] = d.data(); }); cb(o); }); },
     savePrice(k, d) { return setDoc(doc(db, 'prices', k), d); },
+    async savePriceDocs(list, onProgress) {
+      for (let i = 0; i < list.length; i += 100) {
+        const b = writeBatch(db);
+        list.slice(i, i + 100).forEach(([k, d]) => b.set(doc(db, 'prices', k), d));
+        await b.commit(); onProgress && onProgress(Math.min(list.length, i + 100));
+      }
+    },
+    // Shop-wide latest price per product+unit ("123|ลัง": {u, at}) in one document, merged so devices don't overwrite each other.
+    onLastPrices(cb) { watch(doc(db, 'config', 'lastPrices'), s => cb(s.exists() ? s.data() : {})); },
+    saveLastPrices(m) { return setDoc(doc(db, 'config', 'lastPrices'), m, { merge: true }); },
     // Unique bill numbers across all devices; falls back to the suggestion when offline.
     async nextDocNo(suggest) {
       const ref = doc(db, 'config', 'counter');

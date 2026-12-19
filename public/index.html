@@ -38,6 +38,9 @@ nav button[aria-current=page]{background:#fff;color:#00563a;border-color:#fff}
 main.wrap{padding-top:20px;padding-bottom:60px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}.chips:empty{display:none}.chips button{min-height:40px;padding:6px 12px;border-radius:999px;font-weight:500;font-size:15px}.chips .lbl{font-size:13px;color:var(--mute);width:100%}
 #repeatBox[hidden],#topBox[hidden]{display:none}
+.note.auto{color:#8a6d00;background:#fff8e1;border-radius:6px;padding:2px 6px;font-size:.85em}
+.kb{display:grid;gap:4px;border:1px solid var(--line,#e3e3e3);border-radius:12px;padding:10px 12px;margin:0 0 12px;background:#f7fbff}.kb .acts{margin:4px 0}
+.uinfo{display:block;color:var(--mute,#777);font-size:.8em;margin-top:2px}
 .pday{margin:16px 0 6px;display:flex;justify-content:space-between;gap:10px;align-items:baseline;border-bottom:2px solid var(--line);padding-bottom:4px}.pday b{font-size:17px}.pday span{font-size:14px;color:var(--mute)}
 .prow{display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid var(--line)}.prow .who{flex:1;min-width:0}.prow .who b{display:block}.prow .who span{font-size:13px;color:var(--mute);display:block}.prow .who{cursor:pointer}.prow .pit{color:var(--ink)!important;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.prow .p-tog{min-height:40px;min-width:40px;padding:0;font-size:18px;background:transparent;border:1px solid var(--line)}
 .pdet{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 10px 50px;font-size:15px}.pdet .l{display:flex;justify-content:space-between;gap:10px;padding:3px 0}.pdet .q{display:inline-block;min-width:2.2em;font-weight:700}.pdet .big{border-top:1px solid var(--line);margin-top:4px;padding-top:6px;font-weight:700}.pdet .p-open{margin-top:8px;min-height:40px}
@@ -240,7 +243,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
           <button id="addRow">+ เพิ่มบรรทัดเอง</button>
           <button id="clearTxt">ล้างข้อความ</button>
         </div>
-        <div id="topBox" hidden><h3 class="sm">แตะเพิ่มเร็ว (ขายบ่อย)</h3><div class="chips" id="topChips"></div></div>
+        <div id="topBox" hidden><h3 class="sm" id="topLbl">แตะเพิ่มเร็ว (ขายบ่อย)</h3><div class="chips" id="topChips"></div></div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><h2>รายการในบิล</h2><label class="chk ok"><input type="checkbox" id="paid"> รับเงินแล้ว</label></div>
         <div class="acts" id="lastBox" style="display:none;margin:0 0 10px"><button id="useLast">ใช้ราคาครั้งก่อนของลูกค้านี้</button></div>
         <details class="srcbox" id="srcBox" open hidden><summary><span id="srcHead">📷 ต้นฉบับ</span><span><span id="srcTog">ซ่อน ▴</span> <button type="button" id="srcX" aria-label="ปิดต้นฉบับ">✕</button></span></summary><div id="srcBody"></div></details>
@@ -280,6 +283,8 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
       <div><label for="pAl">ชื่อเรียกอื่น</label><input id="pAl" placeholder="เช่น ผงชูรส/อายิครึ่งโล"></div>
       <button class="pri" id="pAdd">เพิ่ม</button>
     </div></details>
+    <div class="kb"><b>🧠 ข้อมูลจากโปรแกรมเก่า (สบายซอฟต์)</b><span class="small">สินค้าพร้อมหน่วย ลัง/แพ็ค/ห่อ, ของที่ลูกค้าแต่ละคนสั่งประจำ และราคาครั้งก่อน ช่วยให้เลือกสินค้าแม่นขึ้นและใส่ราคาให้เอง</span>
+      <div class="acts"><button class="pri" id="kbBtn">นำเข้าไฟล์ข้อมูลร้าน (.json)</button><input type="file" id="kbFile" accept=".json,application/json" hidden></div><span class="small" id="kbMsg"></span></div>
     <details class="more"><summary>นำเข้า / คัดลอกรายการ</summary>
     <div class="acts">
       <button class="pri" id="xlsBtn">นำเข้าจาก Excel</button><input type="file" id="xlsFile" accept=".xlsx,.xls,.csv,.txt" hidden>
