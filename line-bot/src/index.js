@@ -185,7 +185,7 @@ async function order(env, db, ev, who, input) {
       price: calcOf(x) ? calcOf(x) : +x.total > 0 ? +x.total : (+x.each > 0 ? Math.round(+x.each * (+x.qty || 1) * 100) / 100 : ''),
     };
   });
-  const items = fixItems(items0, text, draft, isEdit);
+  const items = perUnit(fixItems(items0, text, draft, isEdit), text);
   await fillPrices(db, items, hab, draft).catch(e => console.log('prices', e));
   const short = s => (s.length > 200 ? s.slice(0, 200) + '…' : s);
   if (!items.length) {
@@ -458,8 +458,9 @@ async function fillPrices(db, items, hab, draft) {
     const e = +i.each > 0 ? +i.each : +i.price / (+i.qty || 1);
     delete i.warn;
     // "แป้งว่าว 20 295": 295 is the usual price per ลัง, not the line total
-    if (known && !(+i.each > 0) && (+i.qty || 1) > 1 && +i.price >= known * 0.8 && +i.price <= known * 1.25) {
-      i.each = +i.price; i.price = Math.round(i.each * (+i.qty || 1) * 100) / 100; continue;
+    const q = +i.qty || 1, written = +i.each > 0 ? +i.each * q : +i.price;
+    if (known && q > 1 && written >= known * 0.8 && written <= known * 1.25) {
+      i.each = Math.round(written * 100) / 100; i.price = Math.round(i.each * (+i.qty || 1) * 100) / 100; continue;
     }
     if (known && e > 0 && (e < known * 0.6 || e > known * 1.7)) i.warn = Math.round(known * 100) / 100;
   }
@@ -1131,7 +1132,7 @@ async function readOnly(env, db, input) {
     return { pid: p ? p.id : null, name: p ? p.name : cleanName(String(x.said || '?')), raw: String(x.said || ''), qty: +x.qty || 1, unit: String(x.unit || (p && hab && (hab.list.find(h => h.p.id === p.id) || {}).unit) || (p && p.unit) || 'ลัง'),
       each: +x.each > 0 && !calcOf(x) ? +x.each : '', price: calcOf(x) ? calcOf(x) : +x.total > 0 ? +x.total : (+x.each > 0 ? Math.round(+x.each * (+x.qty || 1) * 100) / 100 : '') };
   });
-  const items = fixItems(items0, text, null, false);
+  const items = perUnit(fixItems(items0, text, null, false), text);
   let customer = String(r.customer || '').trim();
   if (customer && !mentioned(customer, text)) customer = '';
   customer = cleanCust(customer);
@@ -1264,6 +1265,24 @@ function warehouseOnly(text) {
     else skipped.push(strip(l).split('|')[0].trim());
   }
   return { text: keep.join('\n'), skipped: skipped.filter(Boolean) };
+}
+/* The shop writes prices PER UNIT ("ทิชชู่ สองลัง 610" = 610 a ลัง, 1,220 in all). A lone number at the end of the
+   item's line is the unit price unless the line says รวม / = / ทั้งหมด. */
+function perUnit(items, text) {
+  const lines = String(text || '').split('\n');
+  for (const i of items) {
+    const q = +i.qty || 0; if (q <= 1 || !i.raw || i.calc) continue;
+    const r = norm(i.raw); if (r.length < 2) continue;
+    const l = lines.find(x => norm(x).includes(r)) || lines.find(x => mentioned(i.raw, x));
+    if (!l || /รวม|=|ทั้งหมด|\*|x\s*\d|×/.test(l)) continue;
+    const m = l.replace(/,/g, '').match(/(\d+(?:\.\d+)?)\s*(?:บ\.?|บาท|-)?\s*$/); if (!m) continue;
+    const n = +m[1]; if (!(n > 0) || n === q) continue;
+    const e = +i.each > 0 ? +i.each : 0, pr = +i.price || 0;
+    if ((!e && Math.abs(pr - n) < 0.01) || (e && Math.abs(e * q - n) < 0.6 && Math.abs(e - n) > 0.01)) {
+      i.each = n; i.price = Math.round(n * q * 100) / 100;
+    }
+  }
+  return items;
 }
 async function transcribe(env, input) {
   if (input.kind === 'image' && env.TYPHOON_KEY && env.USE_TYPHOON === '1') { // off: misread handwritten slips in the first real test (2026-12-16)
