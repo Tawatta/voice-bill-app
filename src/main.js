@@ -176,6 +176,9 @@ function priceGuess(it,c){if(!it.pid)return null;const d=custDoc(c);const iu=d&&
   const ia=d&&d.items?d.items[ikey(it)]:null;const cu=iu||(ia&&ia.unit===it.unit?ia:null);const g=lastP[ukey(it.pid,it.unit)];
   const cc=cu&&+cu.u>0?{u:r2(+cu.u),at:+cu.at||0,from:'c'}:null,gg=g&&+g.u>0?{u:r2(+g.u),at:+g.at||0,from:'g'}:null;
   if(cc&&(!gg||Date.now()-cc.at<45*864e5||cc.at>=gg.at))return cc;return gg}
+/* A typed price far from this product's usual price ("280" when it is 2,280): returns the usual price, else 0. */
+function oddPrice(it,c){if(!it.pid||it.auto)return 0;const q=+it.qty||1;const e=+it.each>0?+it.each:(+it.price>0?+it.price/q:0);if(!e)return 0;
+  const g=priceGuess(it,c);if(!g||!(g.u>0))return 0;return e<g.u*.6||e>g.u*1.7?g.u:0}
 function autoPrice(it,c){if(!it.pid||(it.price!==''&&it.price!=null&&!it.auto))return false;const g=priceGuess(it,c);
   if(!g){if(it.auto){it.price='';it.each='';delete it.auto}return false}
   it.each=g.u;it.price=r2(g.u*(+it.qty||1));it.auto={from:g.from,at:g.at};return true}
@@ -196,6 +199,7 @@ function renderItems(){
       <div><label for="e${it.id}">ราคา/หน่วย</label><input id="e${it.id}" class="f-each" type="number" inputmode="decimal" min="0" step="any" value="${esc(eachOf(it))}" placeholder="${(()=>{const l=lastFor(it);return l?'ก่อน '+esc(money(l.u)):''})()}"></div>
       <div><label for="p${it.id}">ราคารวม</label><input id="p${it.id}" class="f-price" type="number" inputmode="decimal" min="0" step="any" value="${esc(it.price)}" placeholder="${(()=>{const l=lastFor(it);return l?'ครั้งก่อน '+esc(money(l.u*(+it.qty||1))):'เว้นไว้'})()}"></div>
       ${it.auto&&!bad?`<p class="note auto">${it.auto.from==='c'?'ราคาครั้งก่อนของลูกค้านี้':'ราคาล่าสุดของร้าน'}${it.auto.at?' ('+esc(thDay(new Date(it.auto.at)))+')':''} ถ้าวันนี้ราคาไม่เท่านี้ แก้ได้เลย</p>`:''}
+      ${(()=>{const o=bad?0:oddPrice(it,$('#cust').value.trim());return o?`<p class="note odd">⚠️ ราคาปกติ ${esc(money(o))}/${esc(it.unit||'')} ราคาที่ใส่ต่างมาก ตรวจอีกที</p>`:''})()}
       ${bad?`<p class="note">ไม่รู้จัก "${esc(it.raw)}" พิมพ์หรือเลือกชื่อสินค้าที่ถูก แล้วระบบจะจำไว้<button class="f-new">เพิ่มเป็นสินค้าใหม่</button></p>`:weak?`<p class="note" style="color:var(--mute)">ได้ยินว่า "${esc(it.raw)}" ถ้าไม่ใช่ แตะเลือกตัวที่ถูกข้างล่าง</p>`:''}
       ${(bad||weak||sugOpen===it.id)?`<div class="sug">${sugHtml(it)}</div>`:''}
     </div>`}).join('');
@@ -372,13 +376,15 @@ function freshIfPrinted(){if(!justPrinted)return false;$('#custHint')&&($('#cust
 let printing=false,printForce=false;
 /* Before printing: lines the app couldn't match, lines with no price (price must be on the bill before it goes out), no customer. */
 function printIssues(){const noP=i=>i.price===''||i.price==null||!(+i.price>0);
-  return {bad:items.filter(i=>!i.pid).length,nop:items.filter(noP).length,cust:!$('#cust').value.trim()}}
+  const c=$('#cust').value.trim();
+  return {bad:items.filter(i=>!i.pid).length,nop:items.filter(noP).length,cust:!c,odd:items.filter(i=>!noP(i)&&oddPrice(i,c)).length}}
 function goToIssue(){const noP=i=>i.price===''||i.price==null||!(+i.price>0);
   let i=items.findIndex(x=>!x.pid);let sel='.f-name';if(i<0){i=items.findIndex(noP);sel='.f-each'}
+  if(i<0&&$('#cust').value.trim()){i=items.findIndex(x=>!noP(x)&&oddPrice(x,$('#cust').value.trim()));sel='.f-each'}
   if(i<0){$('#cust').focus();$('#cust').scrollIntoView({block:'center'});return}
   const row=document.querySelector(`#items .it[data-i="${i}"]`);if(!row)return;row.scrollIntoView({block:'center'});const f=row.querySelector(sel)||row.querySelector('input');f&&f.focus()}
 function askPrint(x){$('#printAsk')?.remove();
-  const msg=[x.bad?`ยังไม่รู้จักสินค้า ${x.bad} รายการ (สีแดง)`:'',x.nop?`ยังไม่ใส่ราคา ${x.nop} รายการ`:'',x.cust?'ยังไม่ใส่ชื่อลูกค้า':''].filter(Boolean);
+  const msg=[x.bad?`ยังไม่รู้จักสินค้า ${x.bad} รายการ (สีแดง)`:'',x.nop?`ยังไม่ใส่ราคา ${x.nop} รายการ`:'',x.cust?'ยังไม่ใส่ชื่อลูกค้า':'',x.odd?`ราคาต่างจากปกติมาก ${x.odd} รายการ (มี ⚠️)`:''].filter(Boolean);
   const d=document.createElement('div');d.id='printAsk';d.className='printhelp printask';d.setAttribute('role','alertdialog');
   d.innerHTML=`<div class="pa-t"><b>ตรวจก่อนพิมพ์</b>${msg.map(m=>`<span>• ${esc(m)}</span>`).join('')}</div><button type="button" class="pri pa-fix">กลับไปแก้</button><button type="button" class="pa-go">พิมพ์เลย</button>`;
   d.querySelector('.pa-fix').onclick=()=>{d.remove();goToIssue()};
@@ -386,7 +392,7 @@ function askPrint(x){$('#printAsk')?.remove();
   document.body.appendChild(d)}
 $('#print').onclick=async()=>{
   if(printing)return;if(!items.length){toast('ยังไม่มีรายการ');return}
-  if(!printForce){const x=printIssues();if(x.bad||x.nop||x.cust){askPrint(x);return}}
+  if(!printForce){const x=printIssues();if(x.bad||x.nop||x.cust||x.odd){askPrint(x);return}}
   printForce=false;$('#printAsk')?.remove();
   printing=true;setTimeout(()=>{printing=false},2500);
   const b=current();
