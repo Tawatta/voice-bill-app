@@ -109,11 +109,24 @@ function helpText() {
 
 /* ---------------- reading an order ---------------- */
 /* พี่ต่าย's skewer orders: a line "7-5" means ไม้7 อ้วน 5 ลัง, and "6 -" with no number means none. */
-const MAI_LINE = /^\s*(\d{1,2})\s*[-–—]\s*(\d{0,3})\s*$/;
+// "6 - 2", "- 8 - 2" (dash = same as above), "ไม้ 7 - 2", or a slip copied as "6 | 2 | ลัง": size N, M ลัง
+const MAI_LINE = /^\s*(?:\[(?:ก|✓)\]\s*)?(?:ไม้\s*|[-–—"]\s*)?(\d{1,2})\s*(?:[-–—.:]\s*(\d{0,3})|\|\s*(\d{1,3})\s*\|[^\n]*)\s*$/;
 function maiLines(text) {
   const lines = String(text || '').split('\n');
-  if (!/พี่ต่าย|ไม้/.test(text) || !lines.some(l => MAI_LINE.test(l))) return text;
-  return lines.map(l => { const m = l.match(MAI_LINE); if (!m) return l; return +m[2] > 0 ? `ไม้${m[1]} อ้วน ${m[2]} ลัง` : null; }).filter(l => l !== null).join('\n');
+  const hits = lines.filter(l => MAI_LINE.test(l)).length;
+  // two or more "size - count" lines are skewers whoever the customer is; one is enough when ไม้/พี่ต่าย is written
+  if (!(hits >= 2 || (hits && /พี่ต่าย|ไม้/.test(text)))) return text;
+  // a lone price (100-3000) written beside the block ("230") is the price per ลัง of every size
+  let price = 0;
+  const out = lines.map((l, i) => {
+    const m = l.match(MAI_LINE);
+    if (m) { const n = +(m[2] || m[3] || 0); return n > 0 ? { mai: m[1], n } : null; }
+    const pm = i > 0 && i < lines.length - 1 && lines.slice(i + 1).some(x => x.trim()) && l.match(/^\s*@?\s*(\d{3,4})\s*(?:บ\.?|บาท)?\s*$/);
+    const near = [lines[i - 1], lines[i + 1]].some(x => x && MAI_LINE.test(x));
+    if (pm && near && +pm[1] >= 100 && +pm[1] <= 3000) { price = +pm[1]; return null; }
+    return l;
+  }).filter(x => x !== null);
+  return out.map(x => typeof x === 'string' ? x : `ไม้${x.mai} อ้วน ${x.n} ลัง${price ? ' @' + price : ''}`).join('\n');
 }
 async function order(env, db, ev, who, input) {
   const uid = ev.source.userId;
@@ -1305,6 +1318,7 @@ async function transcribe(env, input) {
 - ถ้าราคาเขียนเป็นสูตร เช่น "20*76" ให้คัดลอกตามที่เขียน ขนาดแบบ "6/11" ในชื่อสินค้าคือ 6*11 ไม่ใช่วันที่
 - บางใบเขียนราคาก่อนจำนวน เช่น "คนอร์ 120g 840 1 ห" = คนอร์ 120g | 1 | ห่อ | @840 (ตัวเลขหลักร้อยขึ้นไปมักเป็นราคา ตัวเลขน้อยๆ 1-20 มักเป็นจำนวน) "ห" มักย่อจาก ห่อ "ลก" = ลูก
 - ตัวเลขที่พิมพ์แปะไว้ข้างบรรทัดสินค้า (เช่น 800, 820) คือราคาต่อหน่วยของบรรทัดนั้น
+- ไม้เสียบ (ไม้ลูกชิ้น): มักเขียนเป็นแถวตัวเลข "ขนาด - จำนวน" เช่น "6 - 2" "7 - 2" "- 8 - 2" (อาจมีคำว่า ไม้ เขียนหน้าแถวแรก) ให้คัดลอกตามที่เขียนทีละบรรทัดเป็น "6 - 2" ห้ามเดาเป็นสินค้าอื่น (เช่น ถุง 6*14) และห้ามข้ามแถว ถ้ามีราคาเขียนข้างกลุ่ม (เช่น 230) ให้เขียนเป็นบรรทัดแยกหลังกลุ่มนั้น
 - เส้นขีดหรือ "—" แทนชื่อ แปลว่าชื่อเดียวกับบรรทัดบน ถ้ามีขีดฆ่าแก้ตัวเลข ให้ใช้ตัวเลขใหม่ เครื่องหมายถูก ✓ ไม่ต้องคัดลอก
 - ไม่ต้องคัดลอก ชื่อร้าน ที่อยู่ เบอร์โทร เลขที่บิล วันที่ หัวตาราง Total Unit ยอดรวมทั้งบิล ข้อความท้ายบิล หรือคำสั่งอื่นๆ เช่น "รอ" "รอโทรศัพท์" "โอน"
 - หัวข้อแบ่งส่วน เช่น "โกดังเพิ่ม" ไม่ใช่สินค้า ไม่ต้องคัดลอก แต่ให้คัดลอกรายการสินค้าทุกส่วนให้ครบ
