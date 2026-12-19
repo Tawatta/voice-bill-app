@@ -124,6 +124,10 @@ function looksOrder(t) {
 }
 /* "550\n1060\n1000" (or "550 1060 1000") answering a ticket: unit prices for its lines in order (dad's prices are per unit).
    Fills the lines that have no price yet when the counts match, else every line when that count matches; otherwise null. */
+function addOrig(orig, who, t) {
+  const add = '↩ ' + (who || '') + ': ' + String(t || '').trim();
+  return (orig ? String(orig) + '\n\n' + add : add).slice(-3000);
+}
 function priceOnly(text, draft) {
   const t = String(text || '').replace(/,/g, '').replace(/บาท|บ\./g, ' ').replace(/[@=]/g, ' ').trim();
   if (!t || !/^[\d.\s]+$/.test(t) || !draft || !(draft.items || []).length) return null;
@@ -193,7 +197,7 @@ async function handleGroup(ev, env, gid) {
         const itemWord = /\d/.test(t) && word.length >= 2 && (d.items || []).some(i => { const n = norm(i.raw || i.name || ''); return n && (n.includes(word) || word.includes(n) || dice(n, word) >= 0.6); });
         const isName = one && (f.name || (!bare && /[ก-๙a-z]/i.test(t) && !itemWord && !chat.test(t) && custKey(t).length >= 2) || (bare && !d.customer && (d.items || []).every(i => +i.price > 0)));
         if (isName) {
-          await db.patch('inbox/' + q.draft, { customer: f.name || cleanCust(t) }, ['customer']);
+          await db.patch('inbox/' + q.draft, { customer: f.name || cleanCust(t), orig: addOrig(d.orig, who, t) }, ['customer', 'orig']);
           await db.set('lineSrc/' + msg.id, { draft: q.draft, at: Date.now() }).catch(() => {});
           return;
         }
@@ -223,7 +227,7 @@ async function handleGroup(ev, env, gid) {
         if (last && last.id && Date.now() - (+last.at || 0) < 15 * 60 * 1000) {
           const d = await db.get('inbox/' + last.id).catch(() => null);
           if (d && d.status === 'draft' && !d.customer) {
-            await db.patch('inbox/' + last.id, { customer: f.name || cleanCust(t) }, ['customer']);
+            await db.patch('inbox/' + last.id, { customer: f.name || cleanCust(t), orig: addOrig(d.orig, who, t) }, ['customer', 'orig']);
             await db.set('lineSrc/' + msg.id, { draft: last.id, at: Date.now() }).catch(() => {});
           }
         }
@@ -360,6 +364,7 @@ async function order(env, db, ev, who, input) {
   const byId = new Map(products.map(p => [p.id, p]));
   // Step 1: photos and voice become plain text first, so step 2 always reads the same kind of input.
   let text = input.text || '', heard = '';
+  const rawText = String(input.text || '');
   if (input.media) {
     input.vocab = products.map(p => [p.name, ...p.aliases].join(' / ')).join('\n');
     input.people = customers.slice(0, 300).join(', ');
@@ -466,7 +471,8 @@ async function order(env, db, ev, who, input) {
     src: isEdit && draft && draft.src ? draft.src : (input.kind === 'image' ? '📷 ' : input.kind === 'audio' ? '🎤 ' : '') + short(String(input.kind === 'audio' ? heard : text || '')).slice(0, 160),
     first: isEdit && draft ? (draft.first || draft.at || Date.now()) : Date.now(), urgent: !!(isEdit && draft && draft.urgent),
     // the original order, shown on top of the editor so nobody has to remember it
-    orig: isEdit && draft && draft.orig && input.kind !== 'image' ? draft.orig : String(input.kind === 'audio' ? heard : text || '').slice(0, 2000),
+    // exactly what was sent, never rewritten: the photo itself (imgId) or the text as typed, plus every Reply / fix after it
+    orig: isEdit && draft && input.kind !== 'image' ? addOrig(draft.orig, who, input.kind === 'audio' ? '🎤 ' + heard : rawText) : input.kind === 'image' ? '' : String(input.kind === 'audio' ? heard : rawText).slice(0, 2000),
     origKind: isEdit && draft && draft.origKind && input.kind !== 'image' ? draft.origKind : (input.kind || 'text') };
   if (isEdit && draft && draft.imgId) { bill.imgId = draft.imgId; bill.imgKey = draft.imgKey; }
   if (input.kind === 'image' && input.media) {
@@ -936,7 +942,7 @@ $('#cust').addEventListener('input',custSug);$('#cust').addEventListener('focus'
 $('#csug').addEventListener('click',e=>{const b=e.target.closest('.pc');if(!b)return;$('#cust').value=b.textContent;$('#csug').innerHTML=''});
 $('#cust').value=D.customer;let items=D.items;
 if(D.img||D.orig){const o=$('#orig');o.hidden=false;$('#oh').textContent=D.img?'📷 รูปต้นฉบับ':D.origKind==='image'?'📷 บอทอ่านจากรูป (บิลนี้ไม่ได้เก็บรูปไว้)':D.origKind==='audio'?'🎤 เสียงที่ได้ยิน':'📄 ข้อความต้นฉบับ';
- $('#ob').innerHTML=(D.img?'<a href="'+esc(D.img)+'" target="_blank"><img src="'+esc(D.img)+'" alt="รูปใบสั่ง"><span class="zm">แตะรูปเพื่อดูใหญ่/ซูม</span></a>':'')+(!D.img&&D.orig?esc(D.orig):'');
+ $('#ob').innerHTML=(D.img?'<a href="'+esc(D.img)+'" target="_blank"><img src="'+esc(D.img)+'" alt="รูปใบสั่ง"><span class="zm">แตะรูปเพื่อดูใหญ่/ซูม</span></a>':'')+(D.orig?(D.img?'<div style="margin-top:8px">':'')+esc(D.orig)+(D.img?'</div>':''):'');
  o.addEventListener('toggle',()=>{$('#ot').textContent=o.open?'ซ่อน ▴':'ดู ▾'})}
 const money=n=>Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 function each(i){return +i.each>0?i.each:(+i.qty>0&&+i.price>0?r2(i.price/i.qty):'')}
