@@ -163,13 +163,25 @@ async function handleGroup(ev, env, gid) {
     if (msg.quotedMessageId) {
       const q = (await db.get('lineSrc/' + msg.quotedMessageId).catch(() => null)) || (await db.get('lineMsg/' + msg.quotedMessageId).catch(() => null));
       if (q && q.draft) {
-        // a Reply to an order: numbers or a fix change that draft ("550 1060 1000", "รสดี 2 ลัง ไม่ใช่ 3"); a bare name sets its customer; "อย่าลืมนะ" is just chat
-        if (/\d/.test(t) || EDIT_WORDS.test(t)) return order(env, db, ev, who, base);
+        // a Reply to an order (any time later): a short one-line name sets its customer ("เจ้ใมห่", "331", "8309 ซอยไก่");
+        // numbers or a fix change that draft ("550 1060 1000", "รสดี 2 ลัง ไม่ใช่ 3"); "อย่าลืมนะ" / "โอเค" is just chat
+        const d = await db.get('inbox/' + q.draft).catch(() => null);
+        if (!d || d.status !== 'draft') return;
         const f = cat ? findCust(t, cat.official, cat.alias) : { name: '' };
-        if (!t.includes('\n') && t.length <= 40 && (f.name || (CK_HON.test(custKey(t)) && custKey(t).length >= 3))) {
-          const d = await db.get('inbox/' + q.draft).catch(() => null);
-          if (d && d.status === 'draft') await db.patch('inbox/' + q.draft, { customer: f.name || cleanCust(t) }, ['customer']);
+        const one = !t.includes('\n') && t.length <= 30 && !EDIT_WORDS.test(t) && !ORDER_UNIT.test(t);
+        const chat = /(นะ|ครับ|คะ|ค่ะ|จ้า|จ้ะ|โอเค|ok|ด่วน|รับทราบ|ขอบคุณ|ได้เลย|แล้ว|ยัง|ไหม|มั้ย|[?？]|ราคา|บาท)/i;
+        const bare = /^\d+$/.test(t);
+        // a bare number is the customer only when the draft has no customer yet and already has its prices (red "331" = customer)
+        // "รสดี 550" is a price for a line of this bill, not a name
+        const word = norm(t.replace(/[\d.,@*x×]+/g, ' '));
+        const itemWord = /\d/.test(t) && word.length >= 2 && (d.items || []).some(i => { const n = norm(i.raw || i.name || ''); return n && (n.includes(word) || word.includes(n) || dice(n, word) >= 0.6); });
+        const isName = one && (f.name || (!bare && !itemWord && !chat.test(t) && custKey(t).length >= 2) || (bare && !d.customer && (d.items || []).every(i => +i.price > 0)));
+        if (isName) {
+          await db.patch('inbox/' + q.draft, { customer: f.name || cleanCust(t) }, ['customer']);
+          await db.set('lineSrc/' + msg.id, { draft: q.draft, at: Date.now() }).catch(() => {});
+          return;
         }
+        if (/\d/.test(t) || EDIT_WORDS.test(t)) return order(env, db, ev, who, base);
         return;
       }
     }
