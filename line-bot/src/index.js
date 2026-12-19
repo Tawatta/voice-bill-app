@@ -171,6 +171,7 @@ async function order(env, db, ev, who, input) {
     };
   });
   const items = fixItems(items0, text, draft, isEdit);
+  await fillPrices(db, items, hab, draft).catch(e => console.log('prices', e));
   const short = s => (s.length > 200 ? s.slice(0, 200) + '…' : s);
   if (!items.length) {
     return reply(env, ev.replyToken, [{ type: 'text', text: 'อ่านรายการไม่ออก' + (heard ? `\nอ่าน/ได้ยินว่า: ${short(heard)}` : '') + '\nลองพิมพ์หรือพูดใหม่ เช่น เจ๊หนิง อายิ500 2 ลัง' }]);
@@ -364,9 +365,12 @@ async function habits(db, text, customers, draft, byId) {
     c = hits.sort((a, b) => norm(b).length - norm(a).length)[0];
   }
   if (!c) return null;
-  const bills = await db.query('bills', 'customer', 'EQUAL', c, ['items', 'created']);
-  if (!bills.length) return null;
+  const [bills, pd] = await Promise.all([db.query('bills', 'customer', 'EQUAL', c, ['items', 'created']), db.get('prices/' + ckey(c)).catch(() => null)]);
   const m = new Map();
+  for (const t of (pd && Array.isArray(pd.top) ? pd.top : [])) {
+    const p = t && t.p && byId.get(t.p); if (!p) continue;
+    m.set(p.id, { p, n: +t.n || 1, units: new Map([[t.u || '', +t.n || 1]]), said: new Set() });
+  }
   for (const b of bills) for (const i of b.items || []) {
     const p = i.pid && byId.get(i.pid); if (!p) continue;
     const h = m.get(p.id) || { p, n: 0, units: new Map(), said: new Set() };
@@ -374,7 +378,43 @@ async function habits(db, text, customers, draft, byId) {
     m.set(p.id, h);
   }
   const list = [...m.values()].sort((a, b) => b.n - a.n).slice(0, 40).map(h => ({ p: h.p, n: h.n, unit: [...h.units].sort((a, b) => b[1] - a[1])[0][0], said: [...h.said].slice(0, 3) }));
-  return list.length ? { customer: c, bills: bills.length, list } : null;
+  return list.length ? { customer: c, bills: bills.length + (+(pd && pd.bills) || 0), list, prices: pd } : null;
+}
+/* Same customer key as the app (prices/{key}): FNV hash of the app's normalised name. */
+function appNorm(s) { return String(s || '').toLowerCase().replace(/[๐-๙]/g, d => '๐๑๒๓๔๕๖๗๘๙'.indexOf(d)).replace(/กรัม|กรัมม์/g, 'g').replace(/มิลลิลิตร|มล\.?|ml/g, 'ml').replace(/ลิตร/g, 'l').replace(/กิโลกรัม|กิโล|กก\.?/g, 'kg').replace(/[\s\-_.,()\[\]\/'"]+/g, ''); }
+function ckey(c) { let h = 2166136261; for (const ch of appNorm(c)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619) >>> 0; } return 'c' + h.toString(36); }
+const ikey = pid => 'p' + String(pid).replace(/[^A-Za-z0-9_-]/g, '');
+const ukey = (pid, u) => String(pid).replace(/^p/, '') + '|' + (u || '');
+/* No price written: use this customer's last price for the same product and unit, or the shop's latest price when that is old or missing. */
+async function fillPrices(db, items, hab, draft) {
+  const need = items.filter(i => i.pid && (i.price === '' || i.price == null) && !(+i.each > 0));
+  if (!need.length) return;
+  let pd = hab && hab.prices;
+  if (!pd && draft && draft.customer) pd = await db.get('prices/' + ckey(draft.customer)).catch(() => null);
+  const lp = (await db.get('config/lastPrices').catch(() => null)) || {};
+  for (const i of need) {
+    const its = (pd && pd.items) || {};
+    const a = its[ikey(i.pid) + '~' + (i.unit || '')] || (its[ikey(i.pid)] && its[ikey(i.pid)].unit === i.unit ? its[ikey(i.pid)] : null);
+    const g = lp[ukey(i.pid, i.unit)];
+    const c = a && +a.u > 0 ? { u: +a.u, at: +a.at || 0 } : null, s = g && +g.u > 0 ? { u: +g.u, at: +g.at || 0 } : null;
+    const pick = c && (!s || Date.now() - c.at < 45 * 864e5 || c.at >= s.at) ? c : s;
+    if (!pick) continue;
+    i.each = Math.round(pick.u * 100) / 100; i.price = Math.round(i.each * (+i.qty || 1) * 100) / 100; i.auto = pick === c ? 'c' : 'g';
+  }
+}
+/* A confirmed LINE bill teaches the same price memory the app uses. */
+async function rememberPrices(db, b) {
+  const its0 = (b.items || []).filter(i => i.pid && +i.price > 0 && +i.qty > 0);
+  if (!its0.length) return;
+  const lp = {};
+  for (const i of its0) lp[ukey(i.pid, i.unit)] = { u: Math.round(i.price / i.qty * 100) / 100, at: b.date };
+  const old = (await db.get('config/lastPrices').catch(() => null)) || {};
+  await db.set('config/lastPrices', { ...old, ...lp });
+  if (!b.customer) return;
+  const k = ckey(b.customer); const pd = (await db.get('prices/' + k).catch(() => null)) || {};
+  const items = { ...(pd.items || {}) };
+  for (const i of its0) { const v = { u: i.price / i.qty, unit: i.unit, name: i.name, at: b.date }; items[ikey(i.pid)] = v; items[ikey(i.pid) + '~' + (i.unit || '')] = v; }
+  await db.set('prices/' + k, { ...pd, customer: pd.customer || b.customer, items, at: Date.now(), lastAt: Math.max(+pd.lastAt || 0, b.date) });
 }
 function mentioned(name, text) {
   const g = grams(norm(name)), T = new Set(grams(norm(text)));
@@ -477,6 +517,7 @@ async function confirmDraft(env, db, id, b, who) {
   const items = (b.items || []).map(i => ({ name: i.name, qty: i.qty, unit: i.unit, each: i.each || '', price: i.price === undefined ? '' : i.price, pid: i.pid || null, ...(i.raw && i.raw !== i.name ? { raw: String(i.raw).slice(0, 80) } : {}) }));
   const bill = { doc: String(n), customer: b.customer || '', date: now, created: now, items, total: items.reduce((a, i) => a + (+i.price || 0), 0), by: who, from: 'line', key: rnd(16), unpaid: true, got: b.first || b.at || now, urgent: !!b.urgent };
   await db.set('bills/' + id, bill);
+  await rememberPrices(db, bill).catch(e => console.log('remember', e));
   const said = (bill.customer ? bill.customer + ' ' : '') + items.map(i => `${i.name} ${i.qty} ${i.unit}${i.price ? ' ' + i.price : ''}`).join(' ');
   if (b.clip) await db.patch('voiceClips/' + b.clip, { final: said }, ['final']).catch(() => {});
   await db.del('inbox/' + id).catch(() => {});
@@ -798,7 +839,7 @@ async function billFlex(id, b, shop, edited, env) {
   const row = (i, n) => ({
     type: 'box', layout: 'horizontal', spacing: 'sm', action: { type: 'postback', label: 'แก้', data: `fx:${id}:${n}`, displayText: `แก้ ${i.raw || i.name}`.slice(0, 300) }, contents: [
       { type: 'text', text: String(i.qty), flex: 1, size: 'sm' },
-      { type: 'text', text: `${i.name} ${uDesc(i)}`, flex: 7, size: 'sm', wrap: true, color: i.pid ? '#111111' : '#C0392B' },
+      { type: 'text', text: `${i.name} ${uDesc(i)}${i.auto ? (i.auto === 'c' ? ' · ราคาครั้งก่อน' : ' · ราคาล่าสุดร้าน') : ''}`, flex: 7, size: 'sm', wrap: true, color: i.pid ? '#111111' : '#C0392B' },
       { type: 'text', text: i.price === '' ? '-' : Number(i.price).toLocaleString('en-US'), flex: 3, size: 'sm', align: 'end' },
     ],
   });
@@ -1014,8 +1055,8 @@ async function readOnly(env, db, input) {
 /* ---------------- product list ---------------- */
 function parseCatalog(s) {
   return String(s || '').split('\n').filter(Boolean).map(l => {
-    const [id, name, unit, aliases] = l.split('|');
-    return { id, name, unit: unit || '', aliases: aliases ? aliases.split('/').filter(Boolean) : [] };
+    const [id, name, unit, aliases, units, rank] = l.split('|');
+    return { id, name, unit: unit || '', aliases: aliases ? aliases.split('/').filter(Boolean) : [], units: units || '', rank: +rank || 0 };
   });
 }
 function norm(s) {
@@ -1155,11 +1196,11 @@ async function transcribe(env, input) {
 
 // Step 2: turn the order text into {customer, items} using the shop's product list.
 async function gemini(env, input, products, customers, draft) {
-  const cat = products.map(p => `${p.id}|${p.name}|${p.unit}|${p.aliases.join('/')}`).join('\n');
+  const cat = products.map(p => `${p.id}|${p.name}|${p.unit}|${p.aliases.join('/')}${p.units ? '|' + p.units : ''}`).join('\n');
   const what = input.kind === 'image' ? 'ข้อความด้านล่างคัดลอกมาจากรูปใบสั่งของหรือบิล'
     : input.kind === 'audio' ? 'ข้อความด้านล่างถอดมาจากเสียงพูดสั่งของรวบเดียว (อาจสะกดผิดเป็นคำที่เสียงคล้าย เช่น "รอเรือ" = รสดี ให้เทียบเสียงกับรายการสินค้า)' : 'ข้อความด้านล่างเป็นออเดอร์ที่พิมพ์มา';
   let prompt = `คุณช่วยร้านขายส่งของชำในไทยลงบิล ${what} อาจมีชื่อลูกค้าอยู่ต้น เช่น "เจ๊หนิง เอา..." แล้วตามด้วยสินค้า จำนวน หน่วย และอาจมีราคา
-รายการสินค้าของร้าน (id|ชื่อ|หน่วยหลัก|ชื่อเรียกอื่น):
+รายการสินค้าของร้าน (id|ชื่อ|หน่วยที่ขายบ่อย|ชื่อเรียกอื่น|หน่วยใหญ่=จำนวนหน่วยเล็ก เช่น ลัง=24) เรียงจากขายบ่อยไปน้อย ถ้าชื่อคล้ายกันหลายตัวและข้อความไม่ได้บอกขนาด/ยี่ห้อชัด ให้เลือกตัวที่ขายบ่อยกว่า (อยู่ข้างบน):
 ${cat || '(ยังไม่มี)'}
 
 ลูกค้าที่เคยมี: ${customers.slice(0, 300).join(', ') || '(ยังไม่มี)'}
