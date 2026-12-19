@@ -211,6 +211,27 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
 #dockNext{white-space:nowrap}
 @media(min-width:761px){nav .ic .nb{top:-10px;right:-12px}#itemsHead{scroll-margin-top:150px}}
 @media(min-width:1000px){#v-bill .side{position:sticky;top:150px;align-self:start;max-height:calc(100vh - 160px);overflow:auto}}
+.hb.void .who b,.hb.void .amt{text-decoration:line-through;color:var(--mute)}
+.badge.vd{background:#eee;color:#555}
+.h-void{color:#b4233c}
+.vdnote{margin:4px 0 0;color:#b4233c}
+#buyPhotoBtn{display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer}
+.buyacts{flex-wrap:wrap;align-items:center}
+#buyForm{margin:12px 0;display:grid;gap:10px}
+#buyForm .bf2{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+#buyForm .brow{display:grid;grid-template-columns:minmax(0,1fr) 70px 90px 90px 100px 36px;gap:6px;align-items:center}
+#buyForm .brow.bad input.b-name{border-color:#e88aa4;background:var(--pk)}
+#buyForm .bhead{font-size:12px;color:var(--mute)}
+#buyForm .bimg{max-width:100%;max-height:360px;object-fit:contain;border-radius:10px;border:1px solid var(--line)}
+#buyForm .bnote{font-size:13px;color:var(--mute)}
+@media(max-width:600px){#buyForm .brow{grid-template-columns:repeat(4,minmax(0,1fr)) 36px}#buyForm .brow .b-name{grid-column:1/-1}#buyForm .bhead{display:none}}
+.buyrow{display:flex;gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);background:var(--surf);cursor:pointer}
+.buyrow .who{flex:1;min-width:0}.buyrow .who span{display:block;font-size:13px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.buyrow em{font-style:normal;font-weight:700}
+.pl{display:grid;gap:2px;max-width:560px}
+.pl .r{display:flex;justify-content:space-between;padding:8px 12px;background:var(--surf);border-radius:8px}
+.pl .r.t{font-weight:700;font-size:17px}.pl .r.sub{padding-left:28px;font-size:14px;color:var(--mute)}
+.pl .r.neg em{color:#b4233c}.pl em{font-style:normal}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -225,6 +246,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
       <button data-v="hist" class="sec"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M12 7v5l3 2"/></svg></span><span>ประวัติ</span></button>
       <button data-v="sum"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V11 M10 20V5 M16 20v-6 M22 20H2"/></svg></span><span>ยอดขาย</span></button>
       <button data-v="prod" class="sec"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4z M3 7v10l9 4 9-4V7 M12 11v10"/></svg></span><span>สินค้า</span></button>
+      <button data-v="buy" class="sec"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 11h11.2L21 8H7 M10 20a1 1 0 1 0 0-.01 M18 20a1 1 0 1 0 0-.01"/></svg></span><span>ซื้อเข้า</span></button>
       <button data-v="stk" class="sec"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6v3H9z M7 5H5v16h14V5h-2 M9 11h6 M9 15h6"/></svg></span><span>สต็อก</span></button>
       <button data-v="set" class="sec"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9 M17 6h3 M15 4v4 M4 12h3 M11 12h9 M9 10v4 M4 18h11 M19 18h1 M17 16v4"/></svg></span><span>ตั้งค่า</span></button>
       <button data-v="more" class="mob"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z"/></svg></span><span>เมนู</span></button>
@@ -283,7 +305,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
     <h3 class="mh">บิล</h3>
     <div class="mlist"><button data-go="hist"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M12 7v5l3 2"/></svg></span><span class="mt"><b>ประวัติบิล</b><small>ค้นหา เปิดดู พิมพ์ซ้ำ ส่งออก Excel</small></span><span class="chev" aria-hidden="true">›</span></button></div>
     <h3 class="mh">ร้าน</h3>
-    <div class="mlist"><button data-go="prod"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4z M3 7v10l9 4 9-4V7 M12 11v10"/></svg></span><span class="mt"><b>สินค้า</b><small>รายการสินค้า ชื่อเรียก นำเข้าจาก Excel</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="stk"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6v3H9z M7 5H5v16h14V5h-2 M9 11h6 M9 15h6"/></svg></span><span class="mt"><b>สต็อก</b><small>ของเหลือ ของเข้า หลายหน่วย</small></span><span class="chev" aria-hidden="true">›</span></button></div>
+    <div class="mlist"><button data-go="buy"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 11h11.2L21 8H7 M10 20a1 1 0 1 0 0-.01 M18 20a1 1 0 1 0 0-.01"/></svg></span><span class="mt"><b>ซื้อเข้า / กำไรขาดทุน</b><small>ถ่ายรูปบิลซื้อ ของเข้าสต็อก กำไรรายเดือน</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="prod"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4z M3 7v10l9 4 9-4V7 M12 11v10"/></svg></span><span class="mt"><b>สินค้า</b><small>รายการสินค้า ชื่อเรียก นำเข้าจาก Excel</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="stk"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6v3H9z M7 5H5v16h14V5h-2 M9 11h6 M9 15h6"/></svg></span><span class="mt"><b>สต็อก</b><small>ของเหลือ ของเข้า หลายหน่วย</small></span><span class="chev" aria-hidden="true">›</span></button></div>
     <h3 class="mh">ระบบ</h3>
     <div class="mlist"><button data-go="set"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9 M17 6h3 M15 4v4 M4 12h3 M11 12h9 M9 10v4 M4 18h11 M19 18h1 M17 16v4"/></svg></span><span class="mt"><b>ตั้งค่า</b><small>หัว/ท้ายบิล ผู้ใช้ LINE ล้างข้อมูลทดลอง</small></span><span class="chev" aria-hidden="true">›</span></button><button data-act="easy"><span class="mi">👵</span><span class="mt"><b>โหมดง่าย</b><small>ปุ่มใหญ่ ไมค์ใหญ่ สำหรับแม่</small></span><span class="chev">›</span></button><button data-act="install" id="mInstall" hidden><span class="mi">📲</span><span class="mt"><b>ติดตั้งแอป</b><small>เพิ่มไอคอนบนหน้าจอ</small></span><span class="chev">›</span></button><button data-act="logout" id="mLogout"><span class="mi">↩</span><span class="mt"><b>ออกจากระบบ</b><small>เปลี่ยนผู้ใช้</small></span><span class="chev">›</span></button></div>
   </section>
@@ -358,6 +380,22 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
     <div id="payList"></div>
   </section>
 
+  <section class="view" id="v-buy">
+    <button class="backbtn" data-go="more">‹ เมนู</button>
+    <h2 style="margin-top:0">ซื้อเข้า และกำไรขาดทุน</h2>
+    <div class="seg" id="buyTabs"><button data-b="list" aria-selected="true">บิลซื้อเข้า</button><button data-b="pl" aria-selected="false">กำไรขาดทุน</button></div>
+    <div id="buyListV">
+      <p class="small">ถ่ายรูปบิลที่ร้านส่งให้ AI อ่าน ตรวจแล้วกดบันทึก ของจะเข้าสต็อก (ตัวที่ติดตามอยู่) และใช้เป็นต้นทุนในหน้ากำไรขาดทุน ค่าน้ำมัน ค่าไฟ ค่าแรง ก็ลงที่นี่ได้</p>
+      <div class="acts buyacts"><label class="btn pri" id="buyPhotoBtn">📷 ถ่ายรูปบิลซื้อ<input type="file" id="buyPhoto" accept="image/*" hidden></label><button id="buyNew">+ ลงเอง</button><label class="small" style="display:flex;align-items:center;gap:6px;margin-left:auto">เดือน <input id="buyMon" type="month" style="width:auto"></label></div>
+      <div id="buyForm" class="box" hidden></div>
+      <div id="buySum"></div>
+      <div id="buyList"></div>
+    </div>
+    <div id="buyPLV" hidden>
+      <div class="acts"><label class="small" style="display:flex;align-items:center;gap:6px">เดือน <input id="plMon" type="month" style="width:auto"></label></div>
+      <div id="plOut"></div>
+    </div>
+  </section>
   <section class="view" id="v-stk">
     <button class="backbtn" data-go="more">‹ เมนู</button>
     <h2 style="margin-top:0">สต็อกสินค้า (แบบคร่าวๆ)</h2>
@@ -400,6 +438,21 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
       <div class="acts"><button class="pri" id="linePair">สร้างรหัสเชื่อม LINE</button></div>
       <p id="lineCode"></p>
       <div class="bills" id="lineUsers" style="max-width:640px"></div>
+    </div>
+    <div>
+      <h2>พิมพ์ทันที ไม่ต้องกดยืนยัน (คอมที่ต่อเครื่องพิมพ์)</h2>
+      <ol class="small" style="padding-left:20px;margin:0">
+        <li>ตั้งเครื่องพิมพ์ใบเสร็จเป็น "เครื่องพิมพ์เริ่มต้น" ของ Windows (Settings › Printers › เลือกเครื่อง › Set as default) และปิด "Let Windows manage my default printer"</li>
+        <li>คลิกขวาที่หน้าจอ › New › Shortcut แล้ววางบรรทัดนี้ ตั้งชื่อว่า "ลงบิล"<br><code style="user-select:all;word-break:break-all">"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --kiosk-printing --app=https://tawatta.github.io/voice-bill-app/</code></li>
+        <li>ปิด Edge ทุกหน้าต่างก่อน แล้วเปิดแอปจากไอคอน "ลงบิล" ทุกครั้ง กดพิมพ์บิลแล้วจะออกเครื่องพิมพ์ทันที</li>
+      </ol>
+      <p class="small">ถ้าบิลออกมาตัวเล็กหรือขอบไม่พอดี ให้ตั้งขนาดกระดาษของเครื่องพิมพ์เป็น 80 มม. ในหน้าตั้งค่าเครื่องพิมพ์ (Printing preferences)</p>
+    </div>
+    <div>
+      <h2>สำรองข้อมูล</h2>
+      <p class="small">ดาวน์โหลดบิลทั้งหมด (ทุกบรรทัดสินค้า ราคา สถานะจ่ายเงิน/ยกเลิก) เป็นไฟล์เปิดด้วย Excel ได้ แนะนำให้กดเก็บไว้เดือนละครั้ง</p>
+      <div class="acts"><button class="pri" id="bkAll">ดาวน์โหลดบิลทั้งหมด (Excel)</button></div>
+      <p class="small" id="bkMsg"></p>
     </div>
     <div id="resetBox" hidden>
       <h2>เริ่มใหม่ (ล้างข้อมูลทดลอง)</h2>

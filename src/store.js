@@ -46,7 +46,7 @@ function localStore() {
     onPrices(cb) { subs.prices.push(cb); cb(all('prices')); },
     onStock(cb) { (subs.stock = subs.stock || []).push(cb); cb(LS.get('stock', {}), LS.get('stockIn', [])); },
     async saveStock(pid, d) { const o = LS.get('stock', {}); if (d) o[pid] = d; else delete o[pid]; LS.set('stock', o); (subs.stock || []).forEach(f => f(o, LS.get('stockIn', []))); },
-    async addStockIn(r) { const a = LS.get('stockIn', []); a.push(r); LS.set('stockIn', a); (subs.stock || []).forEach(f => f(LS.get('stock', {}), a)); },
+    async addStockIn(r) { const a = LS.get('stockIn', []).filter(x => !r.id || x.id !== r.id); a.push(r); LS.set('stockIn', a); (subs.stock || []).forEach(f => f(LS.get('stock', {}), a)); },
     async savePrice(k, d) { const o = all('prices'); o[k] = d; LS.set('prices', o); emit('prices', o); },
     onCustAlias(cb) { (subs.ca = subs.ca || []).push(cb); cb(LS.get('custAlias', {})); },
     async saveCustAlias(m) { const o = { ...LS.get('custAlias', {}), ...m }; LS.set('custAlias', o); (subs.ca || []).forEach(f => f(o)); },
@@ -59,6 +59,13 @@ function localStore() {
       if (opt.prices) LS.set('prices', {});
       const s = all('settings') || {}; LS.set('settings', { ...s, nextDoc: 1 });
     },
+    /* ---- purchases (bills the shop pays: goods from suppliers, expenses) ---- */
+    async loadPurchases(from, to) { return LS.get('purchases', []).filter(p => p.date >= from && p.date < to).sort((a, b) => a.date - b.date); },
+    async savePurchase(p) { const a = LS.get('purchases', []).filter(x => x.id !== p.id); a.push(p); LS.set('purchases', a); },
+    async deletePurchase(id) { LS.set('purchases', LS.get('purchases', []).filter(x => x.id !== id)); const o = LS.get('purchaseImg', {}); delete o[id]; LS.set('purchaseImg', o); },
+    async savePurchaseImg(id, img) { const o = LS.get('purchaseImg', {}); o[id] = img; LS.set('purchaseImg', o); },
+    async getPurchaseImg(id) { return LS.get('purchaseImg', {})[id] || null; },
+    async removeStockIn(id) { const a = LS.get('stockIn', []).filter(x => x.id !== id); LS.set('stockIn', a); (subs.stock || []).forEach(f => f(LS.get('stock', {}), a)); },
     async nextDocNo(suggest) { const s = all('settings') || {}; const n = Math.max(+s.nextDoc || 1, +suggest || 0); LS.set('settings', { ...s, nextDoc: n + 1 }); return n; },
   };
 }
@@ -127,6 +134,18 @@ function firebaseStore() {
     },
     saveStock(pid, d) { return d ? setDoc(doc(db, 'stock', pid), d) : deleteDoc(doc(db, 'stock', pid)); },
     addStockIn(r) { const { id, ...rest } = r; return setDoc(doc(db, 'stockIn', id), rest); },
+    /* ---- purchases (bills the shop pays: goods from suppliers, expenses) ---- */
+    async loadPurchases(from, to) {
+      const s = await getDocs(query(collection(db, 'purchases'), where('date', '>=', from), where('date', '<', to), orderBy('date'), limit(3000)));
+      return s.docs.map(d => ({ ...d.data(), id: d.id }));
+    },
+    savePurchase(p) { const { id, ...rest } = p; return setDoc(doc(db, 'purchases', id), rest); },
+    async deletePurchase(id) { await deleteDoc(doc(db, 'purchases', id)); await deleteDoc(doc(db, 'purchaseImg', id)).catch(() => {}); },
+    // the photo sits in its own record so the month list stays light; opened only when asked
+    savePurchaseImg(id, img) { return setDoc(doc(db, 'purchaseImg', id), { img, at: Date.now() }); },
+    async getPurchaseImg(id) { const d = await getDoc(doc(db, 'purchaseImg', id)); return d.exists() ? d.data().img : null; },
+    removeStockIn(id) { return deleteDoc(doc(db, 'stockIn', id)); },
+
     onPrices(cb) { watch(collection(db, 'prices'), s => { const o = {}; s.docs.forEach(d => { o[d.id] = d.data(); }); cb(o); }); },
     savePrice(k, d) { return setDoc(doc(db, 'prices', k), d); },
     async savePriceDocs(list, onProgress) {
@@ -160,7 +179,7 @@ function firebaseStore() {
     /* Reset test data. Products, settings text, users and LINE links stay. */
     async backupData(opt = {}) {
       const o = { at: Date.now() };
-      for (const c of ['bills', 'inbox', 'stock', 'stockIn', 'prices']) {
+      for (const c of ['bills', 'inbox', 'stock', 'stockIn', 'prices', 'purchases']) {
         const q = await getDocs(collection(db, c)); o[c] = q.docs.map(d => ({ id: d.id, ...d.data() }));
       }
       const ctr = await getDoc(doc(db, 'config', 'counter')); o.counter = ctr.exists() ? ctr.data() : null;

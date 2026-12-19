@@ -401,13 +401,13 @@ async function habits(db, text, customers, draft, byId, cat) {
     c = hits.sort((a, b) => norm(b).length - norm(a).length)[0];
   }
   if (!c) return null;
-  const [bills, pd] = await Promise.all([db.query('bills', 'customer', 'EQUAL', c, ['items', 'created']), db.get('prices/' + ckey(c)).catch(() => null)]);
+  const [bills, pd] = await Promise.all([db.query('bills', 'customer', 'EQUAL', c, ['items', 'created', 'void']), db.get('prices/' + ckey(c)).catch(() => null)]);
   const m = new Map();
   for (const t of (pd && Array.isArray(pd.top) ? pd.top : [])) {
     const p = t && t.p && byId.get(t.p); if (!p) continue;
     m.set(p.id, { p, n: +t.n || 1, units: new Map([[t.u || '', +t.n || 1]]), said: new Set() });
   }
-  for (const b of bills) for (const i of b.items || []) {
+  for (const b of bills) if (!b.void) for (const i of b.items || []) {
     const p = i.pid && byId.get(i.pid); if (!p) continue;
     const h = m.get(p.id) || { p, n: 0, units: new Map(), said: new Set() };
     h.n++; h.units.set(i.unit || '', (h.units.get(i.unit || '') || 0) + 1); if (i.raw) h.said.add(i.raw);
@@ -761,7 +761,7 @@ const gotAt = x => +(x.got || x.first || x.at || x.created || 0);
 const needsPrint = x => x.from === 'line' && !x.printedAt;
 async function boardData(env, db) {
   const t0 = dayStart();
-  const [inbox, unpaid, today] = await Promise.all([db.list('inbox'), db.query('bills', 'unpaid', 'EQUAL', true), db.query('bills', 'created', 'GREATER_THAN_OR_EQUAL', t0)]);
+  const [inbox, unpaid, today] = await Promise.all([db.list('inbox'), db.query('bills', 'unpaid', 'EQUAL', true), db.query('bills', 'created', 'GREATER_THAN_OR_EQUAL', t0)]).then(([a, u, t]) => [a, u, t.filter(x => !x.void)]);
   const drafts = inbox.filter(x => x.status === 'draft');
   const waiting = today.filter(needsPrint);
   // strictly the order they came in, first one on top (user); ⚡ urgent is only a mark
@@ -1114,11 +1114,26 @@ async function apiRead(req, env) {
     const env2 = { ...env, deadline: Date.now() + 25000 };
     if (b.image && String(b.image).length > 8000000) return out({ error: 'รูปใหญ่เกินไป' }, 413);
     const input = b.image ? { kind: 'image', media: { type: 'image/jpeg', body: Uint8Array.from(atob(b.image), c => c.charCodeAt(0)).buffer } } : b.audio ? { kind: 'audio', heardHint: String(b.text || '').slice(0, 1000), media: { type: 'audio/wav', body: Uint8Array.from(atob(b.audio), c => c.charCodeAt(0)).buffer } } : { text: String(b.text || '').slice(0, 4000) };
+    if (b.buy && b.image) return out(await readBuy(env2, String(b.image)));
     return out(await readOnly(env2, db, input));
   } catch (e) {
     console.log('api/read', e && e.stack || e);
     return out({ error: String(e && e.message || e).slice(0, 200) }, 500);
   }
+}
+// A supplier's bill (what the shop bought) or an expense receipt, read from a photo for the app's ซื้อเข้า page.
+async function readBuy(env, image) {
+  const prompt = `รูปนี้คือบิล/ใบส่งของ/ใบเสร็จที่ร้านขายส่งของชำ "จ่ายเงินออกไป" (ซื้อสินค้ามาขาย จากร้านส่ง/บริษัท หรือเป็นค่าใช้จ่าย เช่น ค่าน้ำมัน ค่าไฟ) อ่านแล้วตอบเป็น JSON เท่านั้น:
+{"vendor": ชื่อร้าน/บริษัทที่ออกบิล, "docNo": เลขที่บิล, "date": วันที่ในบิล YYYY-MM-DD เป็น ค.ศ. (ถ้าเป็น พ.ศ. ให้ลบ 543), "total": ยอดรวมที่ต้องจ่ายทั้งสิ้น,
+ "kind": "goods" ถ้าซื้อสินค้ามาขายต่อ หรือ "expense" ถ้าเป็นค่าใช้จ่าย, "cat": ถ้าเป็นค่าใช้จ่ายให้เลือกจาก ค่าน้ำมัน ค่าไฟ ค่าน้ำ ค่าแรง ค่าเช่า ค่าซ่อม ค่าขนส่ง อื่นๆ,
+ "items": [{"name": ชื่อสินค้าตามที่เขียนในบิล, "qty": จำนวน, "unit": หน่วย เช่น ลัง แพ็ค กระสอบ โหล, "each": ราคาต่อหน่วย, "total": ยอดเงินของบรรทัด}],
+ "note": สรุปสั้นๆ ว่าซื้ออะไร ไม่เกิน 60 ตัวอักษร}
+ตัวเลขให้เป็นตัวเลขล้วน ไม่มีจุลภาค ถ้าอ่านค่าไหนไม่ออกให้เว้นไว้ (ไม่ต้องเดา) ส่วนลดท้ายบิลให้หักออกจาก total แล้ว`;
+  const txt = await callGemini(env, [{ text: prompt }, { inlineData: { mimeType: 'image/jpeg', data: image } }], { responseMimeType: 'application/json' }, { first: env.IMAGE_MODEL || 'gemini-3.5-flash', firstMs: 14000 });
+  let j; try { j = JSON.parse(txt.replace(/^```(?:json)?|```$/g, '').trim()); } catch { throw new Error('AI อ่านบิลไม่ออก ลองถ่ายใหม่ให้ชัดขึ้น'); }
+  const num = v => { const n = +String(v ?? '').replace(/,/g, ''); return n > 0 ? Math.round(n * 100) / 100 : ''; };
+  return { vendor: String(j.vendor || '').slice(0, 80), docNo: String(j.docNo || '').slice(0, 40), date: String(j.date || ''), total: num(j.total), kind: j.kind === 'expense' ? 'expense' : 'goods', cat: String(j.cat || ''), note: String(j.note || '').slice(0, 120),
+    items: (Array.isArray(j.items) ? j.items : []).slice(0, 80).map(i => ({ name: String(i.name || '').slice(0, 80), qty: num(i.qty) || 1, unit: String(i.unit || ''), each: num(i.each), total: num(i.total) })).filter(i => i.name) };
 }
 // Same reading as a LINE order, without drafts or replies.
 async function readOnly(env, db, input) {
