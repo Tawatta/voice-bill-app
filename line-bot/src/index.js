@@ -104,7 +104,7 @@ async function pair(env, db, ev, uid, code) {
 }
 
 function helpText() {
-  return { type: 'text', text: 'ส่งออเดอร์มาได้ 3 แบบ:\n• พิมพ์ เช่น เจ๊หนิง อายิ500 2 ลัง น้ำมะขามใหญ่ 1 ลัง\n• กดไมค์ส่งข้อความเสียง พูดแบบเดียวกัน\n• ถ่ายรูปใบสั่งที่เขียนมือ\nบอทจะส่งบิลกลับมาให้ตรวจ กด "ยืนยัน" จะได้ใบเสร็จพร้อมปุ่มพิมพ์\nผิดหลายอย่าง กด ✏️ แก้บิลนี้ ในบิลร่าง\nเมนูด้านล่าง "ออเดอร์วันนี้" = หน้ารวมงาน บอกว่าบิลไหน ①ต้องตรวจ ②รอพิมพ์ ③เสร็จแล้ว เรียงอันที่มาก่อนไว้บน กด ⚡ ให้อันด่วนขึ้นบนสุด แตะบิลเพื่อแก้' };
+  return { type: 'text', text: 'ส่งออเดอร์มาได้ 3 แบบ:\n• พิมพ์ เช่น เจ๊หนิง อายิ500 2 ลัง น้ำมะขามใหญ่ 1 ลัง\n• กดไมค์ส่งข้อความเสียง พูดแบบเดียวกัน\n• ถ่ายรูปใบสั่งที่เขียนมือ\nบอทจะส่งบิลกลับมาให้ตรวจ กด "ยืนยัน" จะได้ใบเสร็จพร้อมปุ่มพิมพ์\nผิดหลายอย่าง กด ✏️ แก้บิลนี้ ในบิลร่าง\nเมนูด้านล่าง "ออเดอร์วันนี้" = หน้ารวมงาน บอกว่าบิลไหน ①ต้องตรวจ ②รอพิมพ์ ③เสร็จแล้ว เรียงตามเวลาที่ส่งมา มาก่อนอยู่บน กด ⚡ ทำเครื่องหมายอันด่วน แตะบิลเพื่อแก้' };
 }
 
 /* ---------------- reading an order ---------------- */
@@ -764,10 +764,10 @@ async function boardData(env, db) {
   const [inbox, unpaid, today] = await Promise.all([db.list('inbox'), db.query('bills', 'unpaid', 'EQUAL', true), db.query('bills', 'created', 'GREATER_THAN_OR_EQUAL', t0)]);
   const drafts = inbox.filter(x => x.status === 'draft');
   const waiting = today.filter(needsPrint);
-  // urgent first, then the order they came in (oldest first), so nothing waits forever
+  // strictly the order they came in, first one on top (user); ⚡ urgent is only a mark
   const todo = [...drafts.map(x => ({ ...x, _k: 'd' })), ...waiting.map(x => ({ ...x, _k: 'w' }))]
-    .sort((a, b) => (!!b.urgent - !!a.urgent) || (gotAt(a) - gotAt(b)));
-  const done = today.filter(x => !needsPrint(x)).sort((a, b) => (b.printedAt || b.created || 0) - (a.printedAt || a.created || 0));
+    .sort((a, b) => gotAt(a) - gotAt(b));
+  const done = today.filter(x => !needsPrint(x)).sort((a, b) => gotAt(a) - gotAt(b));
   const un = unpaid.sort((a, b) => (b.created || 0) - (a.created || 0));
   return { todo, drafts, waiting, done, un, todayCount: today.length, todayTotal: today.reduce((a, x) => a + (+x.total || 0), 0) };
 }
@@ -811,7 +811,7 @@ async function boardPage(env, key, tab, origin) {
       : needsPrint(x) ? `<button class="b" data-act="printed" style="flex:0 0 auto;padding:0 10px;font-size:13px">พิมพ์แล้ว ✓</button><a class="b g" href="${href}">🖨 พิมพ์</a>`
       : `<a class="b" href="${href}">🖨 พิมพ์ซ้ำ</a>${x.unpaid ? '<button class="b g" data-act="paid">✓ จ่ายแล้ว</button>' : '<button class="b" data-act="unpaid">ยังไม่จ่าย</button>'}`;
     const urg = kind === 't' ? `<button class="ug${x.urgent ? ' on' : ''}" data-act="urgent">${x.urgent ? '⚡ ด่วน ✓' : '⚡ ทำด่วน'}</button>` : '';
-    const when = x._k === 'd' ? 'รับมา ' + tm(gotAt(x)) + ' · ' + ago(gotAt(x)) : '#' + e(x.doc) + ' · ' + tm(x.created || x.date || 0) + (x.printedAt ? ' · พิมพ์ ' + hm(x.printedAt) : '');
+    const when = x._k === 'd' ? 'รับมา ' + tm(gotAt(x)) + ' · ' + ago(gotAt(x)) : 'รับมา ' + tm(gotAt(x)) + ' · #' + e(x.doc) + (x.printedAt ? ' · พิมพ์ ' + hm(x.printedAt) : '');
     return `<div class="c${x.urgent && kind === 't' ? ' urg' : ''} k-${cl}" data-id="${e(x.id)}" data-k="${x._k === 'd' ? 'd' : 'b'}" data-href="${href}">
 <div class="tp"><span class="pill ${cl}">${lb}</span>${urg}</div>
 <div class="h"><b>${e(x.customer || '(ยังไม่มีชื่อลูกค้า)')}</b><em>${tot(x) ? e(money(tot(x))) : '-'}</em></div>
@@ -840,7 +840,7 @@ header{background:#fff;position:sticky;top:0;z-index:5;border-bottom:1px solid #
 <header><h1>📋 ออเดอร์ <a href="">↻ รีเฟรช</a></h1>
 <div class="cnt"><div class="r"><b>${d.drafts.length}</b>ต้องตรวจ</div><div class="o"><b>${d.waiting.length}</b>รอพิมพ์</div><div class="g"><b>${d.done.length}</b>เสร็จวันนี้</div><div><b style="font-size:15px;line-height:1.6">${e(money(d.todayTotal))}</b>ยอดวันนี้</div></div>
 <div class="tabs"><button data-t="todo">ต้องทำ<span class="n${d.todo.length ? ' r' : ''}">${d.todo.length}</span></button><button data-t="done">เสร็จวันนี้<span class="n">${d.done.length}</span></button><button data-t="un">ยังไม่จ่าย<span class="n${d.un.length ? ' r' : ''}">${d.un.length}</span></button></div></header>
-<div class="p" id="p-todo"><p class="hint">เรียงอันที่ส่งมาก่อนอยู่บน · กด ⚡ ให้อันด่วนขึ้นบนสุด · แตะบิลเพื่อตรวจ/แก้</p>${list(d.todo, 't', 'ไม่มีงานค้าง ทำครบแล้ว 👍')}</div>
+<div class="p" id="p-todo"><p class="hint">เรียงตามเวลาที่ส่งมา มาก่อนอยู่บน · กด ⚡ เพื่อทำเครื่องหมายว่าด่วน · แตะบิลเพื่อตรวจ/แก้</p>${list(d.todo, 't', 'ไม่มีงานค้าง ทำครบแล้ว 👍')}</div>
 <div class="p" id="p-done">${list(d.done.map(mark), 'p', 'วันนี้ยังไม่มีบิลที่พิมพ์แล้ว')}</div>
 <div class="p" id="p-un">${d.un.length ? `<div class="tot">ค้างทั้งหมด ${d.un.length} บิล · ${e(money(sumUn))} บาท</div>` : ''}${list(d.un.map(mark), 'u', 'ไม่มีบิลค้างจ่าย 🎉')}</div>
 <script>
