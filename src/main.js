@@ -351,11 +351,11 @@ $('#go').onclick=()=>parseNow(null);
 /* The original order (photo or text) stays on top of the bill while checking it, so nobody has to remember it. */
 function setSource(o){const box=$('#srcBox');if(!o||(!o.img&&!o.text)){box.hidden=true;$('#srcBody').innerHTML='';return}
   $('#srcHead').textContent=o.img?'📷 รูปต้นฉบับ':o.kind==='audio'?'🎤 เสียงที่ได้ยิน':'📄 ข้อความต้นฉบับ';
-  $('#srcBody').innerHTML=o.img?`<img src="${esc(o.img)}" alt="รูปใบสั่ง"><div class="small">แตะรูปเพื่อขยาย/ย่อ</div>`:esc(o.text);box.open=true;box.hidden=false}
+  $('#srcBody').innerHTML=o.img?`<img src="${esc(o.img)}" alt="รูปใบสั่ง"><div class="small">แตะรูปเพื่อขยาย/ย่อ</div>${o.text?`<div class="srctx">${esc(o.text)}</div>`:''}`:esc(o.text);box.open=true;box.hidden=false}
 $('#srcBox').addEventListener('toggle',()=>{$('#srcTog').textContent=$('#srcBox').open?'ซ่อน ▴':'ดู ▾'});
 $('#srcX').onclick=e=>{e.preventDefault();setSource(null)};
 $('#srcBody').addEventListener('click',e=>{if(e.target.tagName==='IMG')e.target.classList.toggle('big')});
-function inboxSource(b){return b.imgId&&b.imgKey&&lineCfg.botUrl?{img:lineCfg.botUrl+'/img/'+b.imgId+'?k='+b.imgKey}:(b.orig||b.src)?{text:b.orig||String(b.src).replace(/^[📷🎤] ?/u,''),kind:b.origKind}:null}
+function inboxSource(b){return b.imgId&&b.imgKey&&lineCfg.botUrl?{img:lineCfg.botUrl+'/img/'+b.imgId+'?k='+b.imgKey,text:b.orig||''}:(b.orig||b.src)?{text:b.orig||String(b.src).replace(/^[📷🎤] ?/u,''),kind:b.origKind}:null}
 /* Photo of a slip or bill: shrink it on the phone, the bot's server reads it like a LINE photo. */
 function shrinkImage(file,max=1600){return new Promise((ok,bad)=>{const img=new Image();img.onload=()=>{const s=Math.min(1,max/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(img.src);ok(c.toDataURL('image/jpeg',.85).split(',')[1])};img.onerror=()=>bad(new Error('เปิดรูปไม่ได้'));img.src=URL.createObjectURL(file)})}
 $('#photoIn').onchange=async e=>{const f=e.target.files&&e.target.files[0];e.target.value='';if(!f)return;
