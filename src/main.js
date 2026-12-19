@@ -913,11 +913,18 @@ function renderOrd(){const n=$('#ordN');const {drafts,today}=ordRows();const tod
   const lbl={chk:'ต้องตรวจ',prn:'รอพิมพ์',ok:'พิมพ์แล้ว'};
   const tot=rows.reduce((a,x)=>a+billTotal(x.b),0);
   $('#ordList').innerHTML=(rows.length?`<p class="small" style="margin:0 0 6px">${rows.length} บิล${tot?` · ${esc(money(tot))} บาท`:''} · เรียงตามเวลาที่ส่งมา มาก่อนอยู่บน</p>`:'')+(rows.length?rows.map((x,qi)=>{const b=x.b;const its=b.items||[];const tm=new Date(x.at||Date.now()).toTimeString().slice(0,5);
-    return `<div class="orow" data-k="${x.k}" data-id="${esc(b.id)}" role="button" tabindex="0"><span class="qn">${qi+1}</span><div class="who"><b>${esc(b.customer||'(ไม่มีชื่อลูกค้า)')}</b>${b.urgent?'<span class="st un">⚡ ด่วน</span>':''}<span class="st ${x.st}">${lbl[x.st]}</span>${x.k==='b'&&b.unpaid?'<span class="st un">ยังไม่จ่าย</span>':''}${b.from==='line'||x.k==='d'?'<span class="st src">LINE</span>':''}<span><b class="tm">มา ${tm} น.</b> · ${x.k==='b'?'#'+esc(b.doc)+' · ':''}${its.length} รายการ${x.k==='d'&&(b.okBy||b.by)?' · ส่งโดย '+esc(b.okBy||b.by):''}</span><span class="pit">${esc(payItems(b))}</span></div><em>${billTotal(b)?esc(money(billTotal(b))):'<span class="small">ไม่มีราคา</span>'}</em></div>`}).join('')
+    return `<div class="orow" data-k="${x.k}" data-id="${esc(b.id)}" role="button" tabindex="0"><span class="qn">${qi+1}</span><div class="who"><b>${esc(b.customer||'(ไม่มีชื่อลูกค้า)')}</b>${b.urgent?'<span class="st un">⚡ ด่วน</span>':''}<span class="st ${x.st}">${lbl[x.st]}</span>${x.k==='b'&&b.unpaid?'<span class="st un">ยังไม่จ่าย</span>':''}${b.from==='line'||x.k==='d'?'<span class="st src">LINE</span>':''}<span><b class="tm">มา ${tm} น.</b> · ${x.k==='b'?'#'+esc(b.doc)+' · ':''}${its.length} รายการ${x.k==='d'&&(b.okBy||b.by)?' · ส่งโดย '+esc(b.okBy||b.by):''}</span><span class="pit">${esc(payItems(b))}</span></div><em>${billTotal(b)?esc(money(billTotal(b))):'<span class="small">ไม่มีราคา</span>'}</em><button type="button" class="o-del" aria-label="${x.k==='d'?'ลบบิลร่างนี้':'ยกเลิกบิลนี้'}">${x.k==='d'?'ลบ':'ยกเลิก'}</button></div>`}).join('')
     :`<p class="empty">${ORD.mode==='todo'?'ไม่มีงานค้าง 🎉':'ยังไม่มีบิลวันนี้'}</p>`)}
 $('#ordTabs').addEventListener('click',e=>{const b=e.target.closest('[data-o]');if(!b)return;ORD.mode=b.dataset.o;$('#ordTabs').querySelectorAll('[data-o]').forEach(x=>x.setAttribute('aria-selected',x===b?'true':'false'));renderOrd()});
 $('#ordQ').addEventListener('input',renderOrd);
 $('#ordList').addEventListener('click',e=>{const r=e.target.closest('.orow');if(!r)return;
+  // ลบ (LINE draft) / ยกเลิก (bill): tap twice, the first tap only arms the button
+  const del=e.target.closest('.o-del');if(del){e.stopPropagation();
+    if(!del.dataset.sure){del.dataset.sure=1;del.classList.add('sure');del.textContent=r.dataset.k==='d'?'กดอีกครั้งเพื่อลบ':'กดอีกครั้งเพื่อยกเลิก';setTimeout(()=>{if(del.isConnected){delete del.dataset.sure;del.classList.remove('sure');del.textContent=r.dataset.k==='d'?'ลบ':'ยกเลิก'}},4000);return}
+    if(r.dataset.k==='d'){const id=r.dataset.id;const b=inbox.find(x=>x.id===id);inbox=inbox.filter(x=>x.id!==id);if(fromInbox===id)fromInbox=null;renderInbox();
+      store.deleteInbox(id).then(()=>toast(`ลบบิลร่าง ${b&&b.customer||''} แล้ว`)).catch(fail('ลบไม่สำเร็จ'))}
+    else{const b=bills.find(x=>x.id===r.dataset.id);if(b)setVoid(b,true)}
+    return}
   if(r.dataset.k==='d'){const b=inbox.find(x=>x.id===r.dataset.id);if(b)openDraft(b)}else{const b=bills.find(x=>x.id===r.dataset.id);if(b){openBill(b);showItems()}}});
 $('#ordList').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.closest('.orow'))e.target.click()});
 function renderLine(){const u=lineCfg.users||{};const ids=Object.keys(u);
