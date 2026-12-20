@@ -72,6 +72,7 @@ function localStore() {
     async saveSettings(s) { LS.set('settings', s); emit('settings', s); },
     onRecentBills(cb) { subs.bills.push(cb); cb(all('bills').slice(0, 60)); },
     async saveBill(b) { const a = all('bills').filter(x => x.id !== b.id); a.push(b); a.sort((x, y) => y.created - x.created); LS.set('bills', a.slice(0, 3000)); emit('bills', a.slice(0, 60)); },
+    async patchBill(id, f) { const a = all('bills'); const i = a.findIndex(x => x.id === id); if (i >= 0) { a[i] = { ...a[i], ...f }; LS.set('bills', a); emit('bills', a.slice(0, 60)); } },
     async loadRange(from, to) { return all('bills').filter(b => b.created >= from && b.created < to); },
     async loadUnpaid() { return all('bills').filter(b => b.unpaid); },
     async loadPaid(from) { return all('bills').filter(b => b.paidAt >= from); },
@@ -221,7 +222,10 @@ function firebaseStore() {
     onSettings(cb) { watch(doc(db, 'config', 'settings'), s => cb(s.exists() ? s.data() : null)); },
     saveSettings(s) { return setDoc(doc(db, 'config', 'settings'), s); },
     onRecentBills(cb) { watch(query(collection(db, 'bills'), orderBy('created', 'desc'), limit(60)), s => cb(s.docs.map(d => ({ ...d.data(), id: d.id })))); },
-    saveBill(b) { const { id, ...rest } = b; return setDoc(doc(db, 'bills', id), rest); },
+    // merge: fields this device doesn't know about (delivered photo set by the LINE bot, etc.) are never wiped by an edit
+    saveBill(b) { const { id, ...rest } = b; return setDoc(doc(db, 'bills', id), rest, { merge: true }); },
+    // change only a few fields (paid / cancelled) so an older copy of the bill on this device can't undo someone else's change
+    patchBill(id, f) { return setDoc(doc(db, 'bills', id), f, { merge: true }); },
     saveClip(id, c) { return setDoc(doc(db, 'voiceClips', id), { ...c, bytes: String(c.audio || '').length }); },
     async loadPaid(from) { const s = await getDocs(query(collection(db, 'bills'), where('paidAt', '>=', from), limit(1000))); return s.docs.map(d => ({ ...d.data(), id: d.id })); },
     async loadUnpaid() { const s = await getDocs(query(collection(db, 'bills'), where('unpaid', '==', true), limit(1000))); return s.docs.map(d => ({ ...d.data(), id: d.id })); },
