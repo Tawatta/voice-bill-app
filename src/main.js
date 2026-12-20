@@ -164,7 +164,10 @@ const r2=n=>Math.round(n*100)/100;
 function eachOf(i){if(+i.each>0)return +i.each;const q=+i.qty||0;return q>0&&i.price!==''&&+i.price>0?r2(+i.price/q):''}
 function toItem(x,pid){
   const p=pid?products.find(q=>q.id===pid):null;const mt=p?{p,s:1}:match(x.raw);
-  return {id:uid(),raw:x.raw,pid:mt?mt.p.id:null,name:mt?mt.p.name:x.raw,qty:x.qty||1,unit:(mt?fitUnit(mt.p,x.unit):x.unit)||(mt?usualUnit(mt.p):'')||'ลัง',price:x.price===''||x.price==null?'':+x.price,each:+x.each>0?+x.each:'',sure:mt?mt.s:0}}
+  const e=+x.each>0?+x.each:(+x.price>0?+x.price/(+x.qty||1):0);const byP=mt&&!x.unit&&e?unitByPrice(mt.p,e):'';
+  return {id:uid(),raw:x.raw,pid:mt?mt.p.id:null,name:mt?mt.p.name:x.raw,qty:x.qty||1,unit:byP||(mt?fitUnit(mt.p,x.unit):x.unit)||(mt?usualUnit(mt.p):'')||'ลัง',price:x.price===''||x.price==null?'':+x.price,each:+x.each>0?+x.each:'',sure:mt?mt.s:0}}
+/* No unit written but a price ("อายิโล 1 2280"): the unit whose usual price is closest (ลัง 2,280, not แพ็ค 458). */
+function unitByPrice(p,e){let best='',bd=1e9;for(const u of p.units||[]){const g=+u.p>0?+u.p:0;if(!g)continue;const d=Math.abs(Math.log(e/g));if(d<bd){bd=d;best=u.u}}return bd<=Math.log(1.35)?best:''}
 /* The unit this customer usually takes this product in, else the unit it usually sells in. */
 function usualUnit(p,c){const t=custTop(c).get(p.id);return (t&&t.u)||p.unit||''}
 /* "กิโล" said for a product sold in "โล" (and the reverse) is the same unit. */
@@ -558,14 +561,36 @@ async function dualMic(){
 function renderProducts(){
   const q=norm($('#pSearch').value);const list=q?products.filter(p=>norm(p.name+(p.aliases||[]).join('')+(p.group||'')).includes(q)):products;
   $('#pCount').textContent=`ทั้งหมด ${products.length} รายการ`+(q?` · พบ ${list.length}`:'');
-  $('#pBody').innerHTML=list.slice(0,400).map(p=>`<tr data-id="${esc(p.id)}"><td><input class="e-name" value="${esc(p.name)}" aria-label="ชื่อสินค้า">${p.group?`<span class="uinfo">กลุ่ม ${esc(p.group)}</span>`:''}${(p.units||[]).some(u=>+u.n>1)?`<span class="uinfo">${(p.units||[]).filter(u=>+u.n>1).map(u=>`1 ${esc(u.u)} = ${esc(u.n)} ${esc(p.sunit||'')}`).join(' · ')}${+p.rank?` · ขาย ${esc(p.rank)} ครั้ง/ปี`:''}</span>`:(+p.rank?`<span class="uinfo">ขาย ${esc(p.rank)} ครั้ง/ปี</span>`:'')}</td><td><select class="e-unit" aria-label="หน่วย">${unitOpts(p.unit)}</select></td><td>${(p.aliases||[]).map((a,i)=>`<span class="tag">${esc(a)}<button class="e-ral" data-a="${i}" aria-label="ลบชื่อนี้">×</button></span>`).join('')}<input class="e-al" placeholder="+ ชื่อเรียกอื่น" aria-label="เพิ่มชื่อเรียกอื่น" style="margin-top:4px"></td><td><button class="e-del">ลบ</button></td></tr>`).join('')||'<tr><td colspan="4" class="small">ยังไม่มีสินค้า</td></tr>'}
+  $('#pBody').innerHTML=list.slice(0,400).map(p=>`<tr data-id="${esc(p.id)}"><td><input class="e-name" value="${esc(p.name)}" aria-label="ชื่อสินค้า">${p.group?`<span class="uinfo">กลุ่ม ${esc(p.group)}</span>`:''}<span class="uinfo">${unitChain(p)||'ยังไม่ได้ใส่หน่วยย่อย'}${+p.rank?` · ขาย ${esc(p.rank)} ครั้ง/ปี`:''} <button type="button" class="e-units linkb">✏️ หน่วย/ราคา</button></span>${UE===p.id?unitEditor(p):''}</td><td><select class="e-unit" aria-label="หน่วย">${unitOpts(p.unit)}</select></td><td>${(p.aliases||[]).map((a,i)=>`<span class="tag">${esc(a)}<button class="e-ral" data-a="${i}" aria-label="ลบชื่อนี้">×</button></span>`).join('')}<input class="e-al" placeholder="+ ชื่อเรียกอื่น" aria-label="เพิ่มชื่อเรียกอื่น" style="margin-top:4px"></td><td><button class="e-del">ลบ</button></td></tr>`).join('')||'<tr><td colspan="4" class="small">ยังไม่มีสินค้า</td></tr>'}
+/* Units of a product, biggest first: "1 ลัง = 6 แพ็ค · 1 แพ็ค = 5 ห่อ" (stored as how many of the smallest unit: ลัง 30, แพ็ค 5, ห่อ 1). */
+let UE=null;
+function unitRows(p){const us=(p.units||[]).filter(u=>u&&u.u).map(u=>({u:u.u,n:+u.n||1,p:+u.p||0})).sort((a,b)=>b.n-a.n);
+  if(!us.length&&p.unit)us.push({u:p.unit,n:1,p:0});return us}
+function unitChain(p){const us=unitRows(p);if(us.length<2)return '';const out=[];for(let i=0;i<us.length-1;i++)out.push(`1 ${esc(us[i].u)} = ${esc(+(us[i].n/us[i+1].n).toFixed(2))} ${esc(us[i+1].u)}`);return out.join(' · ')}
+function unitEditor(p){const us=unitRows(p);if(!us.length)us.push({u:p.unit||'ลัง',n:1,p:0});
+  const row=(x,i,nx)=>`<div class="uerow"><select class="ue-u" aria-label="หน่วย">${unitOpts(x.u)}</select>${nx?`<span>1 หน่วยนี้ =</span><input class="ue-k" type="number" inputmode="decimal" min="1" step="any" value="${esc(+(x.n/nx.n).toFixed(2))}" aria-label="จำนวนหน่วยถัดไป"><span class="ue-nx">${esc(nx.u)}</span>`:'<span class="small">หน่วยเล็กสุด</span>'}<span>· ราคา</span><input class="ue-p" type="number" inputmode="decimal" min="0" step="any" value="${x.p||''}" placeholder="ราคา/หน่วย" aria-label="ราคาต่อหน่วย"><button type="button" class="ue-del" aria-label="ลบหน่วยนี้">×</button></div>`;
+  return `<div class="uedit"><p class="small">เรียงจากหน่วยใหญ่ไปเล็ก เช่น 1 ลัง = 6 แพ็ค, 1 แพ็ค = 5 ห่อ · ราคาไว้ให้ระบบเดาหน่วยเวลาไม่ได้เขียนหน่วย (เช่น "อายิโล 1 2280" = 1 ลัง)</p>${us.map((x,i)=>row(x,i,us[i+1])).join('')}<div class="acts" style="margin:6px 0 0"><button type="button" class="ue-add">+ เพิ่มหน่วยเล็กกว่า</button><button type="button" class="pri ue-save">บันทึกหน่วย</button><button type="button" class="ue-no">ปิด</button></div></div>`}
+function readUnits(box){const rows=[...box.querySelectorAll('.uerow')].map(r=>({u:r.querySelector('.ue-u').value,k:+(r.querySelector('.ue-k')?.value||1)||1,p:+r.querySelector('.ue-p').value||0}));
+  let n=1;const out=[];for(let i=rows.length-1;i>=0;i--){if(i<rows.length-1)n=n*(rows[i].k||1);out.unshift({u:rows[i].u,n:Math.round(n*1000)/1000,p:rows[i].p})}
+  return out.filter((x,i,a)=>x.u&&a.findIndex(y=>y.u===x.u)===i)}
 const pOf=el=>products.find(p=>p.id===el.closest('tr')?.dataset.id);
 $('#pBody').addEventListener('change',e=>{const p=pOf(e.target);if(!p)return;const c=e.target.classList;
+  if(e.target.closest('.uedit')){if(c.contains('ue-u')){const rows=[...e.target.closest('.uedit').querySelectorAll('.uerow')];rows.forEach((r,i)=>{const nx=r.querySelector('.ue-nx');if(nx&&rows[i+1])nx.textContent=rows[i+1].querySelector('.ue-u').value})}return}
   if(c.contains('e-name')&&e.target.value.trim())saveProduct({...p,name:e.target.value.trim()});
   else if(c.contains('e-unit'))saveProduct({...p,unit:e.target.value});
   else if(c.contains('e-al')){const v=e.target.value.split('/').map(s=>s.trim()).filter(Boolean);if(v.length)saveProduct({...p,aliases:[...(p.aliases||[]),...v]})}});
 let delArm=null;
 $('#pBody').addEventListener('click',e=>{const p=pOf(e.target);if(!p)return;
+  const c=e.target.classList;
+  if(c.contains('e-units')){UE=UE===p.id?null:p.id;renderProducts();return}
+  const box=e.target.closest('.uedit');
+  if(box){
+    if(c.contains('ue-no')){UE=null;renderProducts();return}
+    if(c.contains('ue-del')){if(box.querySelectorAll('.uerow').length>1)e.target.closest('.uerow').remove();return}
+    if(c.contains('ue-add')){const tmp={...p,units:[...readUnits(box).map(x=>({...x,n:x.n*10})),{u:'ห่อ',n:1,p:0}]};box.outerHTML=unitEditor(tmp);return}
+    if(c.contains('ue-save')){const us=readUnits(box);const sunit=us.length?us[us.length-1].u:p.sunit||'';
+      saveProduct({...p,units:us,sunit,unit:us.some(x=>x.u===p.unit)?p.unit:(us[0]&&us[0].u)||p.unit}).then(()=>{UE=null;toast('บันทึกหน่วยแล้ว: '+(unitChain({units:us})||us.map(x=>x.u).join(', ')))}).catch(fail('บันทึกไม่สำเร็จ'));return}
+    return}
   if(e.target.classList.contains('e-ral')){const a=[...(p.aliases||[])];a.splice(+e.target.dataset.a,1);saveProduct({...p,aliases:a})}
   else if(e.target.classList.contains('e-del')){if(delArm!==p.id){delArm=p.id;e.target.textContent='ยืนยันลบ';return}deleteProduct(p.id);delArm=null}});
 $('#pSearch').addEventListener('input',renderProducts);
@@ -1060,7 +1085,7 @@ function startData(){
 /* ---------- LINE bot: bills sent from LINE wait here ---------- */
 let inbox=[],lineCfg={},fromInbox=null,catTimer=null;
 function syncCatalog(){if(!store.syncCatalog)return;clearTimeout(catTimer);catTimer=setTimeout(()=>{
-  const list=byRank(products).map(p=>[p.id,p.name,p.unit||'',(p.aliases||[]).join('/'),(p.units||[]).filter(u=>u&&u.u&&+u.n>=1).map(u=>u.u+'='+u.n).join('/'),+p.rank||0].map(x=>String(x).replace(/[|\n]/g,' ')).join('|')).join('\n');
+  const list=byRank(products).map(p=>[p.id,p.name,p.unit||'',(p.aliases||[]).join('/'),(p.units||[]).filter(u=>u&&u.u&&+u.n>=1).map(u=>u.u+'='+u.n+(+u.p>0?'@'+u.p:'')).join('/'),+p.rank||0].map(x=>String(x).replace(/[|\n]/g,' ')).join('|')).join('\n');
   store.syncCatalog(list,knownCustomers().slice(0,500),{official:officialCust(),alias:custAlias}).catch(e=>console.warn('catalog',e))},4000)}
 $('#custHint')&&$('#custHint').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
   if(b.dataset.pick){$('#cust').value=b.dataset.pick;teachCust(b.dataset.from,b.dataset.pick);toast(`จำแล้ว: "${b.dataset.from}" = ${b.dataset.pick}`)}

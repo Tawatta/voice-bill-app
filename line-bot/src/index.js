@@ -531,6 +531,7 @@ async function order(env, db, ev, who, input) {
       raw: String(x.said || ''),
       qty: +x.qty || 1,
       unit: String(x.unit || (p && hab && (hab.list.find(h => h.p.id === p.id) || {}).unit) || (p && p.unit) || 'ลัง'),
+      nou: !String(x.unit || '').trim(),
       each: +x.each > 0 && !calcOf(x) ? +x.each : '',
       price: calcOf(x) ? calcOf(x) : +x.total > 0 ? +x.total : (+x.each > 0 ? Math.round(+x.each * (+x.qty || 1) * 100) / 100 : ''),
     };
@@ -538,6 +539,8 @@ async function order(env, db, ev, who, input) {
   let items = pf ? pf : perUnit(fixItems(items0, text, draft, isEdit), text);
   await bagPick(db, items, products).catch(e => console.log('bags', e));
   try { fixUnits(items, products, text, hab); } catch (e) { console.log('units', e); }
+  await unitByPrice(db, items, products, hab).catch(e => console.log('unitprice', e));
+  for (const i of items) delete i.nou;
   await fillPrices(db, items, hab, draft).catch(e => console.log('prices', e));
   const short = s => (s.length > 200 ? s.slice(0, 200) + '…' : s);
   // the AI says it is just talk and the words don't look like the shop's items: stay quiet, no draft
@@ -831,6 +834,27 @@ function fixUnits(items, products, text, hab) {
     const onLine = line ? us.find(u => new RegExp('\\d\\s*' + u.replace('.', '\\.') + '|' + u.replace('.', '\\.') + '\\s*\\d').test(line)) || Object.keys(UNIT_SAY).map(k => new RegExp('\\d\\s*' + k.replace('.', '\\.') + '(?![ก-ฮ])').test(line) ? UNIT_SAY[k].find(u => us.includes(u)) : '').find(Boolean) : '';
     const h = hab && hab.list.find(x => x.p.id === p.id);
     i.unit = onLine || (h && us.includes(h.unit) ? h.unit : '') || p.unit || us[0];
+  }
+}
+/* No unit written but a price ("อายิโล 1 2280"): the unit whose known price is closest (this customer's, the shop's last, or the
+   product's list price) wins, so 2,280 is 1 ลัง, not 1 แพ็ค. */
+async function unitByPrice(db, items, products, hab) {
+  const todo = items.filter(i => i.nou && i.pid && (+i.each > 0 || +i.price > 0));
+  if (!todo.length) return;
+  const byId = new Map(products.map(p => [p.id, p]));
+  const lp = (await db.get('config/lastPrices').catch(() => null)) || {};
+  const its = (hab && hab.prices && hab.prices.items) || {};
+  for (const i of todo) {
+    const p = byId.get(i.pid); if (!p) continue;
+    const e = +i.each > 0 ? +i.each : +i.price / (+i.qty || 1);
+    let best = '', bd = 1e9;
+    for (const part of String(p.units || '').split('/')) {
+      const [u, rest] = part.split('='); if (!u) continue;
+      const list = +String(rest || '').split('@')[1] || 0;
+      const c = its[ikey(p.id) + '~' + u], g = lp[ukey(p.id, u)];
+      for (const k of [c && +c.u, g && +g.u, list]) if (k > 0) { const d = Math.abs(Math.log(e / k)); if (d < bd) { bd = d; best = u; } }
+    }
+    if (best && bd <= Math.log(1.35)) i.unit = best;
   }
 }
 /* A name or nickname written exactly as one product (or a taught alias) wins over the AI's guess. */
