@@ -102,7 +102,7 @@ h2{font-size:22px;margin:22px 0 10px;line-height:1.2}
 .it .del{padding:0;background:transparent;font-size:22px;min-width:40px;border:0}
 .nrow{display:flex;gap:6px}.nrow input{flex:1;min-width:0}.nrow .f-sug{min-width:44px;padding:0;font-size:18px}
 .it .txtsug{margin:6px 0 2px}.sug{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;align-items:center}.it .sug .small{font-size:13px;color:var(--mute);width:100%}
-.it .sug .pick{min-height:40px;padding:6px 12px;font-size:15px;font-weight:500;background:var(--card);text-align:left}.it .sug .pick.on{border-color:var(--g);box-shadow:inset 0 0 0 1px var(--g)}
+.kbhint{display:none}@media(min-width:761px){.kbhint{display:block;margin:4px 0 0}}.pick.kb{outline:3px solid var(--g);outline-offset:1px;background:light-dark(#e3f6ec,#0d3a26)}.it .sug .pick{min-height:40px;padding:6px 12px;font-size:15px;font-weight:500;background:var(--card);text-align:left}.it .sug .pick.on{border-color:var(--g);box-shadow:inset 0 0 0 1px var(--g)}
 @media(max-width:600px){.it{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.it .pn{grid-column:1/-1}.it input,.it select{padding:8px 6px}.it label{font-size:12px}}
 .empty{color:var(--mute);padding:14px;border:1px dashed var(--line);border-radius:14px;text-align:center}
 .paper{background:#fff;color:#111;width:min(100%,340px);margin:0 auto;padding:18px 16px 26px;font:14px/1.45 Sarabun,Tahoma,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.15);border-radius:4px}
@@ -320,7 +320,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
           <div>
             <label for="txt">พูดหรือพิมพ์รายการ</label>
             <textarea id="txt" placeholder="เช่น เจ๊หนิง เอาอายิ 500 กรัม 2 ลัง น้ำมะขามใหญ่ 1 ลัง ราคา 350"></textarea>
-            <div class="sug txtsug" id="txtSug" hidden></div><p class="hint" id="micHint">กดไมค์สีเขียวแล้วพูดได้เลย พูดชื่อสินค้า จำนวน หน่วย (จะบอกราคาด้วยก็ได้ เช่น "ราคา 350")</p>
+            <div class="sug txtsug" id="txtSug" hidden></div><p class="hint kbhint">⌨️ พิมพ์ชื่อไม่กี่ตัว แล้วกด ↓ เลือก · Enter/Tab ใส่ชื่อ · Ctrl+Enter = ลงบิล · ชื่อที่เลือกจากรายการ ลงได้ทันทีไม่ต้องรอ AI</p><p class="hint" id="micHint">กดไมค์สีเขียวแล้วพูดได้เลย พูดชื่อสินค้า จำนวน หน่วย (จะบอกราคาด้วยก็ได้ เช่น "ราคา 350")</p>
           </div>
         </div>
         <div class="acts">
