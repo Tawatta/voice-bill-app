@@ -355,10 +355,10 @@ $('#go').onclick=()=>parseNow(null);
 let srcRot=0,srcCur=null;
 const SRC_SIZES=['s','m','l'];
 function srcSize(v){if(v)localStorage.setItem('srcSize',v);const z=localStorage.getItem('srcSize')||(innerWidth<=760?'s':'m');$('#srcBox').dataset.size=z;$('#srcSz').textContent={s:'เล็ก',m:'กลาง',l:'ใหญ่'}[z];return z}
-function setSource(o){const box=$('#srcBox');srcCur=o;if(!o||(!o.img&&!o.text)){box.hidden=true;$('#srcBody').innerHTML='';document.body.classList.remove('hasSrc');return}
+function setSource(o){const box=$('#srcBox');srcCur=o;if(!o||(!o.img&&!o.text)){box.hidden=true;$('#srcBody').innerHTML='';document.body.classList.remove('hasSrc');placeSrc();return}
   srcRot=0;$('#srcHead').textContent=o.img?'📷 รูปตั๋ว':o.kind==='audio'?'🎤 เสียงที่ได้ยิน':'📄 ข้อความต้นฉบับ';
   $('#srcBody').innerHTML=o.img?`<div class="srcimg"><img src="${esc(o.img)}" alt="รูปใบสั่ง" title="แตะเพื่อดูเต็มจอ"></div>${o.text?`<div class="srctx">${esc(o.text)}</div>`:''}`:`<div class="srctx only">${esc(o.text)}</div>`;
-  $('#srcTools').hidden=!o.img;srcSize();box.open=true;box.hidden=false;document.body.classList.add('hasSrc');pinTop()}
+  $('#srcTools').hidden=!o.img;srcSize();box.open=true;box.hidden=false;document.body.classList.add('hasSrc');pinTop();placeSrc()}
 $('#srcBox').addEventListener('toggle',()=>{$('#srcTog').textContent=$('#srcBox').open?'ซ่อน ▴':'ดู ▾'});
 $('#srcX').onclick=e=>{e.preventDefault();setSource(null)};
 $('#srcTools').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;e.preventDefault();e.stopPropagation();
@@ -368,7 +368,15 @@ $('#srcTools').addEventListener('click',e=>{const b=e.target.closest('button');i
 $('#srcBody').addEventListener('click',e=>{if(e.target.tagName==='IMG')openViewer(e.target.src,srcRot)});
 /* the pinned box sits just under the header (which is pinned too on a computer) */
 function pinTop(){const h=document.querySelector('header');const st=h&&getComputedStyle(h).position==='sticky'?h.offsetHeight:0;document.documentElement.style.setProperty('--pinTop',st+'px')}
-addEventListener('resize',pinTop);
+/* On a computer the ticket gets its own column on the left (full height, always in view), lines in the middle, bill preview on the right.
+   On a phone it stays pinned above the lines. */
+function placeSrc(){const box=$('#srcBox'),grid=document.querySelector('#v-bill .grid');if(!box||!grid)return;
+  const col=matchMedia('(min-width:1000px)').matches&&!box.hidden&&!document.body.classList.contains('easy');
+  let c=grid.querySelector(':scope > .srccol');
+  if(col){if(!c){c=document.createElement('div');c.className='srccol';grid.prepend(c)}if(box.parentNode!==c)c.appendChild(box);box.open=true}
+  else{const items=$('#items');if(box.parentNode!==items.parentNode)items.parentNode.insertBefore(box,items);c&&c.remove()}
+  document.body.classList.toggle('srcCol',col)}
+addEventListener('resize',pinTop);matchMedia('(min-width:1000px)').addEventListener('change',()=>{pinTop();placeSrc()});setTimeout(pinTop,300);
 /* Full-screen photo: pinch or mouse wheel to zoom, drag to move, double-tap to zoom in/out, ↻ to turn. */
 function openViewer(src,rot=0){if(!src)return;let v=$('#viewer');
   if(!v){v=document.createElement('div');v.id='viewer';v.setAttribute('role','dialog');v.setAttribute('aria-label','ดูรูปเต็มจอ');
@@ -904,7 +912,7 @@ let lastErr=0;const oops=e=>{console.error(e);if(Date.now()-lastErr<1e4)return;l
 addEventListener('error',e=>{if(e.message&&!/ResizeObserver|Script error/.test(e.message))oops(e.error||e.message)});addEventListener('unhandledrejection',e=>oops(e.reason));
 const net=()=>{$('#net').hidden=navigator.onLine};addEventListener('online',()=>{net();toast('เน็ตกลับมาแล้ว บิลที่ค้างอยู่กำลังส่งขึ้น')});addEventListener('offline',net);net();
 /* Easy mode: big mic and photo, print from the bottom bar, everything else hidden. Kept per device. */
-function setEasy(on){document.body.classList.toggle('easy',on);$('#easyBtn').textContent=on?'ออกจากโหมดง่าย':'โหมดง่าย';try{localStorage.setItem('easyMode',on?'1':'')}catch{}if(on)show('bill')}
+function setEasy(on){document.body.classList.toggle('easy',on);$('#easyBtn').textContent=on?'ออกจากโหมดง่าย':'โหมดง่าย';try{localStorage.setItem('easyMode',on?'1':'')}catch{}if(on)show('bill');placeSrc()}
 $('#easyBtn').onclick=()=>setEasy(!document.body.classList.contains('easy'));
 setEasy(localStorage.getItem('easyMode')==='1');
 $('#paid').addEventListener('change',()=>renderPaper());
