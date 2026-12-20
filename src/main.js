@@ -118,7 +118,7 @@ function cleanName(s){let p;do{p=s;s=s.replace(FILL,'').trim()}while(s!==p);retu
    "ทิพรส 2 ลัง ราคา 450" / "... 450 บาท" (line total), "น้ำตาล 1 ลูก 50*24" (line total = 50x24). Returns null when the line doesn't fit. */
 const NUM='(\\d[\\d,]*(?:\\.\\d+)?)';
 function parseLine(seg){
-  const m=seg.match(new RegExp('^(.*?)(\\d+(?:\\.\\d+)?)\\s*('+UNIT_WORDS+')(?!(?!ละ)[ก-๙])(.*)$'));if(!m)return null;
+  const m=seg.match(new RegExp('^(.*?)(\\d+(?:\\.\\d+)?)\\s*('+UNIT_WORDS+')(?!(?!ละ)[ก-๙])(.*)$'));if(!m)return noUnitLine(seg);
   const name=cleanName(m[1]);if(!name)return null;
   const qty=+m[2],unit=unitOf(m[3]);let rest=m[4].trim(),price='',each='';const n=x=>+String(x).replace(/,/g,'');
   if(new RegExp('\\d\\s*(?:'+UNIT_WORDS+')(?![ก-๙])').test(rest))return null; // two items on one line
@@ -131,6 +131,12 @@ function parseLine(seg){
   else if(rest)return null;
   if(each!==''&&price==='')price=Math.round(each*qty*100)/100;
   return {raw:name,qty,unit,price,each}}
+/* No unit written: "อายิ1000g 1 2280" = 1 @2,280 (the unit is guessed from the price later); "รสดี 3" = 3; a lone big number
+   ("อายิโล 2280") is a price for 1, since nobody orders 2,280 of anything here. */
+function noUnitLine(seg){const n=x=>+String(x).replace(/,/g,'');let k;
+  if((k=seg.match(/^(.*?[ก-๙a-z][^\s]*)\s+(\d+(?:\.\d+)?)\s+@?\s*(\d[\d,]*(?:\.\d+)?)\s*(?:บาท|บ\.?)?$/i))){const name=cleanName(k[1]);if(!name)return null;const q=n(k[2]),e=n(k[3]);return {raw:name,qty:q,unit:'',price:Math.round(q*e*100)/100,each:e}}
+  if((k=seg.match(/^(.*?[ก-๙a-z][^\s]*)\s+(\d+(?:\.\d+)?)$/i))){const name=cleanName(k[1]);if(!name)return null;const v=n(k[2]);return v>=100?{raw:name,qty:1,unit:'',price:v,each:v}:{raw:name,qty:v,unit:'',price:''}}
+  return null}
 /* Last line of a typed order with no amount and no close product = the customer ("เจ๊หมวย", "8309 ซอยไก่"). */
 function custLine(seg){seg=cleanName(seg);let m;if((m=seg.match(/^ลูกค้า\s*[:：]?\s*(.+)$/)))return m[1].trim();
   if(!seg||new RegExp('\\d\\s*(?:'+UNIT_WORDS+')').test(seg)||/\s\d+(?:\.\d+)?$/.test(seg))return '';
@@ -342,12 +348,16 @@ async function readViaBot(text,audio){
   const res=await fetch(lineCfg.botUrl+'/api/read',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+tok},body:JSON.stringify(audio?{audio,text}:{text}),signal:AbortSignal.timeout(30000)});
   const j=await res.json().catch(()=>({}));if(!res.ok)throw new Error(j.error||('bot '+res.status));
   return {customer:j.customer,heard:j.heard,items:(j.items||[]).map(i=>({id:i.pid||'',said:i.pid?i.raw||i.name:i.name,qty:i.qty,unit:i.unit,price:i.price,each:i.each}))}}
-async function parseNow(audio){
+let quickRead=false;
+async function parseNow(audio){quickRead=false;
   const text=$('#txt').value.trim();if(!text&&!audio){toast('ยังไม่มีข้อความ');return}
   const btn=$('#go');btn.disabled=true;btn.textContent='AI กำลังอ่าน…';$('#mic').disabled=true;
   const fresh=freshIfPrinted();let got=null,cust='';
   if(audio)lastVoice={wav:audio,heard:text,at:Date.now()};
-  if(botReady()){try{const r=await readViaBot(text,audio);cust=String(r.customer||'').trim();ctxCust=cust||$('#cust').value.trim();got=aiItems(r);if(audio&&r.heard){$('#txt').value=String(r.heard);lastVoice.heard=String(r.heard)}}
+  // every line starts with a product's exact name (picked from the suggestions): read it here at once, no AI wait
+  if(!audio){const lp=localParse(text);const exact=lp.length&&lp.every(x=>{const n=norm(x.raw);return n&&products.some(p=>norm(p.name)===n||(p.aliases||[]).some(a=>norm(a)===n))});
+    if(exact){got=lp.map(x=>toItem(x));if(lp.customer)cust=lp.customer;ctxCust=cust||$('#cust').value.trim();quickRead=true}}
+  if(!got&&botReady()){try{const r=await readViaBot(text,audio);cust=String(r.customer||'').trim();ctxCust=cust||$('#cust').value.trim();got=aiItems(r);if(audio&&r.heard){$('#txt').value=String(r.heard);lastVoice.heard=String(r.heard)}}
     catch(e){console.error(e);got=null}}
   if(!got&&aiReady()){try{const r=await readOrder({text,audio,products:byRank(products.length<=1500?products:shortlist(text,400)),customers:knownCustomers(),units:UNITS});
       cust=String(r.customer||'').trim();ctxCust=cust||$('#cust').value.trim();got=aiItems(r);if(audio&&r.heard)$('#txt').value=String(r.heard)}
@@ -358,7 +368,7 @@ async function parseNow(audio){
   if(cust&&!$('#cust').value.trim()){$('#cust').value=cust;$('#cust').dispatchEvent(new Event('change'))}
   if(!got.length){toast('อ่านไม่ออก ลองพูดใหม่: ชื่อลูกค้า ชื่อสินค้า จำนวน หน่วย');return}
   items.push(...got);$('#txt').value='';txtSug();renderItems();showItems();
-  const bad=got.filter(i=>!i.pid).length;toast((fresh?'เริ่มบิลใหม่ให้แล้ว · ':'')+`ลงแล้ว ${got.length} รายการ`+(cust?` ลูกค้า ${cust}`:'')+(bad?` (ไม่รู้จัก ${bad} รายการ ช่วยเลือกให้หน่อย)`:'')+(priced?` ใส่ราคาเดิมให้ ${priced} รายการ`:'')+' ตรวจก่อนพิมพ์นะ',4500)}
+  const bad=got.filter(i=>!i.pid).length;toast((fresh?'เริ่มบิลใหม่ให้แล้ว · ':'')+(quickRead?'⚡ ':'')+`ลงแล้ว ${got.length} รายการ`+(cust?` ลูกค้า ${cust}`:'')+(bad?` (ไม่รู้จัก ${bad} รายการ ช่วยเลือกให้หน่อย)`:'')+(priced?` ใส่ราคาเดิมให้ ${priced} รายการ`:'')+' ตรวจก่อนพิมพ์นะ',4500)}
 $('#go').onclick=()=>parseNow(null);
 /* The original order (photo or text) stays on top of the bill while checking it, so nobody has to remember it. */
 /* The original order (photo or text) stays pinned on top while scrolling the bill lines, so nobody has to scroll back up to read it.
@@ -434,13 +444,23 @@ $('#clearTxt').onclick=()=>{$('#txt').value='';txtSug()};
 const SUG_UNIT=new RegExp('\\d+(?:\\.\\d+)?\\s*(?:'+[...UNITS,'แพค'].map(u=>u.replace('.','\\.')).join('|')+')?\\s*(?:@\\s*\\d+(?:\\.\\d+)?)?\\s*','g');
 function txtSeg(){const ta=$('#txt'),v=ta.value,end=ta.selectionEnd??v.length;const before=v.slice(0,end);const ls=before.lastIndexOf('\n')+1;const line=before.slice(ls);
   let cut=0,m;SUG_UNIT.lastIndex=0;while((m=SUG_UNIT.exec(line))){if(!m[0])break;const e=m.index+m[0].length;if(e<line.length||/\s$/.test(m[0])&&e===line.length)cut=e}
-  if(/\d\s*$/.test(line))return null;const seg=line.slice(cut);if(norm(seg).length<2)return null;return {start:ls+cut,end,seg}}
+  if(/(^|\s)\d+(?:\.\d+)?\s*$/.test(line))return null;/* typing a quantity, not a name ("r2" / "อายิ500" still suggest) */const seg=line.slice(cut);if(norm(seg).length<2)return null;return {start:ls+cut,end,seg}}
 function txtSug(){const box=$('#txtSug');if(!box)return;const g=txtSeg();if(!g){box.hidden=true;box.innerHTML='';return}
   const words=g.seg.trim().split(/\s+/);const qs=[g.seg.trim(),words.slice(-1)[0],words.slice(-2).join(' ')];
   const list=rankFor([...new Set(qs)],6);if(!list.length||list.length===1&&norm(list[0].name)===norm(g.seg)){box.hidden=true;box.innerHTML='';return}
   box.innerHTML='<span class="small">แตะเพื่อใส่ชื่อ:</span>'+list.map(p=>`<button type="button" class="pick" data-pid="${esc(p.id)}">${esc(p.name)}</button>`).join('');box.hidden=false}
+/* Keyboard on the suggestion buttons: ↓/↑ move, Enter or Tab takes the marked one, Esc closes. */
+function sugKey(e,box){if(!box||box.hidden)return false;const ps=[...box.querySelectorAll('.pick')];if(!ps.length)return false;
+  let i=ps.findIndex(x=>x.classList.contains('kb'));
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();ps.forEach(x=>x.classList.remove('kb'));i=e.key==='ArrowDown'?(i+1)%ps.length:(i<=0?ps.length-1:i-1);ps[i].classList.add('kb');ps[i].scrollIntoView({block:'nearest'});return true}
+  if((e.key==='Enter'||e.key==='Tab')&&i>=0){e.preventDefault();ps[i].click();return true}
+  if(e.key==='Escape'){box.hidden=true;box.innerHTML='';return true}
+  return false}
+$('#txt').addEventListener('keydown',e=>{if(sugKey(e,$('#txtSug')))return;
+  if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();parseNow(null)}});
+$('#items').addEventListener('keydown',e=>{if(!e.target.classList.contains('f-name'))return;const s=e.target.closest('.it')?.querySelector('.sug');if(s&&!s.querySelector('.pick'))return;sugKey(e,s)});
 $('#txt').addEventListener('input',txtSug);$('#txt').addEventListener('click',txtSug);
-$('#txt').addEventListener('keyup',e=>{if(e.key&&e.key.startsWith('Arrow'))txtSug()});
+$('#txt').addEventListener('keyup',e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'||((e.key==='ArrowUp'||e.key==='ArrowDown')&&$('#txtSug').hidden))txtSug()});
 $('#txtSug').addEventListener('pointerdown',e=>{if(e.target.closest('.pick'))e.preventDefault()}); // keep the keyboard open
 $('#txtSug').addEventListener('click',e=>{const b=e.target.closest('.pick');if(!b)return;const p=products.find(x=>x.id===b.dataset.pid);const g=txtSeg();if(!p||!g)return;
   const ta=$('#txt'),v=ta.value;const lead=(g.seg.match(/^\s*/)||[''])[0];
