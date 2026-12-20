@@ -1086,6 +1086,9 @@ async function confirmDraft(env, db, id, b, who) {
   const now = Date.now();
   const items = (b.items || []).map(i => ({ name: i.name, qty: i.qty, unit: i.unit, each: i.each || '', price: i.price === undefined ? '' : i.price, pid: i.pid || null, ...(i.raw && i.raw !== i.name ? { raw: String(i.raw).slice(0, 80) } : {}) }));
   const bill = { doc: String(n), customer: b.customer || '', date: now, created: now, items, total: items.reduce((a, i) => a + (+i.price || 0), 0), by: who, from: 'line', key: rnd(16), unpaid: true, got: b.first || b.at || now, urgent: !!b.urgent };
+  // keep the original order (photo / typed text / replies) with the bill, so it can still be checked after the draft is gone
+  for (const k of ['imgId', 'imgKey', 'orig', 'origKind', 'src', 'parts', 'group']) if (b[k] !== undefined && b[k] !== null && b[k] !== '') bill[k] = b[k];
+  if (b.by && b.by !== who) bill.sender = b.by;
   await db.set('bills/' + id, bill);
   await rememberPrices(db, bill).catch(e => console.log('remember', e));
   const said = (bill.customer ? bill.customer + ' ' : '') + items.map(i => `${i.name} ${i.qty} ${i.unit}${i.price ? ' ' + i.price : ''}`).join(' ');
