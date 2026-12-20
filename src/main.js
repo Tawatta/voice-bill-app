@@ -1283,3 +1283,10 @@ $('#install').onclick=async()=>{if(!deferred)return;deferred.prompt();await defe
 if('serviceWorker' in navigator&&location.protocol!=='file:'){const had=!!navigator.serviceWorker.controller;let reloaded=false;
   navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(reg=>{const chk=()=>reg.update().catch(()=>{});setInterval(chk,30*60e3);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')chk()})}).catch(()=>{});
   navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!had||reloaded)return;const go=()=>{if(reloaded)return;if(items.length){setTimeout(go,5000);return}reloaded=true;location.reload()};go()})}
+/* Link to send to another person (copy, or the phone's share sheet). */
+const APP_LINK=/github\.io$/.test(location.hostname)?location.origin+location.pathname.replace(/index\.html$/,''):'https://tawatta.github.io/voice-bill-app/';
+document.querySelectorAll('.shareUrl').forEach(i=>{i.value=APP_LINK;i.addEventListener('focus',()=>i.select())});
+document.addEventListener('click',async e=>{const c=e.target.closest('.shareCopy,.shareSend');if(!c)return;
+  const text='แอปลงบิลร้านโชคชู: '+APP_LINK+'\nเข้าด้วยชื่อผู้ใช้และรหัสผ่านที่ได้รับ';
+  if(c.classList.contains('shareSend')&&navigator.share){try{await navigator.share({title:'แอปลงบิลโชคชู',text,url:APP_LINK})}catch{}return}
+  try{await navigator.clipboard.writeText(APP_LINK);toast('คัดลอกลิงก์แล้ว วางในแชท LINE ได้เลย')}catch{const i=c.parentNode.querySelector('.shareUrl');i.select();document.execCommand('copy');toast('คัดลอกลิงก์แล้ว')}});
