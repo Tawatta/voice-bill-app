@@ -230,7 +230,24 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
 #itemsHead{scroll-margin-top:70px}
 #dockNext{white-space:nowrap}
 @media(min-width:761px){nav .ic .nb{top:-10px;right:-12px}#itemsHead{scroll-margin-top:150px}}
-@media(min-width:1000px){#v-bill .side{position:sticky;top:150px;align-self:start;max-height:calc(100vh - 160px);overflow:auto}}
+@media(min-width:1000px){#v-bill .side{position:sticky;top:calc(var(--pinTop,0px) + 10px);align-self:start;max-height:calc(100vh - var(--pinTop,0px) - 20px);overflow:auto}}
+/* computer with a ticket open: photo column | lines | bill preview */
+@media(min-width:1000px){
+  body.srcCol main.wrap{max-width:1900px}
+  body.srcCol #v-bill .grid{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) minmax(320px,.8fr);gap:18px}
+  .srccol{position:sticky;top:calc(var(--pinTop,0px) + 10px);align-self:start}
+  .srccol .srcbox.srcbox{position:static;margin:0}
+  .srccol #srcSz,.srccol #srcTog{display:none}
+  .srccol #srcBody{max-height:none}
+  .srccol .srcimg,.srccol .srcbox[data-size] .srcimg{height:calc(100vh - var(--pinTop,0px) - 90px)}
+  .srccol .srcbox[data-size] .srcimg.side img{max-width:calc(100vh - var(--pinTop,0px) - 90px)}
+  .srccol .srcbox:has(.srctx:not(.only)) .srcimg{height:calc(100vh - var(--pinTop,0px) - 90px - 14vh)}
+  .srccol .srctx{max-height:12vh}.srccol .srcbox[data-size] .srctx.only{max-height:calc(100vh - var(--pinTop,0px) - 90px)}
+}
+@media(min-width:1000px) and (max-width:1399px){
+  body.srcCol #v-bill .grid{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr)}
+  body.srcCol #v-bill .side{grid-column:2;position:static;max-height:none}
+}
 .hb.void .who b,.hb.void .amt{text-decoration:line-through;color:var(--mute)}
 .badge.vd{background:#eee;color:#555}
 .h-void{color:#b4233c}
