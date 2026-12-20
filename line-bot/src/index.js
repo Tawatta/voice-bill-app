@@ -459,7 +459,7 @@ async function order(env, db, ev, who, input) {
     if (!text && G && input.kind === 'image') return groupHold(env, db, input, who, 'อ่านตัวหนังสือในรูปไม่ออก');
     if (!text) return say([{ type: 'text', text: input.kind === 'image' ? 'อ่านตัวหนังสือในรูปไม่ออก ลองถ่ายใหม่ให้ชัด ตรง ไม่เอียง หรือพิมพ์/พูดมาแทนได้' : 'ฟังเสียงไม่ออก ลองพูดใหม่ใกล้ๆ ไมค์ หรือพิมพ์มาแทนได้' }]);
   }
-  text = maiLines(text);
+  text = bagSizes(maiLines(text), products);
   // A typed or spoken message right after a draft may be a correction of that draft ("อายิ500ไม่ใช่1000").
   let draft = null, draftId = null;
   // Replying (quote) to a draft's message always edits that draft, even when other orders came in after it.
@@ -536,6 +536,7 @@ async function order(env, db, ev, who, input) {
     };
   });
   let items = pf ? pf : perUnit(fixItems(items0, text, draft, isEdit), text);
+  await bagPick(db, items, products).catch(e => console.log('bags', e));
   await fillPrices(db, items, hab, draft).catch(e => console.log('prices', e));
   const short = s => (s.length > 200 ? s.slice(0, 200) + '…' : s);
   // the AI says it is just talk and the words don't look like the shop's items: stay quiet, no draft
@@ -755,6 +756,60 @@ async function nameItems(env, db, ev, who, pairs, draft, draftId, cat, products,
   return reply(env, ev.replyToken, msgs.slice(0, 5));
 }
 
+/* Plastic bag sizes: "8x16" is often written with an x that looks like 8 or a circle, so a slip line "8816 1 ลูก" reads as
+   a number. When "8*16" is a size the shop sells and the line is sold by ลูก/มัด/พับ/โล, write it back as "8*16". */
+const BAG_UNIT = /(ลูก|มัด|พับ|โล|ถุง|แพ็ค|แพค|ห่อ)/;
+function sizeSet(products) {
+  const set = new Set();
+  for (const p of products) { const m = String(p.name).match(/^\s*(\d{1,2})\s*[*x×]\s*(\d{1,2})/i); if (m) set.add(+m[1] + '*' + +m[2]); }
+  return set;
+}
+function bagSizes(text, products) {
+  const sizes = sizeSet(products); if (!sizes.size) return text;
+  return String(text || '').split('\n').map(l => {
+    const m = l.match(/^(\s*(?:\[(?:ก|✓)\]\s*)?)(\d{3,5})(?=\s|$)(.*)$/);
+    if (!m || !BAG_UNIT.test(m[3])) return l;
+    const d = m[2];
+    const cands = [];
+    for (let i = 1; i <= 2; i++) for (const gap of [0, 1]) {
+      const a = d.slice(0, i), b = d.slice(i + gap);
+      if (gap && !/[08]/.test(d[i])) continue; // the x read as 8 or 0
+      if (b.length >= 1 && b.length <= 2 && sizes.has(+a + '*' + +b)) cands.push(+a + '*' + +b);
+    }
+    const u = [...new Set(cands)];
+    return u.length === 1 ? m[1] + u[0] + m[3] : l;
+  }).join('\n');
+}
+/* "8*16 1 ลูก 12*165" names only the size: many bag brands share it. The written price (1,980) picks the brand whose usual
+   price for that unit matches (8*16เด็ก = 1,980/ลูก). A product outside that size family is never kept. */
+async function bagPick(db, items, products) {
+  const fam = items.filter(i => /^\s*\d{1,2}\s*\*\s*\d{1,2}/.test(i.raw || ''));
+  if (!fam.length) return;
+  const lp = (await db.get('config/lastPrices').catch(() => null)) || {};
+  for (const i of fam) {
+    const size = (i.raw.match(/^\s*(\d{1,2})\s*\*\s*(\d{1,2})/) || []).slice(1).map(Number).join('*');
+    const rest = norm(i.raw.replace(/^\s*\d{1,2}\s*\*\s*\d{1,2}/, ''));
+    const sizeOf = p => { const m = String(p.name).match(/^\s*(\d{1,2})\s*[*x×]\s*(\d{1,2})/i); return m ? +m[1] + '*' + +m[2] : ''; };
+    let cands = products.filter(p => sizeOf(p) === size);
+    if (rest.length >= 2) { const r = cands.filter(p => norm(p.name).includes(rest) || p.aliases.some(a => norm(a).includes(rest))); if (r.length) cands = r; }
+    if (!cands.length) continue;
+    const cur = cands.find(p => p.id === i.pid);
+    const e = +i.each > 0 ? +i.each : +i.price > 0 ? +i.price / (+i.qty || 1) : 0;
+    const unitsOf = p => [p.unit, ...String(p.units || '').split('/').map(x => x.split('=')[0])].filter(Boolean);
+    let pick = null;
+    if (e > 0) {
+      const hits = cands.filter(p => { const g = lp[ukey(p.id, i.unit)] || unitsOf(p).map(u => lp[ukey(p.id, u)] && { ...lp[ukey(p.id, u)], unit: u }).find(x => x && Math.abs(+x.u - e) <= e * 0.015); return g && Math.abs(+g.u - e) <= e * 0.015; });
+      if (hits.length === 1) pick = hits[0];
+    }
+    if (!pick && cur) continue;
+    if (!pick && cands.length === 1) pick = cands[0];
+    if (pick) {
+      i.pid = pick.id; i.name = pick.name;
+      const us = unitsOf(pick);
+      if (!us.includes(i.unit)) { const u = us.find(u => lp[ukey(pick.id, u)] && e > 0 && Math.abs(+lp[ukey(pick.id, u)].u - e) <= e * 0.015) || us.find(u => u === 'ลูก') || i.unit; i.unit = u; }
+    } else { i.pid = null; i.name = cleanName(i.raw); } // several brands, price does not tell: leave it red to choose
+  }
+}
 /* A name or nickname written exactly as one product (or a taught alias) wins over the AI's guess. */
 function exactPick(products, said) {
   const n = norm(said); if (n.length < 2) return null;
@@ -1752,6 +1807,7 @@ async function transcribe(env, input) {
 - บิลที่พิมพ์: แต่ละบรรทัดเป็น "จำนวน ชื่อสินค้า (ราคาต่อหน่วย/หน่วย) ยอดรวม" เช่น "3 อร่อยดีเล็ก (800.00/ลัง) 2,400.00" → "อร่อยดีเล็ก | 3 | ลัง | @800 | =2400" ถ้าบรรทัดยาวจนชื่อหรือราคาต่อหน่วยตกไปบรรทัดถัดไป ให้รวมเป็นรายการเดียว
 - ลายมือ: มักเขียน "ชื่อสินค้า จำนวน หน่วย @ราคา" ตัว @ เขียนด้วยมือมักดูคล้ายเลข 8 หรือ ช/ง ที่อยู่หน้าราคา เช่น "ลัง 8865" คือ ลัง @865, "ลัง81005" คือ ลัง @1005 ตัวเลขที่อยู่หลังหน่วยคือราคาต่อหน่วย หน่วยมักเขียนย่อ เช่น "ล" "ลง" = ลัง, "กล" = กล่อง ตัวเลขไทย ๑๒๓ ให้แปลงเป็นเลขอารบิก
 - ถ้าราคาเขียนเป็นสูตร เช่น "20*76" ให้คัดลอกตามที่เขียน ขนาดแบบ "6/11" ในชื่อสินค้าคือ 6*11 ไม่ใช่วันที่
+- ขนาดถุงพลาสติกเขียนเป็น ความกว้างxความยาว เช่น "8x16" "6x14" "9x18" ตัว x มักเขียนเล็กจนดูเหมือนเลข 8 หรือวงกลม ("8816" "6814" คือ 8*16 6*14) ให้คัดลอกเป็น "8*16" ถุงขายเป็น ลูก มัด พับ โล
 - บางใบเขียนราคาก่อนจำนวน เช่น "คนอร์ 120g 840 1 ห" = คนอร์ 120g | 1 | ห่อ | @840 (ตัวเลขหลักร้อยขึ้นไปมักเป็นราคา ตัวเลขน้อยๆ 1-20 มักเป็นจำนวน) "ห" มักย่อจาก ห่อ "ลก" = ลูก
 - ตัวเลขที่พิมพ์แปะไว้ข้างบรรทัดสินค้า (เช่น 800, 820) คือราคาต่อหน่วยของบรรทัดนั้น
 - ไม้เสียบ (ไม้ลูกชิ้น): มักเขียนเป็นแถวตัวเลข "ขนาด - จำนวน" เช่น "6 - 2" "7 - 2" "- 8 - 2" (อาจมีคำว่า ไม้ เขียนหน้าแถวแรก) ให้คัดลอกตามที่เขียนทีละบรรทัดเป็น "6 - 2" ห้ามเดาเป็นสินค้าอื่น (เช่น ถุง 6*14) และห้ามข้ามแถว ถ้ามีราคาเขียนข้างกลุ่ม (เช่น 230) ให้เขียนเป็นบรรทัดแยกหลังกลุ่มนั้น
@@ -1793,6 +1849,7 @@ ${input.text}
   calc (ถ้าท้ายบรรทัดเขียนเป็นสูตรคูณ เช่น "20*76" "97x30" ให้ใส่สูตรตามที่เขียน เช่น "20*76" ไม่งั้นเป็น "") สูตรนี้คูณแล้วได้ยอดรวมของบรรทัด เช่น น้ำหนัก×ราคาต่อโล หรือ ราคาต่อแพ็ค×จำนวนแพ็คในลัง ("เห็ดหอม 1 ลัง 225*12" = qty 1 ลัง calc "225*12") ตัวเลขในสูตรไม่ใช่จำนวน เช่น "6/11 เด็ก 1 ลูก 20*76" = said "6/11 เด็ก" qty 1 unit "ลูก" calc "20*76" (1 ลูกหนัก 20 โล โลละ 76 รวม 1520) และ each เป็น 0
 จำนวน: ตัวเลขไทยหรือคำ เช่น หนึ่ง สอง สาม ห้า สิบ = 1 2 3 5 10 ตัวเลขที่อยู่หลังหน่วยคือราคา ไม่ใช่จำนวน ("สามหิ้ว380" = 3 หิ้ว ราคา 380) จำนวนไม่ควรเกิน 100 ถ้าเกินน่าจะเป็นราคา บางบรรทัดเขียนราคาก่อนจำนวน ("840 1 ห่อ" = 1 ห่อ @840)
 ขนาดแบบ "6/11" "3/5" ในชื่อสินค้า = "6*11" "3*5" (ไม่ใช่วันที่)
+ถุงพลาสติกเรียกด้วยขนาด เช่น "8*16" "6*14" (ขายเป็น ลูก มัด พับ โล) มีหลายยี่ห้อที่ขนาดเดียวกัน ถ้าเขียนแค่ขนาด ให้ said ขึ้นต้นด้วยขนาดนั้น เช่น "8*16" และห้ามเลือกสินค้าที่ไม่ใช่ถุงขนาดนั้น (เช่น รสดี)
 ระวัง: ขนาด เช่น 500 กรัม 105บ 1 ลิตร เป็นส่วนของชื่อสินค้า ไม่ใช่จำนวน และขนาดที่สั่งต้องตรงกับขนาดในชื่อสินค้า (สั่ง 500 ห้ามเลือก 1000g, สั่ง 105บ ห้ามเลือก 63บ) ถ้าในรายการไม่มีขนาดที่ตรง ให้ id เป็น "" ห้ามเดาขนาดอื่น "ไม้7" "ไม้8" (ไม้เสียบ) ถ้าไม่บอกชนิด ให้เลือกแบบอ้วน "ชูรส" = ผงชูรส (อายิโนะโมะโต๊ะ/อายิ) คำพ้องเสียงที่มักฟังผิด เช่น "ไอ" อาจหมายถึง "อายิ" ให้ดูจากรายการสินค้าประกอบ`;
   if (input.habits) prompt += `\n\nลูกค้า "${input.habits.customer}" เคยสั่ง ${input.habits.bills} บิล สินค้าที่สั่งประจำ (id|ชื่อ|หน่วยที่สั่งบ่อย|จำนวนครั้ง|คำที่เคยใช้เรียก):
 ${input.habits.list.map(h => [h.p.id, h.p.name, h.unit, h.n, h.said.join('/')].join('|')).join('\n')}
