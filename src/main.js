@@ -346,16 +346,52 @@ async function parseNow(audio){
   btn.disabled=false;btn.textContent='ลงบิล';$('#mic').disabled=false;
   if(cust&&!$('#cust').value.trim()){$('#cust').value=cust;$('#cust').dispatchEvent(new Event('change'))}
   if(!got.length){toast('อ่านไม่ออก ลองพูดใหม่: ชื่อลูกค้า ชื่อสินค้า จำนวน หน่วย');return}
-  items.push(...got);$('#txt').value='';renderItems();showItems();
+  items.push(...got);$('#txt').value='';txtSug();renderItems();showItems();
   const bad=got.filter(i=>!i.pid).length;toast((fresh?'เริ่มบิลใหม่ให้แล้ว · ':'')+`ลงแล้ว ${got.length} รายการ`+(cust?` ลูกค้า ${cust}`:'')+(bad?` (ไม่รู้จัก ${bad} รายการ ช่วยเลือกให้หน่อย)`:'')+(priced?` ใส่ราคาเดิมให้ ${priced} รายการ`:'')+' ตรวจก่อนพิมพ์นะ',4500)}
 $('#go').onclick=()=>parseNow(null);
 /* The original order (photo or text) stays on top of the bill while checking it, so nobody has to remember it. */
-function setSource(o){const box=$('#srcBox');if(!o||(!o.img&&!o.text)){box.hidden=true;$('#srcBody').innerHTML='';return}
-  $('#srcHead').textContent=o.img?'📷 รูปต้นฉบับ':o.kind==='audio'?'🎤 เสียงที่ได้ยิน':'📄 ข้อความต้นฉบับ';
-  $('#srcBody').innerHTML=o.img?`<img src="${esc(o.img)}" alt="รูปใบสั่ง"><div class="small">แตะรูปเพื่อขยาย/ย่อ</div>${o.text?`<div class="srctx">${esc(o.text)}</div>`:''}`:esc(o.text);box.open=true;box.hidden=false}
+/* The original order (photo or text) stays pinned on top while scrolling the bill lines, so nobody has to scroll back up to read it.
+   The whole photo fits in the box (not cut off); 🔍 opens it full screen with pinch/wheel zoom, ↻ turns a sideways photo, S/M/L sets the box height. */
+let srcRot=0,srcCur=null;
+const SRC_SIZES=['s','m','l'];
+function srcSize(v){if(v)localStorage.setItem('srcSize',v);const z=localStorage.getItem('srcSize')||(innerWidth<=760?'s':'m');$('#srcBox').dataset.size=z;$('#srcSz').textContent={s:'เล็ก',m:'กลาง',l:'ใหญ่'}[z];return z}
+function setSource(o){const box=$('#srcBox');srcCur=o;if(!o||(!o.img&&!o.text)){box.hidden=true;$('#srcBody').innerHTML='';document.body.classList.remove('hasSrc');return}
+  srcRot=0;$('#srcHead').textContent=o.img?'📷 รูปตั๋ว':o.kind==='audio'?'🎤 เสียงที่ได้ยิน':'📄 ข้อความต้นฉบับ';
+  $('#srcBody').innerHTML=o.img?`<div class="srcimg"><img src="${esc(o.img)}" alt="รูปใบสั่ง" title="แตะเพื่อดูเต็มจอ"></div>${o.text?`<div class="srctx">${esc(o.text)}</div>`:''}`:`<div class="srctx only">${esc(o.text)}</div>`;
+  $('#srcTools').hidden=!o.img;srcSize();box.open=true;box.hidden=false;document.body.classList.add('hasSrc');pinTop()}
 $('#srcBox').addEventListener('toggle',()=>{$('#srcTog').textContent=$('#srcBox').open?'ซ่อน ▴':'ดู ▾'});
 $('#srcX').onclick=e=>{e.preventDefault();setSource(null)};
-$('#srcBody').addEventListener('click',e=>{if(e.target.tagName==='IMG')e.target.classList.toggle('big')});
+$('#srcTools').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;e.preventDefault();e.stopPropagation();
+  if(b.id==='srcFull')openViewer(srcCur&&srcCur.img,srcRot);
+  else if(b.id==='srcRotB'){srcRot=(srcRot+90)%360;const im=$('#srcBody img');if(im)im.style.transform=srcRot?`rotate(${srcRot}deg)`:'';$('#srcBody .srcimg')?.classList.toggle('side',srcRot%180!==0)}
+  else if(b.id==='srcSz'){const z=srcSize();srcSize(SRC_SIZES[(SRC_SIZES.indexOf(z)+1)%3])}});
+$('#srcBody').addEventListener('click',e=>{if(e.target.tagName==='IMG')openViewer(e.target.src,srcRot)});
+/* the pinned box sits just under the header (which is pinned too on a computer) */
+function pinTop(){const h=document.querySelector('header');const st=h&&getComputedStyle(h).position==='sticky'?h.offsetHeight:0;document.documentElement.style.setProperty('--pinTop',st+'px')}
+addEventListener('resize',pinTop);
+/* Full-screen photo: pinch or mouse wheel to zoom, drag to move, double-tap to zoom in/out, ↻ to turn. */
+function openViewer(src,rot=0){if(!src)return;let v=$('#viewer');
+  if(!v){v=document.createElement('div');v.id='viewer';v.setAttribute('role','dialog');v.setAttribute('aria-label','ดูรูปเต็มจอ');
+    v.innerHTML='<div class="vbar"><span class="small">ถ่างนิ้ว/ลูกกลิ้งเมาส์ = ซูม · ลาก = เลื่อน · แตะ 2 ครั้ง = ซูมเร็ว</span><span><button type="button" data-v="rot">↻ หมุน</button><button type="button" data-v="fit">พอดีจอ</button><button type="button" data-v="x" class="pri">✕ ปิด</button></span></div><div class="vstage"><img alt="รูปใบสั่ง"></div>';
+    document.body.appendChild(v);
+    const st=v.querySelector('.vstage'),im=v.querySelector('img');const S=v._s={z:1,x:0,y:0,r:0};
+    const draw=()=>{im.style.transform=`translate(${S.x}px,${S.y}px) scale(${S.z}) rotate(${S.r}deg)`};v._draw=draw;
+    const zoomAt=(nz,cx,cy)=>{nz=Math.min(8,Math.max(1,nz));const rc=st.getBoundingClientRect();const px=cx-rc.left-rc.width/2,py=cy-rc.top-rc.height/2;S.x=px-(px-S.x)*nz/S.z;S.y=py-(py-S.y)*nz/S.z;S.z=nz;if(nz===1){S.x=0;S.y=0}draw()};
+    st.addEventListener('wheel',e=>{e.preventDefault();zoomAt(S.z*(e.deltaY<0?1.2:1/1.2),e.clientX,e.clientY)},{passive:false});
+    const pts=new Map();let last=null,pinch=null,tapAt=0;
+    st.addEventListener('pointerdown',e=>{st.setPointerCapture(e.pointerId);pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      if(pts.size===2){const [a,b]=[...pts.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y),z:S.z}}else{last={x:e.clientX,y:e.clientY};
+        const now=Date.now();if(now-tapAt<300){zoomAt(S.z>1.5?1:2.5,e.clientX,e.clientY);tapAt=0}else tapAt=now}});
+    st.addEventListener('pointermove',e=>{if(!pts.has(e.pointerId))return;pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      if(pts.size===2&&pinch){const [a,b]=[...pts.values()];zoomAt(pinch.z*Math.hypot(a.x-b.x,a.y-b.y)/pinch.d,(a.x+b.x)/2,(a.y+b.y)/2)}
+      else if(last&&S.z>1){S.x+=e.clientX-last.x;S.y+=e.clientY-last.y;last={x:e.clientX,y:e.clientY};draw()}});
+    const up=e=>{pts.delete(e.pointerId);if(pts.size<2)pinch=null;if(!pts.size)last=null;else last=[...pts.values()][0]};
+    st.addEventListener('pointerup',up);st.addEventListener('pointercancel',up);
+    v.querySelector('.vbar').addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(!b)return;
+      if(b.dataset.v==='x')closeViewer();else if(b.dataset.v==='rot'){S.r=(S.r+90)%360;draw()}else{S.z=1;S.x=0;S.y=0;draw()}});
+    addEventListener('keydown',e=>{if(e.key==='Escape'&&!v.hidden)closeViewer()})}
+  const S=v._s;S.z=1;S.x=0;S.y=0;S.r=rot||0;v.querySelector('img').src=src;v._draw();v.hidden=false;document.body.classList.add('noscroll')}
+function closeViewer(){const v=$('#viewer');if(v)v.hidden=true;document.body.classList.remove('noscroll')}
 function inboxSource(b){return b.imgId&&b.imgKey&&lineCfg.botUrl?{img:lineCfg.botUrl+'/img/'+b.imgId+'?k='+b.imgKey,text:b.orig||''}:(b.orig||b.src)?{text:b.orig||String(b.src).replace(/^[📷🎤] ?/u,''),kind:b.origKind}:null}
 /* Photo of a slip or bill: shrink it on the phone, the bot's server reads it like a LINE photo. */
 function shrinkImage(file,max=1600){return new Promise((ok,bad)=>{const img=new Image();img.onload=()=>{const s=Math.min(1,max/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(img.src);ok(c.toDataURL('image/jpeg',.85).split(',')[1])};img.onerror=()=>bad(new Error('เปิดรูปไม่ได้'));img.src=URL.createObjectURL(file)})}
@@ -374,7 +410,24 @@ $('#photoIn').onchange=async e=>{const f=e.target.files&&e.target.files[0];e.tar
   catch(err){console.error(err);toast('อ่านรูปไม่สำเร็จ ('+String(err&&err.message||err).slice(0,80)+')',6000)}
   finally{lb.style.opacity='';lb.style.pointerEvents='';lb.firstChild.textContent=old}};
 $('#addRow').onclick=()=>{items.push({id:uid(),raw:'',pid:null,name:'',qty:1,unit:'ลัง',price:'',sure:0});renderItems();const ins=document.querySelectorAll('.f-name');ins[ins.length-1]?.focus()};
-$('#clearTxt').onclick=()=>{$('#txt').value=''};
+$('#clearTxt').onclick=()=>{$('#txt').value='';txtSug()};
+/* Typing in the order box: the closest products to the word being typed show up as buttons; a tap finishes the word. */
+const SUG_UNIT=new RegExp('\\d+(?:\\.\\d+)?\\s*(?:'+[...UNITS,'แพค'].map(u=>u.replace('.','\\.')).join('|')+')?\\s*(?:@\\s*\\d+(?:\\.\\d+)?)?\\s*','g');
+function txtSeg(){const ta=$('#txt'),v=ta.value,end=ta.selectionEnd??v.length;const before=v.slice(0,end);const ls=before.lastIndexOf('\n')+1;const line=before.slice(ls);
+  let cut=0,m;SUG_UNIT.lastIndex=0;while((m=SUG_UNIT.exec(line))){if(!m[0])break;const e=m.index+m[0].length;if(e<line.length||/\s$/.test(m[0])&&e===line.length)cut=e}
+  if(/\d\s*$/.test(line))return null;const seg=line.slice(cut);if(norm(seg).length<2)return null;return {start:ls+cut,end,seg}}
+function txtSug(){const box=$('#txtSug');if(!box)return;const g=txtSeg();if(!g){box.hidden=true;box.innerHTML='';return}
+  const words=g.seg.trim().split(/\s+/);const qs=[g.seg.trim(),words.slice(-1)[0],words.slice(-2).join(' ')];
+  const list=rankFor([...new Set(qs)],6);if(!list.length||list.length===1&&norm(list[0].name)===norm(g.seg)){box.hidden=true;box.innerHTML='';return}
+  box.innerHTML='<span class="small">แตะเพื่อใส่ชื่อ:</span>'+list.map(p=>`<button type="button" class="pick" data-pid="${esc(p.id)}">${esc(p.name)}</button>`).join('');box.hidden=false}
+$('#txt').addEventListener('input',txtSug);$('#txt').addEventListener('click',txtSug);
+$('#txt').addEventListener('keyup',e=>{if(e.key&&e.key.startsWith('Arrow'))txtSug()});
+$('#txtSug').addEventListener('pointerdown',e=>{if(e.target.closest('.pick'))e.preventDefault()}); // keep the keyboard open
+$('#txtSug').addEventListener('click',e=>{const b=e.target.closest('.pick');if(!b)return;const p=products.find(x=>x.id===b.dataset.pid);const g=txtSeg();if(!p||!g)return;
+  const ta=$('#txt'),v=ta.value;const lead=(g.seg.match(/^\s*/)||[''])[0];
+  // keep a customer name typed before the product ("เจ๊หนิง รส" -> "เจ๊หนิง รสดีหมู 165g ")
+  const words=g.seg.trim().split(/\s+/);let keep='';if(words.length>1&&rankFor([g.seg.trim()],6)[0]?.id!==p.id){keep=words.slice(0,-1).join(' ')+' '}
+  const ins=lead+keep+p.name+' ';ta.value=v.slice(0,g.start)+ins+v.slice(g.end);const c=g.start+ins.length;ta.focus();ta.setSelectionRange(c,c);$('#txtSug').hidden=true});
 ['#cust','#docno'].forEach(s=>$(s).addEventListener('input',renderPaper));
 $('#newBill').onclick=()=>{if(items.length&&!editingBill&&!$('#newBill').dataset.sure){$('#newBill').dataset.sure=1;$('#newBill').textContent='กดอีกครั้งเพื่อล้าง';setTimeout(()=>{delete $('#newBill').dataset.sure;$('#newBill').textContent='บิลใหม่'},3000);return}
   delete $('#newBill').dataset.sure;$('#newBill').textContent='บิลใหม่';justPrinted=false;$('#paid').checked=false;items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;renderItems()};
@@ -1034,7 +1087,7 @@ function renderOrd(){const n=$('#ordN');const {drafts,today}=ordRows();const tod
   const lbl={chk:'ต้องตรวจ',prn:'รอพิมพ์',ok:'พิมพ์แล้ว'};
   const tot=rows.reduce((a,x)=>a+billTotal(x.b),0);
   $('#ordList').innerHTML=(rows.length?`<p class="small" style="margin:0 0 6px">${rows.length} บิล${tot?` · ${esc(money(tot))} บาท`:''} · เรียงตามเวลาที่ส่งมา มาก่อนอยู่บน</p>`:'')+(rows.length?rows.map((x,qi)=>{const b=x.b;const its=b.items||[];const tm=new Date(x.at||Date.now()).toTimeString().slice(0,5);
-    return `<div class="orow" data-k="${x.k}" data-id="${esc(b.id)}" role="button" tabindex="0"><span class="qn">${qi+1}</span><div class="who"><b>${esc(b.customer||'(ไม่มีชื่อลูกค้า)')}</b>${b.urgent?'<span class="st un">⚡ ด่วน</span>':''}<span class="st ${x.st}">${lbl[x.st]}</span>${x.k==='d'&&b.unsure?`<span class="st uns" title="${esc(b.unsure)}">⚠️ ไม่แน่ใจว่าเป็นตั๋ว</span>`:''}${x.k==='b'&&b.deliveredAt?`<span class="st dlv">ส่งแล้ว ${new Date(b.deliveredAt).toTimeString().slice(0,5)}${b.deliveredBy?' · '+esc(b.deliveredBy):''}</span>`:''}${x.k==='b'&&b.unpaid?'<span class="st un">ยังไม่จ่าย</span>':''}${b.from==='line'||x.k==='d'?'<span class="st src">LINE</span>':''}<span><b class="tm">มา ${tm} น.</b> · ${x.k==='b'?'#'+esc(b.doc)+' · ':''}${its.length} รายการ${x.k==='d'&&(b.okBy||b.by)?' · ส่งโดย '+esc(b.okBy||b.by):''}</span><span class="pit">${esc(x.k==='d'&&b.unsure&&!its.length?b.unsure+' · กดเปิดดูรูป/ข้อความแล้วลงเอง':payItems(b))}</span></div><em>${billTotal(b)?esc(money(billTotal(b))):'<span class="small">ไม่มีราคา</span>'}</em><button type="button" class="o-del" aria-label="${x.k==='d'?'ลบบิลร่างนี้':'ยกเลิกบิลนี้'}">${x.k==='d'?'ลบ':'ยกเลิก'}</button></div>`}).join('')
+    return `<div class="orow" data-k="${x.k}" data-id="${esc(b.id)}" role="button" tabindex="0"><span class="qn">${qi+1}</span><div class="who"><b>${esc(b.customer||'(ไม่มีชื่อลูกค้า)')}</b>${b.urgent?'<span class="st un">⚡ ด่วน</span>':''}<span class="st ${x.st}">${lbl[x.st]}</span>${x.k==='d'&&b.unsure?`<span class="st uns" title="${esc(b.unsure)}">⚠️ ไม่แน่ใจว่าเป็นตั๋ว</span>`:''}${x.k==='d'&&+b.parts>1?`<span class="st src" title="บอทรวมข้อความที่ส่งทีละรายการไว้ในบิลเดียว">รวม ${+b.parts} ข้อความ</span>`:''}${x.k==='b'&&b.deliveredAt?`<span class="st dlv">ส่งแล้ว ${new Date(b.deliveredAt).toTimeString().slice(0,5)}${b.deliveredBy?' · '+esc(b.deliveredBy):''}</span>`:''}${x.k==='b'&&b.unpaid?'<span class="st un">ยังไม่จ่าย</span>':''}${b.from==='line'||x.k==='d'?'<span class="st src">LINE</span>':''}<span><b class="tm">มา ${tm} น.</b> · ${x.k==='b'?'#'+esc(b.doc)+' · ':''}${its.length} รายการ${x.k==='d'&&(b.okBy||b.by)?' · ส่งโดย '+esc(b.okBy||b.by):''}</span><span class="pit">${esc(x.k==='d'&&b.unsure&&!its.length?b.unsure+' · กดเปิดดูรูป/ข้อความแล้วลงเอง':payItems(b))}</span></div><em>${billTotal(b)?esc(money(billTotal(b))):'<span class="small">ไม่มีราคา</span>'}</em><button type="button" class="o-del" aria-label="${x.k==='d'?'ลบบิลร่างนี้':'ยกเลิกบิลนี้'}">${x.k==='d'?'ลบ':'ยกเลิก'}</button></div>`}).join('')
     :`<p class="empty">${ORD.mode==='todo'?'ไม่มีงานค้าง 🎉':ORD.mode==='uns'?'ไม่มีรายการที่บอทไม่แน่ใจ':'ยังไม่มีบิลวันนี้'}</p>`)+(ORD.mode==='uns'&&rows.length?'<p class="small" style="margin-top:8px">ข้อความ/รูปจากกลุ่มที่บอทไม่แน่ใจว่าเป็นตั๋ว: ถ้าใช่ กดเปิดแล้วพิมพ์บิล ถ้าไม่ใช่ กด ลบ</p>':'')}
 $('#ordTabs').addEventListener('click',e=>{const b=e.target.closest('[data-o]');if(!b)return;ORD.mode=b.dataset.o;$('#ordTabs').querySelectorAll('[data-o]').forEach(x=>x.setAttribute('aria-selected',x===b?'true':'false'));renderOrd()});
 $('#ordQ').addEventListener('input',renderOrd);

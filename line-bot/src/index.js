@@ -158,6 +158,44 @@ function looksOrder(t) {
   if (num.length >= 2) return true;
   return num.length === 1 && ORDER_UNIT.test(num[0]) && ls.length <= 4;
 }
+/* Chat in the family group often has numbers too ("พรุ่งนี้ 8 โมง", "โอน 500 แล้ว", "เบอร์ 081..."). A message is an order only
+   when its lines look like items: a number with a unit, a skewer row, or a word that is one of the shop's products / nicknames.
+   Returns 'order' (sure), 'maybe' (numbers but no item evidence, no chat signs) or '' (chat). */
+const CHAT_SIGN = /(โมง|ทุ่ม|นาที|ชั่วโมง|พรุ่งนี้|เมื่อวาน|วันนี้|เดี๋ยว|โอน|เงินเข้า|บัญชี|ธนาคาร|เบอร์|โทร|สลิป|ทอน|ค้าง|หนี้|กี่โมง|ที่ไหน|อะไร|ทำไม|ยังไง|ไหม|มั้ย|ครับ|ค่ะ|คะ|นะ|จ้า|555|[?？])/;
+function productWords(cat) {
+  if (cat && cat._pw) return cat._pw;
+  const set = new Set();
+  for (const p of parseCatalog(cat && cat.list)) for (const n of [p.name, ...p.aliases]) {
+    const w = norm(String(n).replace(/\d+(?:\.\d+)?\s*(g|kg|ml|l|บ|บาท|กรัม|ลิตร|มล|ซีซี|cc)?/gi, ' '));
+    if (w.length >= 3) set.add(w.slice(0, 6));
+  }
+  if (cat) cat._pw = set;
+  return set;
+}
+function itemLine(l, cat) {
+  if (ORDER_UNIT.test(l) || MAI_LINE.test(l)) return true;
+  if (!/\d/.test(l)) return false;
+  const w = norm(l.replace(/\d+(?:\.\d+)?/g, ' ').replace(/บาท|บ\.|@|=/g, ' '));
+  if (w.length < 2) return false;
+  const pw = productWords(cat);
+  for (let i = 0; i + 3 <= w.length; i++) if (pw.has(w.slice(i, i + 3)) || pw.has(w.slice(i, i + 4)) || pw.has(w.slice(i, i + 6))) return true;
+  return false;
+}
+function orderLevel(t, cat) {
+  if (String(t || '').split('\n').filter(l => MAI_LINE.test(l)).length >= 2) return 'order'; // skewer rows "6 - 2"
+  if (!looksOrder(t)) return '';
+  const ls = String(t || '').split('\n').map(x => x.trim()).filter(Boolean);
+  const num = ls.filter(l => /\d/.test(l));
+  const items = num.filter(l => itemLine(l, cat)).length;
+  const chatty = ls.filter(l => CHAT_SIGN.test(l) && !itemLine(l, cat)).length;
+  const phone = /0\d{1,2}[-\s]?\d{3}[-\s]?\d{3,4}/.test(t.replace(/[^\d\s-]/g, ' ')) && !items;
+  const time = num.length && num.every(l => /\d{1,2}[.:]\d{2}\s*(น\.?|โมง)?|\d+\s*(โมง|ทุ่ม|นาที)/.test(l)) && !items;
+  if (phone || time) return '';
+  if (items >= 2 || (items === 1 && num.length <= 2)) return 'order';
+  if (items && items * 2 >= num.length) return 'order';
+  if (!items && chatty) return '';
+  return 'maybe';
+}
 /* "550\n1060\n1000" (or "550 1060 1000") answering a ticket: unit prices for its lines in order (dad's prices are per unit).
    Fills the lines that have no price yet when the counts match, else every line when that count matches; otherwise null. */
 function addOrig(orig, who, t) {
@@ -241,9 +279,11 @@ async function handleGroup(ev, env, gid) {
         return;
       }
     }
-    if (looksOrder(t)) {
+    const lvl = orderLevel(t, cat);
+    if (lvl) {
       // the same items sent again with prices ("ซันไลต์เติม 3 550 ...") fill the prices of that recent draft instead of a new bill
       const d = await samePricedDraft(db, t, gid).catch(() => null);
+      if (lvl === 'maybe') base.maybe = true;
       return order(env, db, ev, who, d ? { ...base, draftId: d } : base).catch(e => groupHold(env, db, base, who, 'บอทอ่านไม่สำเร็จ (' + String(e && e.message || e).slice(0, 60) + ')'));
     }
     // prices sent on their own right after the sender's ticket (no Reply): fill that ticket when the count fits
@@ -448,6 +488,19 @@ async function order(env, db, ev, who, input) {
     const lines = String(text).split('\n').filter(l => /\d/.test(l)).length;
     if ((nc && !sameCust(nc, draft.customer, cat)) || (lines >= 2 && !EDIT_WORDS.test(text))) { draft = null; draftId = null; }
   }
+  // Orders sent one item at a time ("รสดี 2 ลัง" … "อายิ 1 ลัง" … "เจ้ฝน"): a short message from the same person within 10 minutes
+  // of their last ticket joins that ticket instead of starting a new bill, unless it names another customer.
+  let joinTo = null, joinId = null;
+  if (G && !draft && !input.quoted && input.kind !== 'image' && !input.nameOnly) {
+    const last = await db.get('lineLast/' + uid).catch(() => null);
+    if (last && last.id && Date.now() - (+last.at || 0) < 10 * 60 * 1000) {
+      const d = await db.get('inbox/' + last.id).catch(() => null);
+      const lines = String(text).split('\n').filter(l => /\d/.test(l)).length;
+      const nc = orderCust(text, cat);
+      const small = lines <= 2 || !(d && d.customer);
+      if (d && d.status === 'draft' && d.group === G.gid && small && (!nc || !d.customer || sameCust(nc, d.customer, cat))) { joinTo = d; joinId = last.id; }
+    }
+  }
   // "ลูกค้า เจ๊หนิง" while a draft is open sets the customer straight away, no AI
   const cm = !G && draft && input.kind !== 'image' && text.match(/^\s*(?:ชื่อ)?ลูกค้า\s*(?:คือ|ชื่อ)?\s*[:=]?\s*([^\n]{1,60})\s*$/);
   if (cm) return setCustomer(env, db, ev, 'cs', draftId, cm[1].trim());
@@ -466,7 +519,7 @@ async function order(env, db, ev, who, input) {
   if (hab) { const have = new Set(list.map(p => p.id)); hab.list.forEach(h => { if (!have.has(h.p.id)) list.push(h.p); }); }
   // prices only ("550 1060 1000") answering a ticket: put them on its lines in order, no AI
   const pf = quotedDraft && input.kind === undefined ? priceOnly(text, draft) : null;
-  const r = pf ? { mode: 'edit', customer: draft.customer || '', items: [] } : await gemini(env, { text, kind: input.kind, ocr: input.ocr, habits: hab, replied: quotedDraft }, list, customers, draft);
+  const r = pf ? { mode: 'edit', customer: draft.customer || '', items: [] } : await gemini(env, { text, kind: input.kind, ocr: input.ocr, habits: hab, replied: quotedDraft, group: !!G }, list, customers, draft);
   // a Reply to a ticket (or the same items re-sent with prices) is always a change of that ticket
   const isEdit = !!draft && (r.mode === 'edit' || (quotedDraft && !!G));
   const items0 = (r.items || []).filter(x => x && (x.id || x.said)).map(x => {
@@ -482,11 +535,15 @@ async function order(env, db, ev, who, input) {
       price: calcOf(x) ? calcOf(x) : +x.total > 0 ? +x.total : (+x.each > 0 ? Math.round(+x.each * (+x.qty || 1) * 100) / 100 : ''),
     };
   });
-  const items = pf ? pf : perUnit(fixItems(items0, text, draft, isEdit), text);
+  let items = pf ? pf : perUnit(fixItems(items0, text, draft, isEdit), text);
   await fillPrices(db, items, hab, draft).catch(e => console.log('prices', e));
   const short = s => (s.length > 200 ? s.slice(0, 200) + '…' : s);
+  // the AI says it is just talk and the words don't look like the shop's items: stay quiet, no draft
+  if (G && !isEdit && !joinTo && r.chat && input.kind !== 'image' && (input.maybe || (!items.some(i => i.pid) && !ORDER_UNIT.test(text)))) return null;
+  if (G && !isEdit && input.maybe && !items.some(i => i.pid) && input.kind !== 'image') return null;
+  if (joinTo && items.length) items = [...(joinTo.items || []), ...items];
   if (!items.length) {
-    if (G && !isEdit && (input.kind === 'image' || looksOrder(text))) return groupHold(env, db, { ...input, text: input.kind === 'image' ? '' : text }, who, 'อ่านรายการไม่ออก');
+    if (G && !isEdit && !input.maybe && (input.kind === 'image' || looksOrder(text))) return groupHold(env, db, { ...input, text: input.kind === 'image' ? '' : text }, who, 'อ่านรายการไม่ออก');
     return say([{ type: 'text', text: 'อ่านรายการไม่ออก' + (heard ? `\nอ่าน/ได้ยินว่า: ${short(heard)}` : '') + '\nลองพิมพ์หรือพูดใหม่ เช่น เจ๊หนิง อายิ500 2 ลัง' }]);
   }
   const msgs = [];
@@ -503,7 +560,7 @@ async function order(env, db, ev, who, input) {
   if (guess && !(isEdit && draft && guess === draft.customer) && !mentioned(guess, text)) guess = '';
   const said = cleanCust((isEdit && String(r.rename || '').trim()) || guess || (isEdit ? draft.customer || '' : ''));
   // the shop's name for this customer ("เจ๊ฝน" -> "เจ้ฝนลูกชิ้น") when exactly one fits
-  const customer = (said && findCust(said, cat && cat.official, cat && cat.alias).name) || said;
+  const customer = (said && findCust(said, cat && cat.official, cat && cat.alias).name) || said || (joinTo && joinTo.customer) || '';
   const bill = { customer, items, by: G && isEdit && draft && draft.by ? draft.by : who, uid, from: 'line', status: 'draft', heard: input.kind === 'audio' ? short(heard) : '', at: Date.now(),
     src: isEdit && draft && draft.src ? draft.src : (input.kind === 'image' ? '📷 ' : input.kind === 'audio' ? '🎤 ' : '') + short(String(input.kind === 'audio' ? heard : text || '')).slice(0, 160),
     first: isEdit && draft ? (draft.first || draft.at || Date.now()) : Date.now(), urgent: !!(isEdit && draft && draft.urgent),
@@ -512,6 +569,15 @@ async function order(env, db, ev, who, input) {
     orig: isEdit && draft && input.kind !== 'image' ? addOrig(draft.orig, who, input.kind === 'audio' ? '🎤 ' + heard : rawText) : input.kind === 'image' ? '' : String(input.kind === 'audio' ? heard : rawText).slice(0, 2000),
     origKind: isEdit && draft && draft.origKind && input.kind !== 'image' ? draft.origKind : (input.kind || 'text') };
   if (isEdit && draft && draft.imgId) { bill.imgId = draft.imgId; bill.imgKey = draft.imgKey; }
+  if (joinTo) {
+    // one bill from several messages: keep the first message's time, photo and text, add this message below it
+    bill.first = joinTo.first || joinTo.at || bill.first; bill.urgent = !!joinTo.urgent; bill.src = joinTo.src || bill.src; bill.by = joinTo.by || who;
+    bill.orig = addOrig(joinTo.orig || (joinTo.imgId ? '' : joinTo.src), who, input.kind === 'audio' ? '🎤 ' + heard : rawText);
+    bill.origKind = joinTo.origKind || bill.origKind; bill.parts = (+joinTo.parts || 1) + 1;
+    if (joinTo.imgId) { bill.imgId = joinTo.imgId; bill.imgKey = joinTo.imgKey; }
+    if (joinTo.clip && !bill.clip) bill.clip = joinTo.clip;
+    await db.del('inbox/' + joinId).catch(() => {});
+  }
   if (input.kind === 'image' && input.media) {
     bill.imgId = id; bill.imgKey = await editKey(env, 'img:' + id);
     const small = input.media.body.byteLength < 700000;
@@ -527,6 +593,9 @@ async function order(env, db, ev, who, input) {
     const why = input.unsure || (unknown * 2 >= items.length ? `ไม่รู้จักสินค้า ${unknown} จาก ${items.length} รายการ` : '');
     if (why && !(isEdit && draft && !draft.unsure)) bill.unsure = why;
     if (isEdit && draft && draft.srcMsgs) bill.srcMsgs = draft.srcMsgs;
+    if (joinTo && joinTo.srcMsgs) bill.srcMsgs = joinTo.srcMsgs;
+    if (joinTo && joinTo.unsure && !why) delete bill.unsure;
+    if (input.maybe && !bill.unsure) bill.unsure = 'อาจเป็นข้อความคุยกัน ไม่ใช่ออเดอร์';
   }
   await db.set('inbox/' + id, bill);
   await db.set('lineLast/' + uid, { id, at: Date.now() }).catch(() => {});
@@ -1744,9 +1813,13 @@ ${input.replied ? 'ข้อความนี้กด "ตอบกลับ" 
 - mode: "edit" ถ้าเป็นการแก้ แล้วตอบ customer และ items เป็นบิลทั้งใบหลังแก้ รายการที่ไม่ได้พูดถึงให้คงไว้เหมือนเดิมทุกช่อง (said เดิม id เดิม) รายการที่แก้ให้คง said เดิมไว้ แล้วเปลี่ยนเฉพาะช่องที่บอก
 - mode: "new" ถ้าเป็นออเดอร์ใหม่ (มีรายการสินค้าหลายอย่างหรือชื่อลูกค้าใหม่) แล้วตอบเฉพาะออเดอร์ใหม่
 - ถ้าข้อความมีชื่อลูกค้าที่ไม่ใช่ลูกค้าในบิลร่าง พร้อมรายการสินค้า ให้เป็น "new" เสมอ ห้ามเอาไปรวมกับบิลร่าง`;
+  if (input.group && !draft) prompt += `
+
+ข้อความนี้มาจากกลุ่ม LINE ของครอบครัวที่คุยเรื่องอื่นปนกันด้วย ถ้าข้อความเป็นการคุยกันทั่วไป (นัดเวลา เรื่องเงิน/โอน ถามตอบ เล่าเรื่อง เบอร์โทร) ไม่ใช่การสั่งของ ให้ chat เป็น true และ items เป็น [] ถ้ามีรายการสินค้าที่สั่งให้ chat เป็น false`;
   const schema = {
     type: 'OBJECT',
     properties: {
+      chat: { type: 'BOOLEAN' },
       mode: { type: 'STRING', enum: ['edit', 'new'] },
       rename: { type: 'STRING' },
       customer: { type: 'STRING' },
