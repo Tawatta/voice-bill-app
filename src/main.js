@@ -59,7 +59,7 @@ function sugHtml(it,q){const qs=q!=null?[q]:[it.raw,it.name];const list=rankFor(
   return '<span class="small">ใช่ตัวไหน แตะเลือก:</span>'+list.map(p=>`<button type="button" class="pick${p.id===it.pid?' on':''}" data-pid="${esc(p.id)}">${esc(p.name)}</button>`).join('')}
 function setProduct(it,p){const was=it.pid;it.pid=p.id;it.name=p.name;it.sure=1;
   const learn=it.raw&&norm(it.raw)!==norm(p.name)&&!(p.aliases||[]).some(a=>norm(a)===norm(it.raw))&&was!==p.id;
-  if(!it.unit||it.auto)it.unit=usualUnit(p);if(it.auto){it.price='';it.each='';delete it.auto}autoPrice(it);return learn?saveProduct({...p,aliases:[...(p.aliases||[]),it.raw]}).then(()=>toast(`จำแล้ว: "${it.raw}" = ${p.name}`)):null}
+  const pu=(p.units||[]).map(u=>u&&u.u).filter(Boolean);if(!it.unit||it.auto||(pu.length&&!pu.includes(it.unit)&&it.unit!==p.unit))it.unit=usualUnit(p);if(it.auto){it.price='';it.each='';delete it.auto}autoPrice(it);return learn?saveProduct({...p,aliases:[...(p.aliases||[]),it.raw]}).then(()=>toast(`จำแล้ว: "${it.raw}" = ${p.name}`)):null}
 /* What the shop sells often, and what this customer buys, wins between look-alike names (data from the old program + new bills). */
 /* One customer, many names: "เจ๊ฝน" = "เจ้ฝนลูกชิ้น", "331" = "ร้าน331". Tone marks and spaces don't count, เจ๊/เจ้/เจ are the same.
    Returns {name, list}: name set when exactly one known customer fits (or a taught nickname), list = the candidates. */
@@ -168,8 +168,8 @@ function toItem(x,pid){
 /* The unit this customer usually takes this product in, else the unit it usually sells in. */
 function usualUnit(p,c){const t=custTop(c).get(p.id);return (t&&t.u)||p.unit||''}
 /* "กิโล" said for a product sold in "โล" (and the reverse) is the same unit. */
-const USYN=[['กก.','โล']];
-function fitUnit(p,u){if(!u)return u;const us=(p.units||[]).map(x=>x.u);if(!us.length||us.includes(u))return u;for(const g of USYN)if(g.includes(u)){const o=g.find(x=>us.includes(x));if(o)return o}return u}
+const USYN=[['กก.','โล'],['ถุง','ห่อ','ซอง'],['ซอง','ห่อ'],['ลูก','กระสอบ'],['กล่อง','ลัง']];
+function fitUnit(p,u){if(!u)return u;const us=(p.units||[]).map(x=>x.u);if(!us.length||us.includes(u))return u;for(const g of USYN)if(g.includes(u)){const o=g.find(x=>us.includes(x));if(o)return o}return usualUnit(p)} // a unit the product doesn't have: its usual one
 /* Price filled in by itself when nobody said one: this customer's last price for the same product and unit, or the shop's latest price
    when the customer's is old or missing. Marked so the line shows where it came from; typing a price replaces it. */
 const ukey=(pid,u)=>String(pid).replace(/^p/,'')+'|'+(u||'');
@@ -1060,7 +1060,7 @@ function startData(){
 /* ---------- LINE bot: bills sent from LINE wait here ---------- */
 let inbox=[],lineCfg={},fromInbox=null,catTimer=null;
 function syncCatalog(){if(!store.syncCatalog)return;clearTimeout(catTimer);catTimer=setTimeout(()=>{
-  const list=byRank(products).map(p=>[p.id,p.name,p.unit||'',(p.aliases||[]).join('/'),(p.units||[]).filter(u=>u&&u.u&&+u.n>1).map(u=>u.u+'='+u.n).join('/'),+p.rank||0].map(x=>String(x).replace(/[|\n]/g,' ')).join('|')).join('\n');
+  const list=byRank(products).map(p=>[p.id,p.name,p.unit||'',(p.aliases||[]).join('/'),(p.units||[]).filter(u=>u&&u.u&&+u.n>=1).map(u=>u.u+'='+u.n).join('/'),+p.rank||0].map(x=>String(x).replace(/[|\n]/g,' ')).join('|')).join('\n');
   store.syncCatalog(list,knownCustomers().slice(0,500),{official:officialCust(),alias:custAlias}).catch(e=>console.warn('catalog',e))},4000)}
 $('#custHint')&&$('#custHint').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
   if(b.dataset.pick){$('#cust').value=b.dataset.pick;teachCust(b.dataset.from,b.dataset.pick);toast(`จำแล้ว: "${b.dataset.from}" = ${b.dataset.pick}`)}
