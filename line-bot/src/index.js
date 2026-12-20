@@ -537,6 +537,7 @@ async function order(env, db, ev, who, input) {
   });
   let items = pf ? pf : perUnit(fixItems(items0, text, draft, isEdit), text);
   await bagPick(db, items, products).catch(e => console.log('bags', e));
+  try { fixUnits(items, products, text, hab); } catch (e) { console.log('units', e); }
   await fillPrices(db, items, hab, draft).catch(e => console.log('prices', e));
   const short = s => (s.length > 200 ? s.slice(0, 200) + '…' : s);
   // the AI says it is just talk and the words don't look like the shop's items: stay quiet, no draft
@@ -808,6 +809,28 @@ async function bagPick(db, items, products) {
       const us = unitsOf(pick);
       if (!us.includes(i.unit)) { const u = us.find(u => lp[ukey(pick.id, u)] && e > 0 && Math.abs(+lp[ukey(pick.id, u)].u - e) <= e * 0.015) || us.find(u => u === 'ลูก') || i.unit; i.unit = u; }
     } else { i.pid = null; i.name = cleanName(i.raw); } // several brands, price does not tell: leave it red to choose
+  }
+}
+/* The unit must be one the product really has (from the old program: อายิ = ลัง/แพ็ค/ห่อ, ถุง 8*16 = ลูก/มัด/พับ/โล).
+   A unit that is not: the product's unit written on that line (with everyday words: ถุง/ซอง = ห่อ, แพค = แพ็ค, ล = ลัง, กิโล = โล),
+   else what this customer usually takes, else the product's usual unit. */
+const UNIT_SAY = { 'ถุง': ['ห่อ', 'ซอง', 'แพ็ค'], 'ซอง': ['ห่อ', 'ซอง'], 'ห่อ': ['ห่อ', 'ซอง', 'ถุง'], 'แพค': ['แพ็ค'], 'แพ็ก': ['แพ็ค'], 'ล': ['ลัง'], 'ลัง': ['ลัง'],
+  'กิโล': ['โล', 'กก.'], 'โล': ['โล', 'กก.'], 'กก.': ['กก.', 'โล'], 'กก': ['กก.', 'โล'], 'ลูก': ['ลูก', 'กระสอบ'], 'กระสอบ': ['กระสอบ', 'ลูก'], 'กล่อง': ['กล่อง', 'ลัง'], 'ห': ['ห่อ', 'หิ้ว'], 'หิ้ว': ['หิ้ว'], 'แผง': ['แผง'], 'โหล': ['โหล'] };
+function unitsOfP(p) { return [...new Set([p.unit, ...String(p.units || '').split('/').map(x => x.split('=')[0])].filter(Boolean))]; }
+function fixUnits(items, products, text, hab) {
+  const byId = new Map(products.map(p => [p.id, p]));
+  const lines = String(text || '').split('\n');
+  for (const i of items) {
+    const p = i.pid && byId.get(i.pid); if (!p) continue;
+    const us = unitsOfP(p); if (!us.length || us.includes(i.unit)) continue;
+    // a unit the product has, written on the same line ("8*16 1 ลูก 12*165")
+    const r = norm(i.raw || ''); const line = r.length >= 2 ? lines.find(l => norm(l).includes(r)) : '';
+    // the AI's word was really written ("อายิ 2 ถุง" = 2 ห่อ); a unit it made up does not count
+    const said = UNIT_SAY[i.unit] && (!line || line.includes(i.unit)) ? UNIT_SAY[i.unit].find(u => us.includes(u)) : '';
+    if (said) { i.unit = said; continue; }
+    const onLine = line ? us.find(u => new RegExp('\\d\\s*' + u.replace('.', '\\.') + '|' + u.replace('.', '\\.') + '\\s*\\d').test(line)) || Object.keys(UNIT_SAY).map(k => new RegExp('\\d\\s*' + k.replace('.', '\\.') + '(?![ก-ฮ])').test(line) ? UNIT_SAY[k].find(u => us.includes(u)) : '').find(Boolean) : '';
+    const h = hab && hab.list.find(x => x.p.id === p.id);
+    i.unit = onLine || (h && us.includes(h.unit) ? h.unit : '') || p.unit || us[0];
   }
 }
 /* A name or nickname written exactly as one product (or a taught alias) wins over the AI's guess. */
@@ -1849,6 +1872,7 @@ ${input.text}
   calc (ถ้าท้ายบรรทัดเขียนเป็นสูตรคูณ เช่น "20*76" "97x30" ให้ใส่สูตรตามที่เขียน เช่น "20*76" ไม่งั้นเป็น "") สูตรนี้คูณแล้วได้ยอดรวมของบรรทัด เช่น น้ำหนัก×ราคาต่อโล หรือ ราคาต่อแพ็ค×จำนวนแพ็คในลัง ("เห็ดหอม 1 ลัง 225*12" = qty 1 ลัง calc "225*12") ตัวเลขในสูตรไม่ใช่จำนวน เช่น "6/11 เด็ก 1 ลูก 20*76" = said "6/11 เด็ก" qty 1 unit "ลูก" calc "20*76" (1 ลูกหนัก 20 โล โลละ 76 รวม 1520) และ each เป็น 0
 จำนวน: ตัวเลขไทยหรือคำ เช่น หนึ่ง สอง สาม ห้า สิบ = 1 2 3 5 10 ตัวเลขที่อยู่หลังหน่วยคือราคา ไม่ใช่จำนวน ("สามหิ้ว380" = 3 หิ้ว ราคา 380) จำนวนไม่ควรเกิน 100 ถ้าเกินน่าจะเป็นราคา บางบรรทัดเขียนราคาก่อนจำนวน ("840 1 ห่อ" = 1 ห่อ @840)
 ขนาดแบบ "6/11" "3/5" ในชื่อสินค้า = "6*11" "3*5" (ไม่ใช่วันที่)
+unit ต้องเป็นหน่วยที่สินค้านั้นมีในรายการ (ช่องหน่วยที่ขายบ่อยและหน่วยใหญ่=จำนวน) คนมักเรียก ห่อ ว่า "ถุง" หรือ "ซอง"
 ถุงพลาสติกเรียกด้วยขนาด เช่น "8*16" "6*14" (ขายเป็น ลูก มัด พับ โล) มีหลายยี่ห้อที่ขนาดเดียวกัน ถ้าเขียนแค่ขนาด ให้ said ขึ้นต้นด้วยขนาดนั้น เช่น "8*16" และห้ามเลือกสินค้าที่ไม่ใช่ถุงขนาดนั้น (เช่น รสดี)
 ระวัง: ขนาด เช่น 500 กรัม 105บ 1 ลิตร เป็นส่วนของชื่อสินค้า ไม่ใช่จำนวน และขนาดที่สั่งต้องตรงกับขนาดในชื่อสินค้า (สั่ง 500 ห้ามเลือก 1000g, สั่ง 105บ ห้ามเลือก 63บ) ถ้าในรายการไม่มีขนาดที่ตรง ให้ id เป็น "" ห้ามเดาขนาดอื่น "ไม้7" "ไม้8" (ไม้เสียบ) ถ้าไม่บอกชนิด ให้เลือกแบบอ้วน "ชูรส" = ผงชูรส (อายิโนะโมะโต๊ะ/อายิ) คำพ้องเสียงที่มักฟังผิด เช่น "ไอ" อาจหมายถึง "อายิ" ให้ดูจากรายการสินค้าประกอบ`;
   if (input.habits) prompt += `\n\nลูกค้า "${input.habits.customer}" เคยสั่ง ${input.habits.bills} บิล สินค้าที่สั่งประจำ (id|ชื่อ|หน่วยที่สั่งบ่อย|จำนวนครั้ง|คำที่เคยใช้เรียก):
