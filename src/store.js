@@ -409,6 +409,9 @@ function firebaseStore() {
     /* ---- LINE bot ---- */
     onInbox(cb) { watch(query(collection(db, 'inbox'), where('status', 'in', ['new', 'draft'])), s => cb(s.docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => (a.okAt || a.first || a.at || 0) - (b.okAt || b.first || b.at || 0)))); },
     deleteInbox(id) { return deleteDoc(doc(db, 'inbox', id)); },
+    // photos of delivered bills the bot couldn't match to a bill (last 7 days)
+    onDlvMiss(cb) { watch(query(collection(db, 'dlvMiss'), where('at', '>', Date.now() - 7 * 864e5)), s => cb(s.docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => b.at - a.at))); },
+    deleteDlvMiss(id) { return deleteDoc(doc(db, 'dlvMiss', id)); },
     async getInbox(id) { const d = await getDoc(doc(db, 'inbox', id)); return d.exists() ? { ...d.data(), id: d.id } : null; },
     onLine(cb) { watch(doc(db, 'config', 'line'), s => cb(s.exists() ? s.data() : {})); },
     saveLine(o) { return setDoc(doc(db, 'config', 'line'), o, { merge: true }); },

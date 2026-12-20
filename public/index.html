@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="shop-v68">
+<meta name="app-version" content="shop-v69">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ลงบิลด้วยเสียง</title>
 <meta name="theme-color" content="#00a86b">
@@ -62,7 +62,8 @@ label.chk{display:flex;align-items:center;gap:8px;font-size:16px;color:var(--ink
 .oexp li span{margin-right:6px}.oexp li b{white-space:nowrap;margin-right:6px}.oexp li em{font-style:normal;color:var(--mute);white-space:nowrap}
 .oexp li.bad{color:#b03030}.oexp li small{display:block;font-size:12px}
 @media(max-width:760px){.oexp{grid-template-columns:1fr}.oexp .oorig img{max-height:50vh}}
-.st{display:inline-block;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:700;margin-left:6px;vertical-align:2px}.st.chk{background:#fff1e0;color:#9a5b00}.st.prn{background:#e6f0ff;color:#1f4fa8}.st.ok{background:#e3f5ec;color:#0b7a55}.st.un{background:#fdecec;color:#b03030}.st.src{background:var(--bg);color:var(--mute);font-weight:600}.st.uns{background:#fff4c2;color:#7a5a00}.st.dlv{background:#0b7a55;color:#fff}
+.dlvmiss{margin-top:14px;background:#fff;border:1px solid #e3e7ee;border-radius:14px;padding:10px 12px}.dlvmiss summary{font-weight:700;cursor:pointer}.dmrow{display:flex;justify-content:space-between;gap:8px;align-items:center;border-top:1px solid #eef1f5;padding:8px 0}.dmrow button{padding:4px 10px}.dlvph{display:inline-block;margin:4px 0 8px;font-weight:700}.dlvline{margin:8px 0}
+.st{display:inline-block;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:700;margin-left:6px;vertical-align:2px}.st.chk{background:#fff1e0;color:#9a5b00}.st.prn{background:#e6f0ff;color:#1f4fa8}.st.ok{background:#e3f5ec;color:#0b7a55}.st.un{background:#fdecec;color:#b03030}.st.src{background:var(--bg);color:var(--mute);font-weight:600}.st.uns{background:#fff4c2;color:#7a5a00}.st.dlv{background:#0b7a55;color:#fff!important;white-space:normal}
 .nb{position:absolute;top:-4px;right:-8px;background:#e5484d;color:#fff;border-radius:999px;font:700 11px/16px system-ui;min-width:16px;height:16px;padding:0 4px;font-style:normal;text-align:center}nav .ic{position:relative}
 .inbox:has(.golink){border:0;padding:0;background:none;box-shadow:none}.inbox .golink{width:100%;text-align:left;font-weight:700;background:#fff1e0;border-color:#f0b46a;color:#8a4b00}
 .badge{display:inline-block;background:var(--pk);color:var(--pkink);border-radius:999px;padding:0 8px;font-size:13px;font-weight:600;margin-left:6px}
@@ -421,6 +422,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
     <div class="seg" id="ordTabs"><button data-o="todo" aria-selected="true">ต้องทำ</button><button data-o="done">เสร็จวันนี้</button><button data-o="all">ทั้งหมดวันนี้</button><button data-o="uns" id="ordUnsT" hidden>ไม่แน่ใจ</button></div>
     <input id="ordQ" type="search" placeholder="🔍 ค้นหาชื่อลูกค้า" autocomplete="off" style="margin:0 0 10px">
     <div id="ordList"></div>
+    <div id="dlvMiss" class="dlvmiss" hidden></div>
   </section>
 
   <section class="view" id="v-pay">

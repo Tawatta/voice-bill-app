@@ -363,11 +363,17 @@ async function markDelivered(env, db, k, input, who) {
     cand = (await db.query('bills', 'customer', 'EQUAL', name).catch(() => [])).filter(b => (b.created || 0) >= since && !b.deliveredAt && (!k.total || Math.abs((+b.total || 0) - k.total) < 1));
   }
   const b = cand.sort((x, y) => (y.created || 0) - (x.created || 0))[0];
-  if (!b) { console.log('delivered: no bill', JSON.stringify(k)); return null; }
   const id = 'D' + Date.now().toString(36);
   const small = input.media && input.media.body.byteLength < 700000;
   if (input.media) { await db.set('srcImg/' + id, { msgId: String(input.msgId || ''), type: input.media.type, b64: small ? b64(input.media.body) : '', bytes: small ? b64len(input.media.body) : 0, at: Date.now() }).catch(() => {}); pruneImgs(db).catch(() => {}); }
-  await db.patch('bills/' + b.id, { deliveredAt: Date.now(), deliveredBy: String(k.by || '').slice(0, 40), deliveredImg: id, deliveredPostedBy: who }, ['deliveredAt', 'deliveredBy', 'deliveredImg', 'deliveredPostedBy']);
+  const imgKey = await editKey(env, 'img:' + id);
+  if (!b) {
+    // no bill in the app matches (e.g. printed from the old program, or the number was misread): keep it so the app can show it
+    console.log('delivered: no bill', JSON.stringify(k));
+    await db.set('dlvMiss/' + id, { at: Date.now(), doc: String(k.doc || ''), customer: String(k.customer || '').slice(0, 80), by: String(k.by || '').slice(0, 40), total: +k.total || 0, imgId: id, imgKey, postedBy: who }).catch(e => console.log('dlvMiss', e));
+    return null;
+  }
+  await db.patch('bills/' + b.id, { deliveredAt: Date.now(), deliveredBy: String(k.by || '').slice(0, 40), deliveredImg: id, deliveredImgKey: imgKey, deliveredPostedBy: who }, ['deliveredAt', 'deliveredBy', 'deliveredImg', 'deliveredImgKey', 'deliveredPostedBy']);
   return null;
 }
 /* Same item names as a recent group draft that still lacks prices, and this message carries prices: it is the price reply. */
