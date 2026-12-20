@@ -5,7 +5,7 @@ import { store, cloud, quotaDay } from './store.js';
 import { firebaseConfig } from './config.js';
 
 // restore order matters a little: settings and products first, bills after, big photos last
-export const CORE = ['config', 'products', 'prices', 'members', 'bills', 'inbox', 'stock', 'stockIn', 'purchases', 'custTax', 'lineLast', 'lineFix', 'lineMsg', 'lineSrc', 'usage'];
+export const CORE = ['config', 'products', 'prices', 'members', 'bills', 'inbox', 'stock', 'stockIn', 'purchases', 'custTax', 'lineLast', 'lineFix', 'lineMsg', 'lineSrc', 'usage', 'dlvMiss'];
 export const MEDIA = ['purchaseImg', 'srcImg', 'voiceClips'];
 const FORMAT = 'chokchu-shop-backup';
 
