@@ -57,7 +57,7 @@ let sugOpen=null;
 function sugHtml(it,q){const qs=q!=null?[q]:[it.raw,it.name];const list=rankFor(qs);if(q==null&&list.length===1&&list[0].id===it.pid)return '';
   if(!list.length)return q?'<span class="small">ไม่พบสินค้าที่คล้าย ลองพิมพ์คำอื่น</span>':'';
   return '<span class="small">ใช่ตัวไหน แตะเลือก:</span>'+list.map(p=>`<button type="button" class="pick${p.id===it.pid?' on':''}" data-pid="${esc(p.id)}">${esc(p.name)}</button>`).join('')}
-function setProduct(it,p){const was=it.pid;it.pid=p.id;it.name=p.name;it.sure=1;
+function setProduct(it,p){const was=it.pid;delete it.uFree;it.pid=p.id;it.name=p.name;it.sure=1;
   const learn=it.raw&&norm(it.raw)!==norm(p.name)&&!(p.aliases||[]).some(a=>norm(a)===norm(it.raw))&&was!==p.id;
   const pu=(p.units||[]).map(u=>u&&u.u).filter(Boolean);if(!it.unit||it.auto||(pu.length&&!pu.includes(it.unit)&&it.unit!==p.unit))it.unit=usualUnit(p);if(it.auto){it.price='';it.each='';delete it.auto}autoPrice(it);return learn?saveProduct({...p,aliases:[...(p.aliases||[]),it.raw]}).then(()=>toast(`จำแล้ว: "${it.raw}" = ${p.name}`)):null}
 /* What the shop sells often, and what this customer buys, wins between look-alike names (data from the old program + new bills). */
@@ -190,8 +190,14 @@ function autoPrices(list,c){let n=0;for(const i of list)if(autoPrice(i,c))n++;re
 
 /* ---------- bill view ---------- */
 function unitOpts(sel){const list=[...UNITS];if(sel&&!list.includes(sel))list.push(sel);return list.map(u=>`<option${u===sel?' selected':''}>${esc(u)}</option>`).join('')}
+/* A bill line whose product is known lists only that product's units (ลัง/แพ็ค/ห่อ), plus "อื่นๆ" to type one that is missing. */
+function prodUnits(p){if(!p)return [];return [...new Set([...(p.units||[]).filter(u=>u&&u.u).sort((a,b)=>(+b.n||1)-(+a.n||1)).map(u=>u.u),p.unit].filter(Boolean))]}
+function lineUnitOpts(it){const p=it.pid&&products.find(x=>x.id===it.pid);const us=prodUnits(p);if(us.length<1||!p)return unitOpts(it.unit);
+  const list=[...us];if(it.unit&&!list.includes(it.unit))list.push(it.unit);
+  return list.map(u=>`<option${u===it.unit?' selected':''}>${esc(u)}</option>`).join('')+'<option value="__other">อื่นๆ (พิมพ์เอง)…</option>'}
+function unitList(){if($('#uAll'))return;const d=document.createElement('datalist');d.id='uAll';d.innerHTML=UNITS.map(u=>`<option value="${esc(u)}">`).join('');document.body.appendChild(d)}
 function refreshDatalist(){let d=$('#plist');if(!d){d=document.createElement('datalist');d.id='plist';document.body.appendChild(d)}d.innerHTML=products.map(p=>`<option value="${esc(p.name)}">`).join('')}
-function renderItems(){
+function renderItems(){unitList();
   const box=$('#items');
   if(!items.length){box.innerHTML='<div class="empty">ยังไม่มีรายการ กดไมค์แล้วพูด หรือพิมพ์ แล้วกด "ลงบิล"</div>';renderPaper();quick();return}
   box.innerHTML=items.map((it,i)=>{
@@ -199,7 +205,7 @@ function renderItems(){
     return `<div class="it${bad?' bad':''}" data-i="${i}">
       <div class="pn"><label for="n${it.id}">${i+1}. สินค้า</label><div class="nrow"><span class="no" aria-hidden="true">${i+1}</span><input id="n${it.id}" class="f-name" value="${esc(it.name)}" autocomplete="off" enterkeyhint="done"><button type="button" class="f-sug" aria-label="ดูสินค้าที่ใกล้เคียง" title="ดูสินค้าที่ใกล้เคียง">▾</button><button class="del" aria-label="ลบบรรทัด" title="ลบ">×</button></div></div>
       <div><label for="q${it.id}">จำนวน</label><input id="q${it.id}" class="f-qty" type="number" inputmode="decimal" min="0" step="any" value="${esc(it.qty)}"></div>
-      <div><label for="u${it.id}">หน่วย</label><select id="u${it.id}" class="f-unit">${unitOpts(it.unit)}</select></div>
+      <div><label for="u${it.id}">หน่วย</label>${it.uFree?`<input id="u${it.id}" class="f-unit" list="uAll" value="" placeholder="พิมพ์หน่วย${it.unit?' (เดิม '+esc(it.unit)+')':''}" autocomplete="off">`:`<select id="u${it.id}" class="f-unit">${lineUnitOpts(it)}</select>`}</div>
       <div><label for="e${it.id}">ราคา/หน่วย</label><input id="e${it.id}" class="f-each" type="number" inputmode="decimal" min="0" step="any" value="${esc(eachOf(it))}" placeholder="${(()=>{const l=lastFor(it);return l?'ก่อน '+esc(money(l.u)):''})()}"></div>
       <div><label for="p${it.id}">ราคารวม</label><input id="p${it.id}" class="f-price" type="number" inputmode="decimal" min="0" step="any" value="${esc(it.price)}" placeholder="${(()=>{const l=lastFor(it);return l?'ครั้งก่อน '+esc(money(l.u*(+it.qty||1))):'เว้นไว้'})()}"></div>
       ${it.auto&&!bad?`<p class="note auto">${it.auto.from==='c'?'ราคาครั้งก่อนของลูกค้านี้':'ราคาล่าสุดของร้าน'}${it.auto.at?' ('+esc(thDay(new Date(it.auto.at)))+')':''} ถ้าวันนี้ราคาไม่เท่านี้ แก้ได้เลย</p>`:''}
@@ -208,11 +214,13 @@ function renderItems(){
       ${(bad||weak||sugOpen===it.id)?`<div class="sug">${sugHtml(it)}</div>`:''}
     </div>`}).join('');
   renderPaper();quick()}
+$('#items').addEventListener('focusout',e=>{if(e.target.tagName==='INPUT'&&e.target.classList.contains('f-unit')&&!e.target.value.trim()){const it=rowOf(e.target);if(it&&it.uFree){delete it.uFree;setTimeout(renderItems,0)}}});
 function rowOf(el){const r=el.closest('.it');return r?items[+r.dataset.i]:null}
 $('#items').addEventListener('change',async e=>{
   const it=rowOf(e.target);if(!it)return;const c=e.target.classList;
   if(c.contains('f-qty')||c.contains('f-each')||c.contains('f-price')){if(!c.contains('f-qty')&&it.auto){delete it.auto;const n=e.target.closest('.it').querySelector('.note.auto');n&&n.remove()}syncRow(e.target,it);renderPaper();return}
-  else if(c.contains('f-unit')){it.unit=e.target.value;if(it.auto||it.price===''){if(it.auto){it.price='';it.each='';delete it.auto}autoPrice(it)}renderItems();return}
+  else if(c.contains('f-unit')){if(e.target.value==='__other'){it.uFree=1;renderItems();const el=document.getElementById('u'+it.id);el&&el.focus();return}
+    const v=e.target.value.trim();delete it.uFree;if(!v){renderItems();return}it.unit=v;if(it.auto||it.price===''){if(it.auto){it.price='';it.each='';delete it.auto}autoPrice(it)}renderItems();return}
   else if(c.contains('f-price'))it.price=e.target.value===''?'':+e.target.value;
   else if(c.contains('f-name')){
     const v=e.target.value.trim();if(v===it.name)return;const p=products.find(x=>x.name===v)||products.find(x=>norm(x.name)===norm(v));
