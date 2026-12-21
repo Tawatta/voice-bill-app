@@ -538,8 +538,8 @@ async function order(env, db, ev, who, input) {
       qty: +x.qty || 1,
       unit: String(x.unit || (p && hab && (hab.list.find(h => h.p.id === p.id) || {}).unit) || (p && p.unit) || 'ลัง'),
       nou: !String(x.unit || '').trim(),
-      each: +x.each > 0 && !calcOf(x) ? +x.each : '',
-      price: calcOf(x) ? calcOf(x) : +x.total > 0 ? +x.total : (+x.each > 0 ? Math.round(+x.each * (+x.qty || 1) * 100) / 100 : ''),
+      each: calcOf(x) ? calcOf(x) : +x.each > 0 ? +x.each : '',
+      price: calcOf(x) ? Math.round(calcOf(x) * (+x.qty || 1) * 100) / 100 : +x.total > 0 ? +x.total : (+x.each > 0 ? Math.round(+x.each * (+x.qty || 1) * 100) / 100 : ''),
     };
   });
   let items = pf ? pf : perUnit(fixItems(items0, text, draft, isEdit), text);
@@ -638,7 +638,7 @@ function sizeOk(said, p) {
   return a.some(n => b.includes(n));
 }
 
-// "20*76" written after the unit = weight x price per kilo = the line's total
+// "20*76" written after the unit = price of ONE unit (20 kg x 76/kg); "2กะสอบ185*8" = 2 x (185x8) (user, 2026-12-21)
 function calcOf(x) {
   const m = String(x.calc || '').replace(/,/g, '').match(/(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)/);
   return m ? Math.round(+m[1] * +m[2] * 100) / 100 : 0;
@@ -646,7 +646,7 @@ function calcOf(x) {
 // an unmatched name should not carry its quantity, unit and price ("ช้อนไก่คู่สีขาวสามหิ้ว380")
 function cleanName(s) {
   const n = '(?:\\d+|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ)';
-  const u = '(?:' + [...UNITS.filter(x => x !== 'กก.'), 'หิ้ว', 'ลูก', 'ตัว', 'อัน', 'แพ็ก'].map(x => x.replace('.', '\\.')).join('|') + ')';
+  const u = '(?:' + [...UNITS.filter(x => x !== 'กก.'), 'หิ้ว', 'ลูก', 'ตัว', 'อัน', 'แพ็ก', 'กะสอบ'].map(x => x.replace('.', '\\.')).join('|') + ')';
   const t = s.replace(new RegExp('\\s*' + n + '\\s*' + u + '\\s*[@=]?\\s*[\\d.,*x×]*\\s*$'), '').trim();
   return t || s;
 }
@@ -664,7 +664,7 @@ function fixItems(items, text, draft, isEdit) {
     if (o && !about(o, text)) return { ...o };
     const f = formulas.find(f => about(it, f.line) || (isEdit && o && about(o, f.line)));
     const n = { ...it };
-    if (f) { n.price = f.total; n.each = ''; if (n.qty === f.a || n.qty === f.b || n.qty > 200) n.qty = o ? o.qty : 1; }
+    if (f) { if (n.qty === f.a || n.qty === f.b || n.qty > 200) n.qty = o ? o.qty : 1; n.each = f.total; n.price = Math.round(f.total * (+n.qty || 1) * 100) / 100; } // A*B = ONE unit's price
     if (n.qty >= 100 && !n.price && !n.each && !o) { n.each = n.qty; n.qty = 1; n.price = n.each; } // a price read as the quantity
     if (n.qty > 200) n.qty = o ? o.qty : 1; // a quantity that big is a price read as a quantity
     return n;
@@ -824,7 +824,7 @@ async function bagPick(db, items, products) {
    A unit that is not: the product's unit written on that line (with everyday words: ถุง/ซอง = ห่อ, แพค = แพ็ค, ล = ลัง, กิโล = โล),
    else what this customer usually takes, else the product's usual unit. */
 const UNIT_SAY = { 'ถุง': ['ห่อ', 'ซอง', 'แพ็ค'], 'ซอง': ['ห่อ', 'ซอง'], 'ห่อ': ['ห่อ', 'ซอง', 'ถุง'], 'แพค': ['แพ็ค'], 'แพ็ก': ['แพ็ค'], 'ล': ['ลัง'], 'ลัง': ['ลัง'],
-  'กิโล': ['โล', 'กก.'], 'โล': ['โล', 'กก.'], 'กก.': ['กก.', 'โล'], 'กก': ['กก.', 'โล'], 'ลูก': ['ลูก', 'กระสอบ'], 'กระสอบ': ['กระสอบ', 'ลูก'], 'กล่อง': ['กล่อง', 'ลัง'], 'ห': ['ห่อ', 'หิ้ว'], 'หิ้ว': ['หิ้ว'], 'แผง': ['แผง'], 'โหล': ['โหล'] };
+  'กิโล': ['โล', 'กก.'], 'โล': ['โล', 'กก.'], 'กก.': ['กก.', 'โล'], 'กก': ['กก.', 'โล'], 'ลูก': ['ลูก', 'กระสอบ'], 'กระสอบ': ['กระสอบ', 'ลูก'], 'กะสอบ': ['กระสอบ', 'ลูก'], 'กระสอบ.': ['กระสอบ', 'ลูก'], 'กล่อง': ['กล่อง', 'ลัง'], 'ห': ['ห่อ', 'หิ้ว'], 'หิ้ว': ['หิ้ว'], 'แผง': ['แผง'], 'โหล': ['โหล'] };
 function unitsOfP(p) { return [...new Set([p.unit, ...String(p.units || '').split('/').map(x => x.split('=')[0])].filter(Boolean))]; }
 function fixUnits(items, products, text, hab) {
   const byId = new Map(products.map(p => [p.id, p]));
@@ -1649,7 +1649,7 @@ async function readOnly(env, db, input) {
     let p = exactPick(products, String(x.said || '')) || (x.id && byId.get(String(x.id)));
     if (p && !sizeOk(String(x.said || ''), p)) p = null;
     return { pid: p ? p.id : null, name: p ? p.name : cleanName(String(x.said || '?')), raw: String(x.said || ''), qty: +x.qty || 1, unit: String(x.unit || (p && hab && (hab.list.find(h => h.p.id === p.id) || {}).unit) || (p && p.unit) || 'ลัง'),
-      each: +x.each > 0 && !calcOf(x) ? +x.each : '', price: calcOf(x) ? calcOf(x) : +x.total > 0 ? +x.total : (+x.each > 0 ? Math.round(+x.each * (+x.qty || 1) * 100) / 100 : '') };
+      each: calcOf(x) ? calcOf(x) : +x.each > 0 ? +x.each : '', price: calcOf(x) ? Math.round(calcOf(x) * (+x.qty || 1) * 100) / 100 : +x.total > 0 ? +x.total : (+x.each > 0 ? Math.round(+x.each * (+x.qty || 1) * 100) / 100 : '') };
   });
   const items = perUnit(fixItems(items0, text, null, false), text);
   let customer = String(r.customer || '').trim();

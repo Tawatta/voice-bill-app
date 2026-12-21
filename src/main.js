@@ -3,7 +3,7 @@ import { initAI, aiReady, readOrder, startRecording } from './ai.js';
 import { initBackup } from './backup.js';
 
 const UNITS=['ลัง','แพ็ค','โหล','กระสอบ','ห่อ','มัด','ถุง','ขวด','แกลลอน','ปี๊บ','กล่อง','ซอง','แผง','ถัง','กก.','โล','ลูก','หิ้ว','พับ','กระป๋อง','กระปุก','ม้วน','แผ่น','ถาด','ใบ','หลอด','ก้อน','ชุด','พวง','ชิ้น'];
-const UNIT_ALIAS={'แพค':'แพ็ค','แพ็ก':'แพ็ค','แพก':'แพ็ค','แพ๊ค':'แพ็ค','pack':'แพ็ค','แกลอน':'แกลลอน','แกลลอน':'แกลลอน','กิโลฯ':'โล','ปิ๊บ':'ปี๊บ','ปี๊ป':'ปี๊บ','กิโล':'กก.','กิโลกรัม':'กก.','กก':'กก.','ลูก':'ลูก'};
+const UNIT_ALIAS={'แพค':'แพ็ค','แพ็ก':'แพ็ค','แพก':'แพ็ค','แพ๊ค':'แพ็ค','pack':'แพ็ค','แกลอน':'แกลลอน','แกลลอน':'แกลลอน','กิโลฯ':'โล','ปิ๊บ':'ปี๊บ','ปี๊ป':'ปี๊บ','กิโล':'กก.','กิโลกรัม':'กก.','กก':'กก.','ลูก':'ลูก','กะสอบ':'กระสอบ','กสอบ':'กระสอบ'};
 const DEF_SET={title:'บิลเงินสด',shop:'ชื่อร้าน',lines:'',staff:'Admin',foot:'',nextDoc:1};
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -119,7 +119,7 @@ function prep(t){
 const FILL=/^(?:แล้วก็|และ|กับ|เอา|ก็|อีก|แล้ว|ต่อไป|ต่อ|ครับ|ค่ะ|คะ|นะ|,|\s)+|(?:แล้วก็|และ|กับ|ครับ|ค่ะ|นะ|,|\s)+$/g;
 function cleanName(s){let p;do{p=s;s=s.replace(FILL,'').trim()}while(s!==p);return s}
 /* One typed line = one item: "มาม่า 5 ลัง @160", "ไข่ 10 แผง แผงละ 110", "โค้ก 1 ลัง 380" (bare number after the unit = price per unit),
-   "ทิพรส 2 ลัง ราคา 450" / "... 450 บาท" (line total), "น้ำตาล 1 ลูก 50*24" (line total = 50x24). Returns null when the line doesn't fit. */
+   "ทิพรส 2 ลัง ราคา 450" / "... 450 บาท" (line total), "น้ำตาล 1 ลูก 50*24" / "พริกน้ำส้มบด 2กะสอบ185*8" (price of ONE unit = 50x24, 185x8). Returns null when the line doesn't fit. */
 const NUM='(\\d[\\d,]*(?:\\.\\d+)?)';
 function parseLine(seg){
   const m=seg.match(new RegExp('^(.*?)(\\d+(?:\\.\\d+)?)\\s*('+UNIT_WORDS+')(?!(?!ละ)[ก-๙])(.*)$'));if(!m)return noUnitLine(seg);
@@ -127,7 +127,7 @@ function parseLine(seg){
   const qty=+m[2],unit=unitOf(m[3]);let rest=m[4].trim(),price='',each='';const n=x=>+String(x).replace(/,/g,'');
   if(new RegExp('\\d\\s*(?:'+UNIT_WORDS+')(?![ก-๙])').test(rest))return null; // two items on one line
   let k;
-  if((k=rest.match(new RegExp('^(?:ราคา\\s*)?'+NUM+'\\s*[*xX×]\\s*'+NUM+'\\s*(?:บาท)?$'))))price=Math.round(n(k[1])*n(k[2])*100)/100;
+  if((k=rest.match(new RegExp('^(?:ราคา\\s*)?'+NUM+'\\s*[*xX×]\\s*'+NUM+'\\s*(?:บาท)?$'))))each=Math.round(n(k[1])*n(k[2])*100)/100; // "2กะสอบ185*8" = 185x8 for ONE กระสอบ
   else if((k=rest.match(new RegExp('^(?:@|(?:'+UNIT_WORDS+')?\\s*ละ)\\s*'+NUM+'\\s*(?:บาท)?$'))))each=n(k[1]);
   else if((k=rest.match(new RegExp('^ราคา\\s*'+NUM+'\\s*(?:บาท)?$')))||(k=rest.match(new RegExp('^'+NUM+'\\s*บาท$'))))price=n(k[1]);
   else if((k=rest.match(new RegExp('^'+NUM+'$'))))each=n(k[1]);
