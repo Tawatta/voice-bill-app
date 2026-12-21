@@ -495,8 +495,13 @@ $('#items').addEventListener('keydown',e=>{if(!e.target.classList.contains('f-na
    Cards are rebuilt after some changes, so focus is found again by item id once the change has run. */
 const KB_FIELDS=['f-name','f-qty','f-unit','f-each'];
 function kbFocus(id,sel,select){const go=again=>{const i=items.findIndex(x=>x.id===id);if(i<0)return;const card=document.querySelector(`#items .it[data-i="${i}"]`);if(!card)return;
-    const el=sel?card.querySelector('.'+sel):card;if(!el||(again&&document.activeElement===el))return;el.focus({preventScroll:true});el.scrollIntoView({block:'nearest'});if(select&&el.select)try{el.select()}catch{}};
+    const el=sel?card.querySelector('.'+sel):card;if(!el||(again&&document.activeElement===el))return;el.focus({preventScroll:true});kbScroll(card);if(select&&el.select)try{el.select()}catch{}};
   setTimeout(()=>go(false),0);setTimeout(()=>{const a=document.activeElement;if(!a||a===document.body||!$('#items').contains(a))go(true)},180)} // again if the cards were rebuilt meanwhile
+/* Keep the line being checked in the middle of the screen, so the next lines show too (not stuck at the bottom edge or under the pinned photo / phone bar). */
+function kbScroll(card){const r=card.getBoundingClientRect();let top=8;for(const x of [$('header'),$('#srcBox')]){if(!x||x.hidden)continue;const cs=getComputedStyle(x);if(cs.position!=='sticky'&&cs.position!=='fixed')continue;const b=x.getBoundingClientRect();if(b.top<=2&&b.bottom>top&&b.bottom<innerHeight*.6)top=b.bottom+8}
+  let bot=innerHeight-8;const d=$('#dock');if(d&&d.offsetParent!==null){const b=d.getBoundingClientRect();if(b.top>innerHeight*.5)bot=Math.min(bot,b.top-8)}
+  if(r.top>=top&&r.bottom<=bot-Math.min(160,(bot-top)*.25))return; // already well in view
+  const want=top+Math.max(0,((bot-top)-r.height)*.35);window.scrollBy({top:r.top-want,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'})}
 function kbAfterLast(){setTimeout(()=>{const p=$('#print');if(p){p.focus();toast('ครบทุกรายการแล้ว กด Enter เพื่อพิมพ์บิล (หรือ Esc กลับไปแก้)',3500)}},0)}
 $('#items').addEventListener('keydown',e=>{
   const t=e.target,card=t.closest('.it');if(!card||e.ctrlKey||e.metaKey||e.altKey)return;
