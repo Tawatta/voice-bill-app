@@ -485,8 +485,11 @@ $('#txt').addEventListener('keydown',e=>{
   const ta=$('#txt');
   if(((e.key==='Tab'&&e.shiftKey)||((e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.key.toLowerCase()==='z'))&&txtUndo&&ta.value===txtUndo.after){
     e.preventDefault();ta.value=txtUndo.before;ta.setSelectionRange(txtUndo.caret,txtUndo.caret);txtUndo=null;txtSug();return}
-  if(sugKey(e,$('#txtSug')))return;
-  if(e.key==='Tab'&&!e.ctrlKey&&!e.altKey){e.preventDefault();if(!e.shiftKey)toast('ไม่มีชื่อให้เลือกตอนนี้ พิมพ์ชื่อสินค้าอย่างน้อย 2 ตัวก่อน แล้วค่อยกด Tab',2500);return} // Tab never leaves the box
+  if(e.key==='Tab'&&!e.shiftKey&&!e.ctrlKey&&!e.altKey&&txtUndo&&ta.value===txtUndo.after&&txtUndo.list.length>1){ // Tab again: the next name in the list
+    e.preventDefault();const u=txtUndo;const i=(u.idx+1)%u.list.length;const p=products.find(x=>x.id===u.list[i]);ta.value=u.before;ta.setSelectionRange(u.caret,u.caret);if(p)txtPick(p,u.list,i);return}
+  if(txtUndo&&ta.value===txtUndo.after&&e.key==='Enter'&&!e.ctrlKey&&!e.metaKey){$('#txtSug').hidden=true} // Enter after a pick = a new line, as usual
+  else if(sugKey(e,$('#txtSug')))return;
+  if(e.key==='Tab'&&!e.ctrlKey&&!e.altKey){e.preventDefault();if(!e.shiftKey){const v=ta.value.slice(0,ta.selectionEnd);const ln=v.slice(v.lastIndexOf('\n')+1).trim();if(ln&&norm(ln).length<2)toast('พิมพ์ชื่อสินค้าอย่างน้อย 2 ตัว แล้วค่อยกด Tab',2500)}return} // Tab never leaves the box
   if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();parseNow(null)}});
 $('#items').addEventListener('keydown',e=>{if(!e.target.classList.contains('f-name'))return;const s=e.target.closest('.it')?.querySelector('.sug');if(s&&!s.querySelector('.pick'))return;sugKey(e,s)});
 /* Keyboard only (computer). Two ways:
@@ -528,12 +531,19 @@ $('#print').addEventListener('keydown',e=>{if(!items.length)return;if(e.key==='E
 $('#txt').addEventListener('input',txtSug);$('#txt').addEventListener('click',txtSug);
 $('#txt').addEventListener('keyup',e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'||((e.key==='ArrowUp'||e.key==='ArrowDown')&&$('#txtSug').hidden))txtSug()});
 $('#txtSug').addEventListener('pointerdown',e=>{if(e.target.closest('.pick'))e.preventDefault()}); // keep the keyboard open
-$('#txtSug').addEventListener('click',e=>{const b=e.target.closest('.pick');if(!b)return;const p=products.find(x=>x.id===b.dataset.pid);const g=txtSeg();if(!p||!g)return;
+$('#txtSug').addEventListener('click',e=>{const b=e.target.closest('.pick');if(!b)return;const p=products.find(x=>x.id===b.dataset.pid);if(!p)return;
+  const ps=[...$('#txtSug').querySelectorAll('.pick')];txtPick(p,ps.map(x=>x.dataset.pid),ps.indexOf(b))});
+/* Put a suggested name in place of what is being typed. The list stays on screen with the chosen one marked: Tab again = the next one
+   (round and round), Shift+Tab / Ctrl+Z = back to what was typed. Typing anything else carries on as normal. */
+function txtPick(p,list,idx){const g=txtSeg();if(!g)return;
   const ta=$('#txt'),v=ta.value;const lead=(g.seg.match(/^\s*/)||[''])[0];
   // keep a customer name typed before the product ("เจ๊หนิง รส" -> "เจ๊หนิง รสดีหมู 165g ")
   const words=g.seg.trim().split(/\s+/);let keep='';if(words.length>1&&rankFor([g.seg.trim()],6)[0]?.id!==p.id){keep=words.slice(0,-1).join(' ')+' '}
-  const ins=lead+keep+p.name+' ';ta.value=v.slice(0,g.start)+ins+v.slice(g.end);const c=g.start+ins.length;ta.focus();ta.setSelectionRange(c,c);$('#txtSug').hidden=true;
-  txtUndo={before:v,caret:g.end,after:ta.value}});
+  const ins=lead+keep+p.name+' ';ta.value=v.slice(0,g.start)+ins+v.slice(g.end);const c=g.start+ins.length;ta.focus();ta.setSelectionRange(c,c);
+  txtUndo={before:v,caret:g.end,after:ta.value,list,idx};
+  const box=$('#txtSug');const ps=[...box.querySelectorAll('.pick')];ps.forEach((x,i)=>{x.classList.remove('kb');x.classList.toggle('cur',i===idx)});
+  const lb=box.querySelector('.small');if(lb)lb.textContent=list.length>1?'ใส่แล้ว · Tab อีกที = ตัวถัดไป · Shift+Tab = ยกเลิก:':'ใส่แล้ว · Shift+Tab = ยกเลิก:';
+  box.hidden=!(list.length>1)}
 let txtUndo=null; // the last name put in by a suggestion: Shift+Tab / Ctrl+Z puts back what was typed
 ['#cust','#docno'].forEach(s=>$(s).addEventListener('input',renderPaper));
 $('#parkBtn')&&($('#parkBtn').onclick=()=>{if(!items.length||justPrinted){toast('ยังไม่มีบิลที่ต้องพัก');return}const c=$('#cust').value.trim()||'ไม่มีชื่อ';parkCurrent();renderItems();toast('⏸️ พักบิลของ '+c+' ไว้ด้านบนแล้ว ลงบิลต่อไปได้เลย',3500);if(matchMedia('(pointer:fine)').matches)$('#txt').focus()});
