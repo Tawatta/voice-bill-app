@@ -480,20 +480,24 @@ $('#items').addEventListener('keydown',e=>{
   const t=e.target,card=t.closest('.it');if(!card||e.ctrlKey||e.metaKey||e.altKey)return;
   const i=+card.dataset.i,it=items[i];if(!it)return;
   if(t===card){ // ตรวจ: the whole card
-    if(e.key==='Enter'||e.key==='ArrowDown'){e.preventDefault();if(i+1<items.length)kbFocus(items[i+1].id);else if(e.key==='Enter')kbAfterLast()}
-    else if(e.key==='ArrowUp'){e.preventDefault();if(i>0)kbFocus(items[i-1].id)}
+    if((e.key==='Enter'&&e.shiftKey)||e.key==='ArrowUp'){e.preventDefault();if(i>0)kbFocus(items[i-1].id)}
+    else if(e.key==='Enter'||e.key==='ArrowDown'){e.preventDefault();if(i+1<items.length)kbFocus(items[i+1].id);else if(e.key==='Enter')kbAfterLast()}
     else if(e.key===' '||e.key==='F2'){e.preventDefault();kbFocus(it.id,'f-name',true)}
     else if(e.key==='Escape'){e.preventDefault();$('#txt').focus()}
     return}
   const f=KB_FIELDS.find(c=>t.classList.contains(c))||(t.classList.contains('f-price')?'f-each':null);if(!f)return;
   if(e.key==='Escape'){if(e.defaultPrevented)return;e.preventDefault();t.blur();kbFocus(it.id);return}
-  if(e.key!=='Enter'||e.shiftKey)return;
+  if(e.key!=='Enter')return;
+  if(e.shiftKey){if(e.defaultPrevented)return;e.preventDefault(); // back: ราคา › หน่วย › จำนวน › สินค้า › ราคาของรายการก่อน
+    const k=KB_FIELDS.indexOf(f),id=it.id;t.blur();
+    if(k>0)kbFocus(id,KB_FIELDS[k-1],true);else{const j=items.findIndex(x=>x.id===id);if(j>0)kbFocus(items[j-1].id,'f-each',true);else kbFocus(id)}
+    return}
   if(e.defaultPrevented){if(f==='f-name')kbFocus(it.id,'f-qty',true);return} // a suggestion was picked with Enter
   e.preventDefault();
   const k=KB_FIELDS.indexOf(f);const id=it.id;t.blur(); // blur runs the change (may rebuild the cards)
   if(t.classList.contains('f-price')||k===KB_FIELDS.length-1){const j=items.findIndex(x=>x.id===id);if(j+1<items.length)kbFocus(items[j+1].id,'f-name',true);else kbAfterLast()}
   else kbFocus(id,KB_FIELDS[k+1],true)});
-$('#print').addEventListener('keydown',e=>{if(e.key==='Escape'&&items.length){e.preventDefault();kbFocus(items[items.length-1].id)}});
+$('#print').addEventListener('keydown',e=>{if(!items.length)return;if(e.key==='Escape'){e.preventDefault();kbFocus(items[items.length-1].id)}else if(e.key==='Enter'&&e.shiftKey){e.preventDefault();kbFocus(items[items.length-1].id,'f-each',true)}});
 $('#txt').addEventListener('input',txtSug);$('#txt').addEventListener('click',txtSug);
 $('#txt').addEventListener('keyup',e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'||((e.key==='ArrowUp'||e.key==='ArrowDown')&&$('#txtSug').hidden))txtSug()});
 $('#txtSug').addEventListener('pointerdown',e=>{if(e.target.closest('.pick'))e.preventDefault()}); // keep the keyboard open
