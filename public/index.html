@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="shop-v73">
+<meta name="app-version" content="shop-v74">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ลงบิลด้วยเสียง</title>
 <meta name="theme-color" content="#00a86b">
@@ -37,6 +37,7 @@ nav button{background:transparent;color:#fff;border-color:rgba(255,255,255,.5)}
 nav button[aria-current=page]{background:#fff;color:#00563a;border-color:#fff}
 #status{font-size:13px;opacity:.9;width:100%}
 main.wrap{padding-top:20px;padding-bottom:60px}
+.parkbox{background:#fff7e6;border:1px solid #f3d08a;border-radius:12px;padding:8px 10px}.parkbox button{background:#fff;border-color:#e8b95a}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}.chips:empty{display:none}.chips button{min-height:40px;padding:6px 12px;border-radius:999px;font-weight:500;font-size:15px}.chips .lbl{font-size:13px;color:var(--mute);width:100%}
 #repeatBox[hidden],#topBox[hidden],#rcPlan[hidden],#rcMediaRow[hidden]{display:none}
 .custhint:empty{display:none}.custhint{margin-top:6px;font-size:.9em}.custhint .lbl{display:block;margin-bottom:4px}
@@ -312,6 +313,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
     <button type="button" class="qwarn" id="quotaWarn" data-go="use" hidden></button>
     <button type="button" class="qwarn" id="bkWarn" hidden></button>
     <div class="bills inbox" id="inbox" hidden></div>
+    <div class="chips parkbox" id="parkBox" hidden></div>
     <div class="grid">
       <div>
         <div class="row2">
@@ -325,7 +327,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
           <div>
             <label for="txt">พูดหรือพิมพ์รายการ</label>
             <textarea id="txt" placeholder="เช่น เจ๊หนิง เอาอายิ 500 กรัม 2 ลัง น้ำมะขามใหญ่ 1 ลัง ราคา 350"></textarea>
-            <div class="sug txtsug" id="txtSug" hidden></div><p class="hint kbhint">⌨️ พิมพ์ชื่อไม่กี่ตัว แล้วกด ↓ เลือก · Enter/Tab ใส่ชื่อ · Ctrl+Enter = ลงบิล · ชื่อที่เลือกจากรายการ ลงได้ทันทีไม่ต้องรอ AI</p><p class="hint" id="micHint">กดไมค์สีเขียวแล้วพูดได้เลย พูดชื่อสินค้า จำนวน หน่วย (จะบอกราคาด้วยก็ได้ เช่น "ราคา 350")</p>
+            <div class="sug txtsug" id="txtSug" hidden></div><p class="hint kbhint">⌨️ พิมพ์ชื่อไม่กี่ตัว · Tab = ใส่ชื่อแรก (หรือ ↓ เลือกแล้ว Enter) · ตามด้วยจำนวน เช่น 2 (หน่วยใส่ให้เอง) · Ctrl+Enter = ลงบิล · ชื่อที่เลือกจากรายการ ลงได้ทันทีไม่ต้องรอ AI</p><p class="hint" id="micHint">กดไมค์สีเขียวแล้วพูดได้เลย พูดชื่อสินค้า จำนวน หน่วย (จะบอกราคาด้วยก็ได้ เช่น "ราคา 350")</p>
           </div>
         </div>
         <div class="acts">
@@ -347,6 +349,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
         <div class="acts" style="justify-content:center">
           <button class="blk" id="print">พิมพ์บิล</button>
           <button id="copy">คัดลอกเป็นข้อความ</button>
+          <button id="parkBtn" title="เก็บบิลนี้ไว้ก่อน (เช่น รอราคา) แล้วลงบิลอื่นต่อ">⏸️ พักบิล</button>
           <button id="newBill">บิลใหม่</button>
           <button class="pri" id="nextOrd" hidden>ถัดไป ›</button>
         </div>
