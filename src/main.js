@@ -209,7 +209,7 @@ function renderItems(){unitList();
   if(!items.length){box.innerHTML='<div class="empty">ยังไม่มีรายการ กดไมค์แล้วพูด หรือพิมพ์ แล้วกด "ลงบิล"</div>';renderPaper();quick();return}
   box.innerHTML=items.map((it,i)=>{
     const bad=!it.pid;const weak=it.pid&&it.sure<.75&&norm(it.raw)!==norm(it.name);
-    return `<div class="it${bad?' bad':''}" data-i="${i}">
+    return `<div class="it${bad?' bad':''}" data-i="${i}" tabindex="0" aria-label="รายการที่ ${i+1} ${esc(it.name||it.raw||'')}">
       <div class="pn"><label for="n${it.id}">${i+1}. สินค้า</label><div class="nrow"><span class="no" aria-hidden="true">${i+1}</span><input id="n${it.id}" class="f-name" value="${esc(it.name)}" autocomplete="off" enterkeyhint="done"><button type="button" class="f-sug" aria-label="ดูสินค้าที่ใกล้เคียง" title="ดูสินค้าที่ใกล้เคียง">▾</button><button class="del" aria-label="ลบบรรทัด" title="ลบ">×</button></div></div>
       <div><label for="q${it.id}">จำนวน</label><input id="q${it.id}" class="f-qty" type="number" inputmode="decimal" min="0" step="any" value="${esc(it.qty)}"></div>
       <div><label for="u${it.id}">หน่วย</label>${it.uFree?`<input id="u${it.id}" class="f-unit" list="uAll" value="" placeholder="พิมพ์หน่วย${it.unit?' (เดิม '+esc(it.unit)+')':''}" autocomplete="off">`:`<select id="u${it.id}" class="f-unit">${lineUnitOpts(it)}</select>`}</div>
@@ -224,6 +224,7 @@ function renderItems(){unitList();
 $('#items').addEventListener('focusout',e=>{if(e.target.tagName==='INPUT'&&e.target.classList.contains('f-unit')&&!e.target.value.trim()){const it=rowOf(e.target);if(it&&it.uFree){delete it.uFree;setTimeout(renderItems,0)}}});
 function rowOf(el){const r=el.closest('.it');return r?items[+r.dataset.i]:null}
 $('#items').addEventListener('change',async e=>{
+  if(!e.target.isConnected)return; // the card was just rebuilt (a suggestion was picked): its old box must not undo the pick
   const it=rowOf(e.target);if(!it)return;const c=e.target.classList;
   if(c.contains('f-qty')||c.contains('f-each')||c.contains('f-price')){if(!c.contains('f-qty')&&it.auto){delete it.auto;const n=e.target.closest('.it').querySelector('.note.auto');n&&n.remove()}syncRow(e.target,it);if(!c.contains('f-qty')&&e.target.value.trim())e.target.value=fmtIn(numIn(e.target.value));renderPaper();return}
   else if(c.contains('f-unit')){if(e.target.value==='__other'){it.uFree=1;renderItems();const el=document.getElementById('u'+it.id);el&&el.focus();return}
@@ -250,7 +251,8 @@ $('#items').addEventListener('input',e=>{const it=rowOf(e.target);if(!it)return;
 $('#items').addEventListener('click',async e=>{
   const it=rowOf(e.target);if(!it)return;
   const pk=e.target.closest('.pick');
-  if(pk){const p=products.find(x=>x.id===pk.dataset.pid);if(p){sugOpen=null;const w=setProduct(it,p);renderItems();await w}return}
+  if(pk){const p=products.find(x=>x.id===pk.dataset.pid);if(p){sugOpen=null;const nb=document.getElementById('n'+it.id);if(nb)nb.value=p.name; // so leaving the box later doesn't put the typed text back
+    const w=setProduct(it,p);renderItems();await w}return}
   if(e.target.classList.contains('f-sug')){sugOpen=sugOpen===it.id?null:it.id;renderItems();return}
   if(e.target.classList.contains('del')){items=items.filter(x=>x!==it);renderItems()}
   else if(e.target.classList.contains('f-new')){
@@ -373,7 +375,7 @@ async function parseNow(audio){quickRead=false;
   btn.disabled=false;btn.textContent='ลงบิล';$('#mic').disabled=false;
   if(cust&&!$('#cust').value.trim()){$('#cust').value=cust;$('#cust').dispatchEvent(new Event('change'))}
   if(!got.length){toast('อ่านไม่ออก ลองพูดใหม่: ชื่อลูกค้า ชื่อสินค้า จำนวน หน่วย');return}
-  items.push(...got);$('#txt').value='';txtSug();renderItems();showItems();
+  const firstNew=got[0]&&got[0].id;items.push(...got);$('#txt').value='';txtSug();renderItems();showItems();if(firstNew&&matchMedia('(pointer:fine)').matches)kbFocus(firstNew);
   const bad=got.filter(i=>!i.pid).length;toast((fresh?'เริ่มบิลใหม่ให้แล้ว · ':'')+(quickRead?'⚡ ':'')+`ลงแล้ว ${got.length} รายการ`+(cust?` ลูกค้า ${cust}`:'')+(bad?` (ไม่รู้จัก ${bad} รายการ ช่วยเลือกให้หน่อย)`:'')+(priced?` ใส่ราคาเดิมให้ ${priced} รายการ`:'')+' ตรวจก่อนพิมพ์นะ',4500)}
 $('#go').onclick=()=>parseNow(null);
 /* The original order (photo or text) stays on top of the bill while checking it, so nobody has to remember it. */
@@ -465,6 +467,33 @@ function sugKey(e,box){if(!box||box.hidden)return false;const ps=[...box.querySe
 $('#txt').addEventListener('keydown',e=>{if(sugKey(e,$('#txtSug')))return;
   if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();parseNow(null)}});
 $('#items').addEventListener('keydown',e=>{if(!e.target.classList.contains('f-name'))return;const s=e.target.closest('.it')?.querySelector('.sug');if(s&&!s.querySelector('.pick'))return;sugKey(e,s)});
+/* Keyboard only (computer). Two ways:
+   ตรวจ = the whole card is selected: Enter or ↓ next item, ↑ previous, Space or F2 go in to edit, Esc back to the order box.
+   แก้ = inside a card: Enter moves สินค้า › จำนวน › หน่วย › ราคา/หน่วย › next item's สินค้า; Esc back to the card.
+   Cards are rebuilt after some changes, so focus is found again by item id once the change has run. */
+const KB_FIELDS=['f-name','f-qty','f-unit','f-each'];
+function kbFocus(id,sel,select){const go=again=>{const i=items.findIndex(x=>x.id===id);if(i<0)return;const card=document.querySelector(`#items .it[data-i="${i}"]`);if(!card)return;
+    const el=sel?card.querySelector('.'+sel):card;if(!el||(again&&document.activeElement===el))return;el.focus({preventScroll:true});el.scrollIntoView({block:'nearest'});if(select&&el.select)try{el.select()}catch{}};
+  setTimeout(()=>go(false),0);setTimeout(()=>{const a=document.activeElement;if(!a||a===document.body||!$('#items').contains(a))go(true)},180)} // again if the cards were rebuilt meanwhile
+function kbAfterLast(){setTimeout(()=>{const p=$('#print');if(p){p.focus();toast('ครบทุกรายการแล้ว กด Enter เพื่อพิมพ์บิล (หรือ Esc กลับไปแก้)',3500)}},0)}
+$('#items').addEventListener('keydown',e=>{
+  const t=e.target,card=t.closest('.it');if(!card||e.ctrlKey||e.metaKey||e.altKey)return;
+  const i=+card.dataset.i,it=items[i];if(!it)return;
+  if(t===card){ // ตรวจ: the whole card
+    if(e.key==='Enter'||e.key==='ArrowDown'){e.preventDefault();if(i+1<items.length)kbFocus(items[i+1].id);else if(e.key==='Enter')kbAfterLast()}
+    else if(e.key==='ArrowUp'){e.preventDefault();if(i>0)kbFocus(items[i-1].id)}
+    else if(e.key===' '||e.key==='F2'){e.preventDefault();kbFocus(it.id,'f-name',true)}
+    else if(e.key==='Escape'){e.preventDefault();$('#txt').focus()}
+    return}
+  const f=KB_FIELDS.find(c=>t.classList.contains(c))||(t.classList.contains('f-price')?'f-each':null);if(!f)return;
+  if(e.key==='Escape'){if(e.defaultPrevented)return;e.preventDefault();t.blur();kbFocus(it.id);return}
+  if(e.key!=='Enter'||e.shiftKey)return;
+  if(e.defaultPrevented){if(f==='f-name')kbFocus(it.id,'f-qty',true);return} // a suggestion was picked with Enter
+  e.preventDefault();
+  const k=KB_FIELDS.indexOf(f);const id=it.id;t.blur(); // blur runs the change (may rebuild the cards)
+  if(t.classList.contains('f-price')||k===KB_FIELDS.length-1){const j=items.findIndex(x=>x.id===id);if(j+1<items.length)kbFocus(items[j+1].id,'f-name',true);else kbAfterLast()}
+  else kbFocus(id,KB_FIELDS[k+1],true)});
+$('#print').addEventListener('keydown',e=>{if(e.key==='Escape'&&items.length){e.preventDefault();kbFocus(items[items.length-1].id)}});
 $('#txt').addEventListener('input',txtSug);$('#txt').addEventListener('click',txtSug);
 $('#txt').addEventListener('keyup',e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'||((e.key==='ArrowUp'||e.key==='ArrowDown')&&$('#txtSug').hidden))txtSug()});
 $('#txtSug').addEventListener('pointerdown',e=>{if(e.target.closest('.pick'))e.preventDefault()}); // keep the keyboard open
