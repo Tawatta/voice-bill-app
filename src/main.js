@@ -259,6 +259,8 @@ $('#items').addEventListener('input',e=>{const it=rowOf(e.target);if(!it)return;
   if(c.contains('f-qty')||c.contains('f-each')||c.contains('f-price')){if(!c.contains('f-qty')&&it.auto){delete it.auto;const n=e.target.closest('.it').querySelector('.note.auto');n&&n.remove()}syncRow(e.target,it);renderPaper();return}
   if(c.contains('f-name')){const r=e.target.closest('.it');let s=r.querySelector('.sug');if(!s){s=document.createElement('div');s.className='sug';r.appendChild(s)}s.innerHTML=sugHtml(it,e.target.value);return}
   if(c.contains('f-qty'))it.qty=+e.target.value||0;else if(c.contains('f-price'))it.price=numIn(e.target.value);else return;renderPaper()});
+// a tap on a line's label or empty space selects the whole line (green frame); only a tap right on a box starts typing in it
+$('#items').addEventListener('click',e=>{const l=e.target.closest('label');const card=e.target.closest('.it');if(l&&card){e.preventDefault();card.focus({preventScroll:true})}},true);
 $('#items').addEventListener('click',async e=>{
   const it=rowOf(e.target);if(!it)return;
   const pk=e.target.closest('.pick');
