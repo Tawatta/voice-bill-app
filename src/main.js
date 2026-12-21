@@ -481,7 +481,12 @@ function sugKey(e,box){if(!box||box.hidden)return false;const ps=[...box.querySe
   if((e.key==='Enter'||e.key==='Tab')&&i>=0){e.preventDefault();ps[i].click();return true}
   if(e.key==='Escape'){box.hidden=true;box.innerHTML='';return true}
   return false}
-$('#txt').addEventListener('keydown',e=>{if(sugKey(e,$('#txtSug')))return;
+$('#txt').addEventListener('keydown',e=>{
+  const ta=$('#txt');
+  if(((e.key==='Tab'&&e.shiftKey)||((e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.key.toLowerCase()==='z'))&&txtUndo&&ta.value===txtUndo.after){
+    e.preventDefault();ta.value=txtUndo.before;ta.setSelectionRange(txtUndo.caret,txtUndo.caret);txtUndo=null;txtSug();return}
+  if(sugKey(e,$('#txtSug')))return;
+  if(e.key==='Tab'&&!e.ctrlKey&&!e.altKey){e.preventDefault();if(!e.shiftKey)toast('ไม่มีชื่อให้เลือกตอนนี้ พิมพ์ชื่อสินค้าอย่างน้อย 2 ตัวก่อน แล้วค่อยกด Tab',2500);return} // Tab never leaves the box
   if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();parseNow(null)}});
 $('#items').addEventListener('keydown',e=>{if(!e.target.classList.contains('f-name'))return;const s=e.target.closest('.it')?.querySelector('.sug');if(s&&!s.querySelector('.pick'))return;sugKey(e,s)});
 /* Keyboard only (computer). Two ways:
@@ -522,7 +527,9 @@ $('#txtSug').addEventListener('click',e=>{const b=e.target.closest('.pick');if(!
   const ta=$('#txt'),v=ta.value;const lead=(g.seg.match(/^\s*/)||[''])[0];
   // keep a customer name typed before the product ("เจ๊หนิง รส" -> "เจ๊หนิง รสดีหมู 165g ")
   const words=g.seg.trim().split(/\s+/);let keep='';if(words.length>1&&rankFor([g.seg.trim()],6)[0]?.id!==p.id){keep=words.slice(0,-1).join(' ')+' '}
-  const ins=lead+keep+p.name+' ';ta.value=v.slice(0,g.start)+ins+v.slice(g.end);const c=g.start+ins.length;ta.focus();ta.setSelectionRange(c,c);$('#txtSug').hidden=true});
+  const ins=lead+keep+p.name+' ';ta.value=v.slice(0,g.start)+ins+v.slice(g.end);const c=g.start+ins.length;ta.focus();ta.setSelectionRange(c,c);$('#txtSug').hidden=true;
+  txtUndo={before:v,caret:g.end,after:ta.value}});
+let txtUndo=null; // the last name put in by a suggestion: Shift+Tab / Ctrl+Z puts back what was typed
 ['#cust','#docno'].forEach(s=>$(s).addEventListener('input',renderPaper));
 $('#parkBtn')&&($('#parkBtn').onclick=()=>{if(!items.length||justPrinted){toast('ยังไม่มีบิลที่ต้องพัก');return}const c=$('#cust').value.trim()||'ไม่มีชื่อ';parkCurrent();renderItems();toast('⏸️ พักบิลของ '+c+' ไว้ด้านบนแล้ว ลงบิลต่อไปได้เลย',3500);if(matchMedia('(pointer:fine)').matches)$('#txt').focus()});
 $('#newBill').onclick=()=>{if(items.length&&!editingBill&&!$('#newBill').dataset.sure){$('#newBill').dataset.sure=1;$('#newBill').textContent='กดอีกครั้งเพื่อล้าง';setTimeout(()=>{delete $('#newBill').dataset.sure;$('#newBill').textContent='บิลใหม่'},3000);return}
