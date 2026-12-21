@@ -35,13 +35,17 @@ function saveVoiceClip(b){const v=lastVoice;if(!v||!store.saveClip||Date.now()-v
 function sortProducts(){products.sort((a,b)=>a.name.localeCompare(b.name,'th'))}
 
 /* ---------- text matching ---------- */
-function norm(s){return String(s||'').toLowerCase().replace(/[๐-๙]/g,d=>'๐๑๒๓๔๕๖๗๘๙'.indexOf(d)).replace(/กรัม|กรัมม์/g,'g').replace(/มิลลิลิตร|มล\.?|ml/g,'ml').replace(/ลิตร/g,'l').replace(/กิโลกรัม|กิโล|กก\.?/g,'kg').replace(/[\s\-_.,()\[\]\/'"]+/g,'')}
+function norm(s){return String(s||'').toLowerCase().replace(/[๐-๙]/g,d=>'๐๑๒๓๔๕๖๗๘๙'.indexOf(d)).replace(/กรัม|กรัมม์/g,'g').replace(/มิลลิลิตร|มล\.?|ml/g,'ml').replace(/ลิตร/g,'l').replace(/(?<=[\d/]\s*)(?:กิโลกรัม|กิโล|กก\.?)/g,'kg').replace(/[\s\-_.,()\[\]\/'"]+/g,'')}
+// keyNorm = the old norm, frozen: price docs are keyed by its hash (app + LINE bot), so it must never change
+function keyNorm(s){return String(s||'').toLowerCase().replace(/[๐-๙]/g,d=>'๐๑๒๓๔๕๖๗๘๙'.indexOf(d)).replace(/กรัม|กรัมม์/g,'g').replace(/มิลลิลิตร|มล\.?|ml/g,'ml').replace(/ลิตร/g,'l').replace(/กิโลกรัม|กิโล|กก\.?/g,'kg').replace(/[\s\-_.,()\[\]\/'"]+/g,'')}
 function grams(s){const a=[];for(let i=0;i<s.length-1;i++)a.push(s.slice(i,i+2));return a.length?a:[s]}
 function dice(a,b){if(!a||!b)return 0;if(a===b)return 1;const A=grams(a),B=grams(b);const m=new Map();B.forEach(g=>m.set(g,(m.get(g)||0)+1));let n=0;A.forEach(g=>{const c=m.get(g);if(c){n++;m.set(g,c-1)}});return 2*n/(A.length+B.length)}
+const noTone=s=>s.replace(/[็่้๊๋]/g,''); // "แม๊กกี้" typed for "แม็กกี้": counts too, a hair below an exact spelling
+function score1(nq,nc){let s=dice(nq,nc);if(nq===nc)s=1;else if(nc.includes(nq)||nq.includes(nc))s=Math.max(s,.72+.2*Math.min(nq.length,nc.length)/Math.max(nq.length,nc.length)+(nc.startsWith(nq)?.06:0));return s}
 function score(q,p){
-  const nq=norm(q);if(!nq)return 0;let best=0;
+  const nq=norm(q);if(!nq)return 0;const tq=noTone(nq);let best=0;
   for(const c of [p.name,...(p.aliases||[])]){const nc=norm(c);if(!nc)continue;
-    let s=dice(nq,nc);if(nq===nc)s=1;else if(nc.includes(nq)||nq.includes(nc))s=Math.max(s,.72+.2*Math.min(nq.length,nc.length)/Math.max(nq.length,nc.length)+(nc.startsWith(nq)?.06:0));
+    let s=score1(nq,nc);if(s<1){const tc=noTone(nc);if(tq!==nq||tc!==nc)s=Math.max(s,score1(tq,tc)-.03)}
     best=Math.max(best,s)}
   return best}
 /* Closest products for a line, best first: what was read and what is in the box both count, and a shared head word ("รสดีไก่") ranks the whole family. */
@@ -144,22 +148,29 @@ function custLine(seg){seg=cleanName(seg);let m;if((m=seg.match(/^ลูกค�
 function localParse(text){
   const lines=String(text).split(/\n/).map(x=>x.trim()).filter(Boolean);
   if(lines.length>1){let customer='';const cl=lines.findIndex(l=>/^ลูกค้า/.test(cleanName(l)));
-    const kc=new Set(knownCustomers().map(norm));const isKnown=l=>{const c=cleanName(l);const n=norm(c);return n.length>=2&&!new RegExp('\\d\\s*(?:'+UNIT_WORDS+')').test(c)&&(kc.has(n)||!!findCust(c,officialCust(),custAlias).name)};
+    const isKnown=knownCustTest();
     if(cl<0&&isKnown(lines[0])){customer=cleanName(lines[0]);lines.shift()}
     else if(cl>=0){customer=custLine(lines[cl]);lines.splice(cl,1)}else{const c=custLine(prep(lines[lines.length-1]));if(c){customer=c;lines.pop()}
       else if(!/\d/.test(lines[0])){const f=custLine(lines[0]);if(f){customer=f;lines.shift()}}} // name on the first line, no numbers, not a product
     const out=[];for(const l of lines){const one=parseLine(prep(l));if(one)out.push(one);else out.push(...streamParse(l))}
     out.customer=customer;return out}
-  return streamParse(text)}
+  // one line: "เจ้หนิง น้ำมันองุ่น 10 ลัง 613" / "... อู่ทอง1มัด เจ้แฮม": a known customer's name at the start or the end
+  const isKnown=knownCustTest();let t=String(text).trim(),customer='';const w=t.split(/\s+/);
+  for(let k=Math.min(3,w.length-1);k>=1;k--){const head=w.slice(0,k).join(' ');if(/\d/.test(head))continue;const mt=match(head);if(mt&&mt.s>=.75)continue;if(isKnown(head)){customer=cleanName(head);t=w.slice(k).join(' ');break}}
+  const out=streamParse(t);
+  if(!customer&&out.length>1){const l=out[out.length-1];if(l.qty===1&&!l.unit&&l.price===''&&!/\d/.test(l.raw)&&isKnown(l.raw)){const mt=match(l.raw);if(!(mt&&mt.s>=.75)){customer=l.raw;out.pop()}}}
+  out.customer=customer;return out}
+function knownCustTest(){const kc=new Set(knownCustomers().map(norm));return l=>{const c=cleanName(l);const n=norm(c);return n.length>=2&&!new RegExp('\\d\\s*(?:'+UNIT_WORDS+')').test(c)&&(kc.has(n)||!!findCust(c,officialCust(),custAlias).name)}}
 function streamParse(text){
   const t=prep(text);const out=[];
-  const re=new RegExp('(\\d+(?:\\.\\d+)?)\\s*('+UNIT_WORDS+')(?:\\s*(?:ราคา|ละ)\\s*(\\d[\\d,]*(?:\\.\\d+)?)\\s*(?:บาท)?|\\s+(\\d[\\d,]*(?:\\.\\d+)?)\\s*บาท)?','g');
+  const re=new RegExp('(\\d+(?:\\.\\d+)?)\\s*('+UNIT_WORDS+')(?:\\s*(?:ราคา|ละ)\\s*(\\d[\\d,]*(?:\\.\\d+)?)\\s*(?:บาท)?|\\s+(\\d[\\d,]*(?:\\.\\d+)?)\\s*บาท|\\s+@?(\\d[\\d,]*(?:\\.\\d+)?)(?=\\s|$)(?!\\s*(?:'+UNIT_WORDS+')))?','g');
   let last=0,m;
   while((m=re.exec(t))){
     const name=cleanName(t.slice(last,m.index));last=re.lastIndex;
     if(!name){continue}
-    const pr=(m[3]||m[4]||'').replace(/,/g,'');
-    out.push({raw:name,qty:+m[1],unit:unitOf(m[2]),price:pr?+pr:''});
+    const pr=(m[3]||m[4]||'').replace(/,/g,'');const ea=+(m[5]||'').replace(/,/g,'');
+    if(m[5]&&ea<20){last=m.index+m[0].length-m[5].length;re.lastIndex=last} // a small bare number is the next item's start, not a price
+    out.push(m[5]&&ea>=20?{raw:name,qty:+m[1],unit:unitOf(m[2]),price:r2(ea*+m[1]),each:ea}:{raw:name,qty:+m[1],unit:unitOf(m[2]),price:pr?+pr:''});
   }
   const rest=t.slice(last);
   for(let seg of rest.split(/\n|,/)){seg=cleanName(seg);if(!seg)continue;
@@ -305,6 +316,7 @@ function quick(){const list=recentBills();const c=$('#cust').value.trim();
   $('#topLbl')&&($('#topLbl').textContent=ct.length?`ที่ ${c} สั่งประจำ แตะเพิ่ม:`:'ขายดี แตะเพิ่ม:');$('#topBox').hidden=!tp.length;$('#topChips').innerHTML=tp.map(p=>`<button type="button" data-p="${esc(p.id)}">${esc(p.name)}</button>`).join('')}
 $('#custChips').addEventListener('click',e=>{const b=e.target.closest('[data-c]');if(!b)return;$('#cust').value=b.dataset.c;$('#cust').dispatchEvent(new Event('change'));quick();renderPaper()});
 $('#cust').addEventListener('input',()=>quick());
+$('#cust').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.ctrlKey&&!e.metaKey&&!e.isComposing){e.preventDefault();setTimeout(()=>{$('#cust').dispatchEvent(new Event('change'));$('#txt').focus()},0)}});
 $('#repeatBtn').onclick=()=>{const c=$('#cust').value.trim();const last=recentBills().find(b=>norm(b.customer)===norm(c));if(!last)return;freshIfPrinted();$('#cust').value=c;
   items=(last.items||[]).map(i=>({id:uid(),raw:i.name,pid:i.pid||null,name:i.name,qty:i.qty,unit:i.unit||'ลัง',price:i.price===undefined?'':i.price,each:+i.each>0?+i.each:'',sure:i.pid?1:0}));renderItems();quick();toast(`ใส่รายการจากบิล #${last.doc} แล้ว แก้จำนวน/ราคาได้เลย`,4000)};
 $('#topChips').addEventListener('click',e=>{const b=e.target.closest('[data-p]');if(!b)return;const p=products.find(x=>x.id===b.dataset.p);if(!p)return;const fresh=freshIfPrinted();
@@ -317,7 +329,7 @@ function restoreDraft(){draftReady=true;try{const d=JSON.parse(localStorage.getI
   items=d.items;$('#cust').value=d.cust||'';$('#paid').checked=!!d.paid;if(d.edit){const b=bills.find(x=>x.id===d.edit);if(b){editingBill=b;$('#docno').value=d.doc||b.doc}}renderItems();toast('เปิดบิลที่ลงค้างไว้ให้แล้ว ('+items.length+' รายการ)',4000)}catch{}}
 function renderPaper(){renderDock();saveDraft();$('#paper').innerHTML=receipt(current());$('#lastBox').style.display=items.some(i=>i.price===''&&lastFor(i))?'flex':'none'}
 /* ---------- last price per customer ---------- */
-function hkey(str){let h=2166136261;for(const ch of norm(str)){h^=ch.codePointAt(0);h=Math.imul(h,16777619)>>>0}return h.toString(36)}
+function hkey(str){let h=2166136261;for(const ch of keyNorm(str)){h^=ch.codePointAt(0);h=Math.imul(h,16777619)>>>0}return h.toString(36)}
 const ckey=c=>'c'+hkey(c);const ikey=i=>i.pid?('p'+String(i.pid).replace(/[^A-Za-z0-9_-]/g,'')):('n'+hkey(i.name));
 function lastFor(it){const c=$('#cust').value.trim();if(!c||!it.name)return null;const d=prices[ckey(c)];return d&&d.items?d.items[ikey(it)]||null:null}
 async function savePrices(b){
@@ -371,12 +383,14 @@ async function parseNow(audio){quickRead=false;
       cust=String(r.customer||'').trim();ctxCust=cust||$('#cust').value.trim();got=aiItems(r);if(audio&&r.heard)$('#txt').value=String(r.heard)}
     catch(e){console.error(e);toast('AI อ่านไม่สำเร็จ ('+String(e&&e.message||e).slice(0,80)+') ใช้วิธีอ่านแบบเดิมแทน',6000);got=null}}
   if(!got){const t=$('#txt').value.trim();const lp=t?localParse(t):[];if(lp.customer)cust=lp.customer;ctxCust=cust||$('#cust').value.trim();got=lp.map(x=>toItem(x))}
+  // a different customer's order while an unprinted bill is open: set that bill aside (พักบิล) instead of mixing the two
+  let parkedFor='';if(!fresh&&cust&&items.length&&$('#cust').value.trim()&&!sameCust(cust,$('#cust').value.trim())){parkedFor=$('#cust').value.trim();parkCurrent()}
   const priced=autoPrices(got,ctxCust||null);ctxCust='';
   btn.disabled=false;btn.textContent='ลงบิล';$('#mic').disabled=false;
   if(cust&&!$('#cust').value.trim()){$('#cust').value=cust;$('#cust').dispatchEvent(new Event('change'))}
   if(!got.length){toast('อ่านไม่ออก ลองพูดใหม่: ชื่อลูกค้า ชื่อสินค้า จำนวน หน่วย');return}
   const firstNew=got[0]&&got[0].id;items.push(...got);$('#txt').value='';txtSug();renderItems();showItems();if(firstNew&&matchMedia('(pointer:fine)').matches)kbFocus(firstNew);
-  const bad=got.filter(i=>!i.pid).length;toast((fresh?'เริ่มบิลใหม่ให้แล้ว · ':'')+(quickRead?'⚡ ':'')+`ลงแล้ว ${got.length} รายการ`+(cust?` ลูกค้า ${cust}`:'')+(bad?` (ไม่รู้จัก ${bad} รายการ ช่วยเลือกให้หน่อย)`:'')+(priced?` ใส่ราคาเดิมให้ ${priced} รายการ`:'')+' ตรวจก่อนพิมพ์นะ',4500)}
+  const bad=got.filter(i=>!i.pid).length;toast((fresh?'เริ่มบิลใหม่ให้แล้ว · ':'')+(parkedFor?`⏸️ พักบิลของ ${parkedFor} ไว้ด้านบนแล้ว · `:'')+(quickRead?'⚡ ':'')+`ลงแล้ว ${got.length} รายการ`+(cust?` ลูกค้า ${cust}`:'')+(bad?` (ไม่รู้จัก ${bad} รายการ ช่วยเลือกให้หน่อย)`:'')+(priced?` ใส่ราคาเดิมให้ ${priced} รายการ`:'')+' ตรวจก่อนพิมพ์นะ',4500)}
 $('#go').onclick=()=>parseNow(null);
 /* The original order (photo or text) stays on top of the bill while checking it, so nobody has to remember it. */
 /* The original order (photo or text) stays pinned on top while scrolling the bill lines, so nobody has to scroll back up to read it.
@@ -461,6 +475,7 @@ function txtSug(){const box=$('#txtSug');if(!box)return;const g=txtSeg();if(!g){
 function sugKey(e,box){if(!box||box.hidden)return false;const ps=[...box.querySelectorAll('.pick')];if(!ps.length)return false;
   let i=ps.findIndex(x=>x.classList.contains('kb'));
   if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();ps.forEach(x=>x.classList.remove('kb'));i=e.key==='ArrowDown'?(i+1)%ps.length:(i<=0?ps.length-1:i-1);ps[i].classList.add('kb');ps[i].scrollIntoView({block:'nearest'});return true}
+  if(e.key==='Tab'&&i<0&&!e.shiftKey)i=0; // Tab with nothing marked takes the first (best) one
   if((e.key==='Enter'||e.key==='Tab')&&i>=0){e.preventDefault();ps[i].click();return true}
   if(e.key==='Escape'){box.hidden=true;box.innerHTML='';return true}
   return false}
@@ -507,6 +522,7 @@ $('#txtSug').addEventListener('click',e=>{const b=e.target.closest('.pick');if(!
   const words=g.seg.trim().split(/\s+/);let keep='';if(words.length>1&&rankFor([g.seg.trim()],6)[0]?.id!==p.id){keep=words.slice(0,-1).join(' ')+' '}
   const ins=lead+keep+p.name+' ';ta.value=v.slice(0,g.start)+ins+v.slice(g.end);const c=g.start+ins.length;ta.focus();ta.setSelectionRange(c,c);$('#txtSug').hidden=true});
 ['#cust','#docno'].forEach(s=>$(s).addEventListener('input',renderPaper));
+$('#parkBtn')&&($('#parkBtn').onclick=()=>{if(!items.length||justPrinted){toast('ยังไม่มีบิลที่ต้องพัก');return}const c=$('#cust').value.trim()||'ไม่มีชื่อ';parkCurrent();renderItems();toast('⏸️ พักบิลของ '+c+' ไว้ด้านบนแล้ว ลงบิลต่อไปได้เลย',3500);if(matchMedia('(pointer:fine)').matches)$('#txt').focus()});
 $('#newBill').onclick=()=>{if(items.length&&!editingBill&&!$('#newBill').dataset.sure){$('#newBill').dataset.sure=1;$('#newBill').textContent='กดอีกครั้งเพื่อล้าง';setTimeout(()=>{delete $('#newBill').dataset.sure;$('#newBill').textContent='บิลใหม่'},3000);return}
   delete $('#newBill').dataset.sure;$('#newBill').textContent='บิลใหม่';justPrinted=false;$('#paid').checked=false;items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;renderItems()};
 $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(receiptText(current()));toast('คัดลอกแล้ว วางในไลน์ได้เลย')}catch{toast('คัดลอกไม่ได้ในเครื่องนี้')}};
@@ -514,6 +530,25 @@ if($('#dockPrint'))$('#dockPrint').onclick=()=>$('#print').click();
 for(const id of ['#dockNext','#nextOrd'])if($(id))$(id).onclick=openNext;
 if($('#dockNew'))$('#dockNew').onclick=()=>{setSource(null);justPrinted=false;$('#paid').checked=false;items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;renderItems();quick();window.scrollTo(0,0)};
 
+/* พักบิล: an unfinished bill (waiting for a price, a call back…) set aside so the next order can be keyed; tap it to come back. */
+const PARK_KEY='parkedBills';
+function parkedList(){try{const a=JSON.parse(localStorage.getItem(PARK_KEY)||'[]');return a.filter(x=>x&&x.items&&x.items.length&&Date.now()-x.at<3*864e5)}catch{return []}}
+function parkedSave(a){try{a.length?localStorage.setItem(PARK_KEY,JSON.stringify(a)):localStorage.removeItem(PARK_KEY)}catch{}renderParked()}
+function clearBill(){setSource(null);justPrinted=false;$('#paid').checked=false;items=[];editingBill=null;fromInbox=null;fromInboxDraft=null;$('#cust').value='';$('#docno').value=settings.nextDoc;$('#custHint')&&($('#custHint').innerHTML='')}
+function parkCurrent(){if(!items.length||justPrinted)return false;const a=parkedList();
+  a.push({id:uid(),items,cust:$('#cust').value.trim(),paid:$('#paid').checked,edit:editingBill?editingBill.id:null,doc:editingBill?$('#docno').value:'',fromInbox,draft:fromInboxDraft&&fromInbox===fromInboxDraft.id?fromInboxDraft:null,at:Date.now()});
+  parkedSave(a);clearBill();return true}
+function unpark(id){const a=parkedList();const x=a.find(y=>y.id===id);if(!x)return;const rest=a.filter(y=>y.id!==id);parkedSave(rest);
+  parkCurrent();clearBill();items=x.items;$('#cust').value=x.cust||'';$('#paid').checked=!!x.paid;
+  if(x.edit){const b=bills.find(y=>y.id===x.edit);if(b){editingBill=b;$('#docno').value=x.doc||b.doc||''}}
+  if(x.fromInbox){fromInbox=x.fromInbox;fromInboxDraft=x.draft||null;if(x.draft)setSource(inboxSource(x.draft))}
+  $('#cust').dispatchEvent(new Event('change'));renderItems();showItems();toast('เปิดบิลที่พักไว้ของ '+(x.cust||'ไม่มีชื่อ')+' แล้ว',3000);
+  if(matchMedia('(pointer:fine)').matches&&items[0])kbFocus(items[0].id)}
+function renderParked(){const box=$('#parkBox');if(!box)return;const a=parkedList();box.hidden=!a.length;
+  box.innerHTML=a.length?'<span class="lbl">⏸️ บิลที่พักไว้ (ยังไม่พิมพ์) กดเพื่อกลับไปทำต่อ</span>'+a.map(x=>{const tot=x.items.reduce((t,i)=>t+(+i.price||0),0);return `<button type="button" data-park="${esc(x.id)}"><b>${esc(x.cust||'ไม่มีชื่อ')}</b> · ${x.items.length} รายการ${tot?' · '+esc(money(tot)):''}</button>`}).join(''):''}
+$('#parkBox')&&$('#parkBox').addEventListener('click',e=>{const b=e.target.closest('[data-park]');if(b)unpark(b.dataset.park)});
+function sameCust(a,b){const ka=custKey(a),kb=custKey(b);if(!ka||!kb)return true;if(ka===kb||(ka.length>=3&&kb.startsWith(ka))||(kb.length>=3&&ka.startsWith(kb)))return true;
+  const fa=findCust(a,officialCust(),custAlias).name,fb=findCust(b,officialCust(),custAlias).name;return !!fa&&fa===(fb||b)}
 function freshIfPrinted(){if(!justPrinted)return false;$('#custHint')&&($('#custHint').innerHTML='');setSource(null);justPrinted=false;$('#paid').checked=false;items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;return true}
 let printing=false,printForce=false;
 /* Before printing: lines the app couldn't match, lines with no price (price must be on the bill before it goes out), no customer. */
@@ -531,7 +566,8 @@ function askPrint(x){$('#printAsk')?.remove();
   d.innerHTML=`<div class="pa-t"><b>ตรวจก่อนพิมพ์</b>${msg.map(m=>`<span>• ${esc(m)}</span>`).join('')}</div><button type="button" class="pri pa-fix">กลับไปแก้</button><button type="button" class="pa-go">พิมพ์เลย</button>`;
   d.querySelector('.pa-fix').onclick=()=>{d.remove();goToIssue()};
   d.querySelector('.pa-go').onclick=()=>{d.remove();printForce=true;$('#print').click()};
-  document.body.appendChild(d)}
+  d.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();d.remove();$('#print').focus()}else if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();(document.activeElement===d.querySelector('.pa-go')?d.querySelector('.pa-fix'):d.querySelector('.pa-go')).focus()}});
+  document.body.appendChild(d);d.querySelector('.pa-fix').focus()}
 $('#print').onclick=async()=>{
   if(printing)return;if(!items.length){toast('ยังไม่มีรายการ');return}
   if(!printForce){const x=printIssues();if(x.bad||x.nop||x.cust||x.odd){askPrint(x);return}}
@@ -558,7 +594,8 @@ function receiptPage(b){
 <body><div class="bar"><button onclick="print()">พิมพ์บิลนี้</button></div><div class="rc">${receipt(b)}</div><script>setTimeout(()=>print(),400)<\/script></body></html>`}
 function doPrint(b){
   printShown=false;toast('กำลังเปิดหน้าพิมพ์… เลือกเครื่องพิมพ์ใบเสร็จแล้วกดพิมพ์',4000);
-  setTimeout(()=>{try{window.print()}catch(e){console.error(e)}},50);
+  setTimeout(()=>{try{window.print()}catch(e){console.error(e)}
+    if(matchMedia('(pointer:fine)').matches){const nx=$('#nextOrd');(nx&&!nx.hidden?nx:$('#txt')).focus({preventScroll:true})}},50);
   setTimeout(()=>{if(printShown)return;
     const url=URL.createObjectURL(new Blob([receiptPage(b)],{type:'text/html'}));
     $('#printHelp')?.remove();const d=document.createElement('div');d.id='printHelp';d.className='printhelp';
@@ -1160,7 +1197,7 @@ function startData(){
   store.onPrices(o=>{prices=o||{};refreshCust();quick();syncCatalog();if(items.length)renderItems()});
   if(store.onLastPrices)store.onLastPrices(o=>{lastP=o||{}});
   if(store.onStock)store.onStock((s,ins)=>{const newBase=Object.keys(s).some(k=>!stockCfg[k]||stockCfg[k].baseAt!==s[k].baseAt);stockCfg=s||{};stockIns=ins||[];if(newBase&&$('#v-stk').classList.contains('on'))refreshSold();else setTimeout(renderStock)});
-  let drafted=false;store.onRecentBills(list=>{bills=list;renderBills();setTimeout(renderOrd);quick();if(!drafted){drafted=true;restoreDraft()}});setTimeout(loadRecent,1500);
+  let drafted=false;store.onRecentBills(list=>{bills=list;renderBills();setTimeout(renderOrd);quick();if(!drafted){drafted=true;restoreDraft();renderParked()}});setTimeout(loadRecent,1500);
   if(store.onMembers){$('#userBox').hidden=false;store.onMembers(list=>{members=list;renderMembers()})}
   openInboxFromLink();
   if(store.onInbox){$('#lineBox').hidden=false;store.onInbox(list=>{inbox=list;renderInbox()});if(store.onDlvMiss)store.onDlvMiss(l=>{dlvMiss=l;renderDlvMiss()});store.onLine(o=>{const had=lineCfg.botUrl;lineCfg=o||{};renderLine();if(lineCfg.botUrl!==had){renderDlvMiss();renderBills()}})}
