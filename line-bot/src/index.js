@@ -1535,18 +1535,18 @@ async function receiptPage(env, id, key, back) {
   const html = `<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>บิล ${e(b.doc)}</title>
 <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
 <style>@page{size:80mm auto;margin:0}body{margin:0;background:#eee;color:#000}
-.rc{width:72mm;margin:0 auto;background:#fff;padding:3mm 4mm 8mm;font:13px/1.45 Sarabun,Tahoma,sans-serif}
+.rc{width:72mm;box-sizing:border-box;margin:0 auto;background:#fff;padding:2mm 1.5mm 8mm;font:13.5px/1.45 Sarabun,Tahoma,sans-serif}
 .c{text-align:center}.t{font-weight:700;font-size:16px}hr{border:0;border-top:1px solid #111;margin:6px 0}
 .l{display:flex;justify-content:space-between;gap:8px}.l span:last-child{white-space:nowrap}.kv{display:flex;gap:14px}.kv span:first-child{min-width:7.2em}
-.q{display:inline-block;min-width:1.6em}.big{font-weight:700;font-size:15.5px}.big span{white-space:nowrap}
+.q{display:inline-block;min-width:1.6em}.li{gap:6px;align-items:flex-start}.li .q{flex:0 0 auto;min-width:1.9em}.li .nm{flex:1;min-width:0}.li .ul{white-space:nowrap}.li .pr{flex:0 0 auto;white-space:nowrap}.big{font-weight:700;font-size:15.5px}.big span{white-space:nowrap}
 .ft{white-space:pre-line;text-align:center;margin-top:6px;font-size:15px;font-weight:600;line-height:1.55}
 .bar{text-align:center;padding:14px;font:16px Tahoma,sans-serif}.bar button{font-size:20px;padding:12px 30px;border-radius:12px;border:0;background:#111;color:#fff}
-@media print{body{background:#fff}.bar{display:none}.rc{margin:0}}</style></head><body>
+@media print{body{background:#fff}.bar{display:none}}</style></head><body>
 <div class="bar"><button onclick="print()">🖨 พิมพ์บิลนี้</button><div style="margin-top:8px;font-size:13px;color:#555">เลือกเครื่องพิมพ์ใบเสร็จ แล้วกดพิมพ์</div>${backA}</div>
 <div class="rc"><div class="c t">${e(st.title || 'บิลเงินสด')}</div><div class="c">${e(st.shop)}</div>${lines}<div class="c">พนักงานขาย&nbsp; : ${e(st.staff || 'Admin')}</div><hr>
 <div class="kv"><span>Doc No.</span><span>${e(b.doc)}</span></div><div class="kv"><span>วันที่ (เวลา)</span><span>${e(thDate(b.date))}</span></div><hr>
 <div>ชื่อลูกค้า : ${e(b.customer)}</div><hr><div>รายการสินค้า&nbsp; (Product Description)</div>
-${b.items.map(i => `<div class="l"><span><span class="q">${e(i.qty)}</span>${e(i.name)} ${e(uDesc(i))}</span><span>${i.price === '' ? '.........' : e(money(i.price))}</span></div>`).join('')}
+${b.items.map(i => `<div class="l li"><span class="q">${e(i.qty)}</span><span class="nm">${e(i.name)} <span class="ul">${e(uDesc(i))}</span></span><span class="pr">${i.price === '' ? '.........' : e(money(i.price))}</span></div>`).join('')}
 <hr><div>[Total Unit ${units}]</div><div class="l big"><span>รวมทั้งสิ้น (Grand total)</span><span>${hasP ? e(money(b.total)) : '..............'}</span></div><hr>
 ${st.foot ? `<div class="ft">${e(st.foot)}</div>` : ''}</div>
 <script>document.fonts&&document.fonts.ready.then(()=>setTimeout(()=>print(),300))</script></body></html>`;

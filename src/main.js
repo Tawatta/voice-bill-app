@@ -213,8 +213,8 @@ function renderItems(){unitList();
       <div class="pn"><label for="n${it.id}">${i+1}. สินค้า</label><div class="nrow"><span class="no" aria-hidden="true">${i+1}</span><input id="n${it.id}" class="f-name" value="${esc(it.name)}" autocomplete="off" enterkeyhint="done"><button type="button" class="f-sug" aria-label="ดูสินค้าที่ใกล้เคียง" title="ดูสินค้าที่ใกล้เคียง">▾</button><button class="del" aria-label="ลบบรรทัด" title="ลบ">×</button></div></div>
       <div><label for="q${it.id}">จำนวน</label><input id="q${it.id}" class="f-qty" type="number" inputmode="decimal" min="0" step="any" value="${esc(it.qty)}"></div>
       <div><label for="u${it.id}">หน่วย</label>${it.uFree?`<input id="u${it.id}" class="f-unit" list="uAll" value="" placeholder="พิมพ์หน่วย${it.unit?' (เดิม '+esc(it.unit)+')':''}" autocomplete="off">`:`<select id="u${it.id}" class="f-unit">${lineUnitOpts(it)}</select>`}</div>
-      <div><label for="e${it.id}">ราคา/หน่วย</label><input id="e${it.id}" class="f-each" type="number" inputmode="decimal" min="0" step="any" value="${esc(eachOf(it))}" placeholder="${(()=>{const l=lastFor(it);return l?'ก่อน '+esc(money(l.u)):''})()}"></div>
-      <div><label for="p${it.id}">ราคารวม</label><input id="p${it.id}" class="f-price" type="number" inputmode="decimal" min="0" step="any" value="${esc(it.price)}" placeholder="${(()=>{const l=lastFor(it);return l?'ครั้งก่อน '+esc(money(l.u*(+it.qty||1))):'เว้นไว้'})()}"></div>
+      <div><label for="e${it.id}">ราคา/หน่วย</label><input id="e${it.id}" class="f-each" type="text" inputmode="decimal" autocomplete="off" value="${esc(fmtIn(eachOf(it)))}" placeholder="${(()=>{const l=lastFor(it);return l?'ก่อน '+esc(money(l.u)):''})()}"></div>
+      <div><label for="p${it.id}">ราคารวม</label><input id="p${it.id}" class="f-price" type="text" inputmode="decimal" autocomplete="off" value="${esc(fmtIn(it.price))}" placeholder="${(()=>{const l=lastFor(it);return l?'ครั้งก่อน '+esc(money(l.u*(+it.qty||1))):'เว้นไว้'})()}"></div>
       ${it.auto&&!bad?`<p class="note auto">${it.auto.from==='c'?'ราคาครั้งก่อนของลูกค้านี้':'ราคาล่าสุดของร้าน'}${it.auto.at?' ('+esc(thDay(new Date(it.auto.at)))+')':''} ถ้าวันนี้ราคาไม่เท่านี้ แก้ได้เลย</p>`:''}
       ${(()=>{const o=bad?0:oddPrice(it,$('#cust').value.trim());return o?`<p class="note odd">⚠️ ราคาปกติ ${esc(money(o))}/${esc(it.unit||'')} ราคาที่ใส่ต่างมาก ตรวจอีกที</p>`:''})()}
       ${bad?`<p class="note">ไม่รู้จัก "${esc(it.raw)}" พิมพ์หรือเลือกชื่อสินค้าที่ถูก แล้วระบบจะจำไว้<button class="f-new">เพิ่มเป็นสินค้าใหม่</button></p>`:weak?`<p class="note" style="color:var(--mute)">ได้ยินว่า "${esc(it.raw)}" ถ้าไม่ใช่ แตะเลือกตัวที่ถูกข้างล่าง</p>`:''}
@@ -225,10 +225,10 @@ $('#items').addEventListener('focusout',e=>{if(e.target.tagName==='INPUT'&&e.tar
 function rowOf(el){const r=el.closest('.it');return r?items[+r.dataset.i]:null}
 $('#items').addEventListener('change',async e=>{
   const it=rowOf(e.target);if(!it)return;const c=e.target.classList;
-  if(c.contains('f-qty')||c.contains('f-each')||c.contains('f-price')){if(!c.contains('f-qty')&&it.auto){delete it.auto;const n=e.target.closest('.it').querySelector('.note.auto');n&&n.remove()}syncRow(e.target,it);renderPaper();return}
+  if(c.contains('f-qty')||c.contains('f-each')||c.contains('f-price')){if(!c.contains('f-qty')&&it.auto){delete it.auto;const n=e.target.closest('.it').querySelector('.note.auto');n&&n.remove()}syncRow(e.target,it);if(!c.contains('f-qty')&&e.target.value.trim())e.target.value=fmtIn(numIn(e.target.value));renderPaper();return}
   else if(c.contains('f-unit')){if(e.target.value==='__other'){it.uFree=1;renderItems();const el=document.getElementById('u'+it.id);el&&el.focus();return}
     const v=e.target.value.trim();delete it.uFree;if(!v){renderItems();return}it.unit=v;if(it.auto||it.price===''){if(it.auto){it.price='';it.each='';delete it.auto}autoPrice(it)}renderItems();return}
-  else if(c.contains('f-price'))it.price=e.target.value===''?'':+e.target.value;
+  else if(c.contains('f-price'))it.price=numIn(e.target.value);
   else if(c.contains('f-name')){
     const v=e.target.value.trim();if(v===it.name)return;const p=products.find(x=>x.name===v)||products.find(x=>norm(x.name)===norm(v));
     it.name=v;
@@ -236,14 +236,17 @@ $('#items').addEventListener('change',async e=>{
     else{it.pid=null;it.raw=v;sugOpen=it.id}
     renderItems();return}
   renderPaper()});
-function syncRow(el,it){const c=el.classList,r=el.closest('.it'),v=el.value;
-  if(c.contains('f-qty')){it.qty=+v||0;if(+it.each>0){it.price=r2(it.each*it.qty);r.querySelector('.f-price').value=it.price}}
-  else if(c.contains('f-each')){it.each=v===''?'':+v;if(+it.each>0&&it.qty){it.price=r2(it.each*(+it.qty||1));r.querySelector('.f-price').value=it.price}else if(v===''){it.price='';r.querySelector('.f-price').value=''}}
-  else if(c.contains('f-price')){it.price=v===''?'':+v;it.each=(+it.price>0&&+it.qty>0)?r2(it.price/it.qty):'';r.querySelector('.f-each').value=it.each}}
+/* money boxes show 8,200 (typed with or without the comma) */
+const numIn=v=>{const t=String(v??'').replace(/[,\s]/g,'');return t===''?'':(isNaN(+t)?'':+t)};
+const fmtIn=n=>n===''||n==null||isNaN(+n)?'':Number(n).toLocaleString('en-US',{maximumFractionDigits:2});
+function syncRow(el,it){const c=el.classList,r=el.closest('.it'),v=c.contains('f-qty')?el.value:String(numIn(el.value));
+  if(c.contains('f-qty')){it.qty=+v||0;if(+it.each>0){it.price=r2(it.each*it.qty);r.querySelector('.f-price').value=fmtIn(it.price)}}
+  else if(c.contains('f-each')){it.each=v===''?'':+v;if(+it.each>0&&it.qty){it.price=r2(it.each*(+it.qty||1));r.querySelector('.f-price').value=fmtIn(it.price)}else if(v===''){it.price='';r.querySelector('.f-price').value=''}}
+  else if(c.contains('f-price')){it.price=v===''?'':+v;it.each=(+it.price>0&&+it.qty>0)?r2(it.price/it.qty):'';r.querySelector('.f-each').value=fmtIn(it.each)}}
 $('#items').addEventListener('input',e=>{const it=rowOf(e.target);if(!it)return;const c=e.target.classList;
   if(c.contains('f-qty')||c.contains('f-each')||c.contains('f-price')){if(!c.contains('f-qty')&&it.auto){delete it.auto;const n=e.target.closest('.it').querySelector('.note.auto');n&&n.remove()}syncRow(e.target,it);renderPaper();return}
   if(c.contains('f-name')){const r=e.target.closest('.it');let s=r.querySelector('.sug');if(!s){s=document.createElement('div');s.className='sug';r.appendChild(s)}s.innerHTML=sugHtml(it,e.target.value);return}
-  if(c.contains('f-qty'))it.qty=+e.target.value||0;else if(c.contains('f-price'))it.price=e.target.value===''?'':+e.target.value;else return;renderPaper()});
+  if(c.contains('f-qty'))it.qty=+e.target.value||0;else if(c.contains('f-price'))it.price=numIn(e.target.value);else return;renderPaper()});
 $('#items').addEventListener('click',async e=>{
   const it=rowOf(e.target);if(!it)return;
   const pk=e.target.closest('.pick');
@@ -267,7 +270,7 @@ function receipt(b){
   return `<div class="c t">${esc(s.title)}</div><div class="c">${esc(s.shop)}</div>${lines}<div class="c">พนักงานขาย&nbsp; : ${esc(s.staff)}</div><hr>
 <div class="kv"><span>Doc No.</span><span>${esc(b.doc)}</span></div><div class="kv"><span>วันที่ (เวลา)</span><span>${esc(thDate(new Date(b.date)))}</span></div><hr>
 <div>ชื่อลูกค้า : ${esc(b.customer)}</div><hr><div>รายการสินค้า&nbsp; (Product Description)</div>
-${b.items.map(i=>`<div class="l"><span><span class="q">${esc(i.qty)}</span>${esc(i.name)} ${esc(uLabel(i))}</span><span>${i.price===''?'.........':esc(money(i.price))}</span></div>`).join('')}
+${b.items.map(i=>`<div class="l li"><span class="q">${esc(i.qty)}</span><span class="nm">${esc(i.name)} <span class="ul">${esc(uLabel(i))}</span></span><span class="pr">${i.price===''?'.........':esc(money(i.price))}</span></div>`).join('')}
 <hr><div>[Total Unit ${esc(units)}]</div><div class="l big"><span>รวมทั้งสิ้น (Grand total)</span><span>${hasP?esc(money(tot)):'..............'}</span></div><hr>
 ${s.foot?`<div class="ft">${esc(s.foot)}</div>`:''}`}
 /* Bring the bill lines into view (they sit below the mic box): after reading an order and when a bill/draft is opened. */
@@ -517,7 +520,7 @@ let printShown=false;addEventListener('beforeprint',()=>{printShown=true});
 function receiptPage(b){
   const css=[...document.querySelectorAll('style')].map(x=>x.textContent).join('\n').match(/\.rc[^{]*\{[^}]*\}/g)?.join('\n')||'';
   return `<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>บิล ${esc(b.doc)}</title>
-<style>@page{size:80mm auto;margin:0}body{margin:0;background:#fff;color:#000}.rc{width:72mm;padding:3mm 4mm 8mm;font:13px/1.45 Sarabun,Tahoma,sans-serif}${css}
+<style>@page{size:80mm auto;margin:0}body{margin:0;background:#fff;color:#000}.rc{width:72mm;box-sizing:border-box;margin:0 auto;padding:2mm 1.5mm 8mm;font:13.5px/1.45 Sarabun,Tahoma,sans-serif}${css}
 .bar{padding:10px;text-align:center;font:16px Tahoma,sans-serif}.bar button{font-size:18px;padding:10px 22px}@media print{.bar{display:none}}</style></head>
 <body><div class="bar"><button onclick="print()">พิมพ์บิลนี้</button></div><div class="rc">${receipt(b)}</div><script>setTimeout(()=>print(),400)<\/script></body></html>`}
 function doPrint(b){

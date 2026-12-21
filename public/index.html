@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="shop-v70">
+<meta name="app-version" content="shop-v71">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ลงบิลด้วยเสียง</title>
 <meta name="theme-color" content="#00a86b">
@@ -112,6 +112,7 @@ h2{font-size:22px;margin:22px 0 10px;line-height:1.2}
 .rc .l{display:flex;justify-content:space-between;gap:8px}.rc .l span:last-child{white-space:nowrap}
 .rc .big{font-weight:700;font-size:15.5px}.rc .big span{white-space:nowrap}.rc .ft{white-space:pre-line;text-align:center;margin-top:6px;font-size:15px;font-weight:600;line-height:1.55}
 .rc .kv{display:flex;gap:14px}.rc .kv span:first-child{min-width:7.2em}.rc .q{display:inline-block;min-width:1.6em}
+.rc .li{gap:6px;align-items:flex-start}.rc .li .q{flex:0 0 auto;min-width:1.9em}.rc .li .nm{flex:1;min-width:0}.rc .li .ul{white-space:nowrap}.rc .li .pr{flex:0 0 auto;white-space:nowrap}
 .side h2{margin-top:0}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;font-size:15px;max-width:92vw;z-index:9;display:none}
 table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:14px;color:var(--mute)}
@@ -213,7 +214,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
   .view>h2:first-of-type,.view>.backbtn+h2{margin-top:2px}
 }
 .printhelp{position:fixed;left:12px;right:12px;bottom:16px;z-index:50;background:#fff;border:2px solid #222;border-radius:14px;padding:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;box-shadow:0 6px 24px #0003}.printhelp a{background:var(--g);color:#fff;font-weight:600;padding:10px 16px;border-radius:10px;text-decoration:none}
-@media print{@page{size:80mm auto;margin:0}body>*{display:none!important}#printArea{display:block!important;width:72mm;padding:3mm 4mm 8mm;font:13px/1.45 Sarabun,Tahoma,sans-serif;color:#000;background:#fff}#printArea hr{border-top-color:#000}}
+@media print{@page{size:80mm auto;margin:0}body>*{display:none!important}#printArea{display:block!important;width:72mm;box-sizing:border-box;margin:0 auto;padding:2mm 1.5mm 8mm;font:13.5px/1.45 Sarabun,Tahoma,sans-serif;color:#000;background:#fff}#printArea hr{border-top-color:#000}}
 
 /* v40: bill lines fit the column (name on its own row when the column is narrow), compact lines on phones, check-before-print sheet */
 #items{container-type:inline-size}
