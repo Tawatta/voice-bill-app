@@ -1142,7 +1142,7 @@ button{font:inherit;font-weight:600;border:1px solid #cfdad4;background:#fff;bor
 <script>
 const D=${j(data)},P=${j(products)},C=${j(people)},U=${j(UNITS)};
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),r2=n=>Math.round(n*100)/100;
-function norm(s){return String(s||'').toLowerCase().replace(/[๐-๙]/g,d=>'๐๑๒๓๔๕๖๗๘๙'.indexOf(d)).replace(/กรัม/g,'g').replace(/มล\\.?|ml/g,'ml').replace(/กิโลกรัม|กิโล|กก\\.?/g,'kg').replace(/[\\s\\-_.,()\\[\\]\\/'"*x×]+/g,'')}
+function norm(s){return String(s||'').toLowerCase().replace(/[๐-๙]/g,d=>'๐๑๒๓๔๕๖๗๘๙'.indexOf(d)).replace(/กรัม/g,'g').replace(/มล\\.?|ml/g,'ml').replace(/(?<=[\\d/]\\s*)(?:กิโลกรัม|กิโล|กก\\.?)/g,'kg').replace(/[\\s\\-_.,()\\[\\]\\/'"*x×]+/g,'')}
 function grams(s){const a=[];for(let i=0;i<s.length-1;i++)a.push(s.slice(i,i+2));return a.length?a:[s]}
 function dice(a,b){if(!a||!b)return 0;if(a===b)return 1;const A=grams(a),B=grams(b),m=new Map();B.forEach(g=>m.set(g,(m.get(g)||0)+1));let n=0;A.forEach(g=>{const c=m.get(g);if(c){n++;m.set(g,c-1)}});return 2*n/(A.length+B.length)}
 const PN=P.map(p=>[norm(p[1]),...String(p[3]||'').split('/').filter(Boolean).map(norm)]);
@@ -1668,7 +1668,7 @@ function parseCatalog(s) {
 }
 function norm(s) {
   return String(s || '').toLowerCase().replace(/(\d)\s*[x×*\/]\s*(\d)/g, '$1$2').replace(/[๐-๙]/g, d => '๐๑๒๓๔๕๖๗๘๙'.indexOf(d)).replace(/กรัม/g, 'g')
-    .replace(/มิลลิลิตร|มล\.?|ml/g, 'ml').replace(/ลิตร/g, 'l').replace(/กิโลกรัม|กิโล|กก\.?/g, 'kg').replace(/[\s\-_.,()\[\]\/'"]+/g, '');
+    .replace(/มิลลิลิตร|มล\.?|ml/g, 'ml').replace(/ลิตร/g, 'l').replace(/(?<=[\d/]\s*)(?:กิโลกรัม|กิโล|กก\.?)/g, 'kg').replace(/[\s\-_.,()\[\]\/'"]+/g, '');
 }
 function grams(s) { const a = []; for (let i = 0; i < s.length - 1; i++) a.push(s.slice(i, i + 2)); return a.length ? a : [s]; }
 function shortlist(products, text, max = 150) {
