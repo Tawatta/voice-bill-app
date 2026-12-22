@@ -1528,6 +1528,9 @@ async function receiptPage(env, id, key, back) {
   if (!b.printedAt) await db.patch('bills/' + id, { printedAt: Date.now() }, ['printedAt']).catch(e => console.log('printedAt', e));
   const backA = back ? `<div style="margin-top:12px"><a href="/o?k=${await boardKey(env)}&t=todo" style="font-size:16px;color:#0b7a55">← กลับหน้าออเดอร์</a></div>` : '';
   const st = s || {};
+  // width + left/right shift on the 80mm roll, same settings as the app (ตั้งค่า)
+  const pw = Math.min(80, Math.max(48, +st.pw || 72)), px = Math.max(-10, Math.min(10, st.px === '' || st.px == null ? -1.5 : +st.px || 0));
+  const ml = `calc(${((80 - pw) / 2).toFixed(2)}mm + ${px}mm)`;
   const e = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const hasP = b.items.some(i => i.price !== '');
   const units = b.items.reduce((a, i) => a + (+i.qty || 0), 0);
@@ -1535,10 +1538,10 @@ async function receiptPage(env, id, key, back) {
   const html = `<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>บิล ${e(b.doc)}</title>
 <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
 <style>@page{size:80mm auto;margin:0}body{margin:0;background:#eee;color:#000}
-.rc{width:72mm;box-sizing:border-box;margin:0 auto;background:#fff;padding:2mm 1.5mm 8mm;font:13.5px/1.45 Sarabun,Tahoma,sans-serif}
+.rc{width:${pw}mm;box-sizing:border-box;margin:0 auto;background:#fff;padding:2mm 1.5mm 8mm;font:13.5px/1.45 Sarabun,Tahoma,sans-serif}@media print{.rc{margin:0 0 0 ${ml}}}
 .c{text-align:center}.t{font-weight:700;font-size:16px}hr{border:0;border-top:1px solid #111;margin:6px 0}
 .l{display:flex;justify-content:space-between;gap:8px}.l span:last-child{white-space:nowrap}.kv{display:flex;gap:14px}.kv span:first-child{min-width:7.2em}
-.q{display:inline-block;min-width:1.6em}.li{gap:6px;align-items:flex-start}.li .q{flex:0 0 auto;min-width:1.9em}.li .nm{flex:1;min-width:0}.li .ul{white-space:nowrap}.li .pr{flex:0 0 auto;white-space:nowrap}.big{font-weight:700;font-size:15.5px}.big span{white-space:nowrap}
+.q{display:inline-block;min-width:1.6em}.li{gap:6px;align-items:flex-start}.li .q{flex:0 0 auto;min-width:1.9em}.li .nm{flex:1;min-width:0}.li .ul{white-space:nowrap}.li .pr{flex:0 0 auto;white-space:nowrap}.big{font-weight:700;font-size:15.5px}.big span{white-space:nowrap}hr.tt{margin:5px 0 2px}.tu{line-height:1.25}.gt{align-items:baseline;line-height:1.2}.gtn{font-size:21px;font-weight:800}hr.tb{margin:3px 0 6px}
 .ft{white-space:pre-line;text-align:center;margin-top:6px;font-size:15px;font-weight:600;line-height:1.55}
 .bar{text-align:center;padding:14px;font:16px Tahoma,sans-serif}.bar button{font-size:20px;padding:12px 30px;border-radius:12px;border:0;background:#111;color:#fff}
 @media print{body{background:#fff}.bar{display:none}}</style></head><body>
@@ -1547,7 +1550,7 @@ async function receiptPage(env, id, key, back) {
 <div class="kv"><span>Doc No.</span><span>${e(b.doc)}</span></div><div class="kv"><span>วันที่ (เวลา)</span><span>${e(thDate(b.date))}</span></div><hr>
 <div>ชื่อลูกค้า : ${e(b.customer)}</div><hr><div>รายการสินค้า&nbsp; (Product Description)</div>
 ${b.items.map(i => `<div class="l li"><span class="q">${e(i.qty)}</span><span class="nm">${e(i.name)} <span class="ul">${e(uDesc(i))}</span></span><span class="pr">${i.price === '' ? '.........' : e(money(i.price))}</span></div>`).join('')}
-<hr><div>[Total Unit ${units}]</div><div class="l big"><span>รวมทั้งสิ้น (Grand total)</span><span>${hasP ? e(money(b.total)) : '..............'}</span></div><hr>
+<hr class="tt"><div class="tu">[Total Unit ${units}]</div><div class="l big gt"><span>รวมทั้งสิ้น (Grand total)</span><span class="gtn">${hasP ? e(money(b.total)) : '..............'}</span></div><hr class="tb">
 ${st.foot ? `<div class="ft">${e(st.foot)}</div>` : ''}</div>
 <script>document.fonts&&document.fonts.ready.then(()=>setTimeout(()=>print(),300))</script></body></html>`;
   return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });

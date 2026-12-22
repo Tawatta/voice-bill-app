@@ -286,7 +286,7 @@ function receipt(b){
 <div class="kv"><span>Doc No.</span><span>${esc(b.doc)}</span></div><div class="kv"><span>วันที่ (เวลา)</span><span>${esc(thDate(new Date(b.date)))}</span></div><hr>
 <div>ชื่อลูกค้า : ${esc(b.customer)}</div><hr><div>รายการสินค้า&nbsp; (Product Description)</div>
 ${b.items.map(i=>`<div class="l li"><span class="q">${esc(i.qty)}</span><span class="nm">${esc(i.name)} <span class="ul">${esc(uLabel(i))}</span></span><span class="pr">${i.price===''?'.........':esc(money(i.price))}</span></div>`).join('')}
-<hr><div>[Total Unit ${esc(units)}]</div><div class="l big"><span>รวมทั้งสิ้น (Grand total)</span><span>${hasP?esc(money(tot)):'..............'}</span></div><hr>
+<hr class="tt"><div class="tu">[Total Unit ${esc(units)}]</div><div class="l big gt"><span>รวมทั้งสิ้น (Grand total)</span><span class="gtn">${hasP?esc(money(tot)):'..............'}</span></div><hr class="tb">
 ${s.foot?`<div class="ft">${esc(s.foot)}</div>`:''}`}
 /* Bring the bill lines into view (they sit below the mic box): after reading an order and when a bill/draft is opened. */
 function showItems(){requestAnimationFrame(()=>{const h=$('#itemsHead');if(!h||!$('#v-bill').classList.contains('on'))return;const r=h.getBoundingClientRect();if(r.top<70||r.top>innerHeight*.45)h.scrollIntoView({behavior:'smooth',block:'start'})})}
@@ -609,11 +609,18 @@ $('#print').onclick=async()=>{
   justPrinted=true;$("#repeatBox").hidden=true;renderDock();saveDraft();doPrint(b)};
 /* Print: normally opens the phone/PC print window. If no print window shows up (some phones, apps opened from the home-screen icon),
    offer a receipt page that opens in the browser, which can print from there. */
+$('#sTest')&&($('#sTest').onclick=()=>{const pw=+$('#sPw').value,px=$('#sPx').value.trim();settings.pw=pw>=48&&pw<=80?pw:72;settings.px=px===''?-1.5:(+px||0);applyPrintCss();
+  const b={doc:'ทดสอบ',date:new Date().toISOString(),customer:'ทดสอบระยะขอบ',items:[{qty:10,name:'ไม้8อ้วน',unit:'ลัง',each:230,price:2300},{qty:3,name:'ผักกาดดองนก 140 g',unit:'ลัง',each:780,price:2340},{qty:20,name:'รสดีหมู 800g',unit:'ลัง',each:865,price:17300}]};b.total=21940;
+  $('#printArea').innerHTML=receipt(b);$('#printArea').classList.add('edge');setTimeout(()=>{try{window.print()}catch{}setTimeout(()=>$('#printArea').classList.remove('edge'),500)},50);toast('ดูบิลทดสอบ: ขอบซ้ายกับขวาควรเท่ากัน ถ้าไม่เท่า ปรับค่า "เลื่อน" แล้วบันทึก',6000)});
 let printShown=false;addEventListener('beforeprint',()=>{printShown=true});
-function receiptPage(b){
+/* Where the bill sits on the 80mm roll: width and a left(-)/right(+) shift in mm, set in ตั้งค่า (the TM-T82X prints a little off centre). */
+function printGeo(){const w=Math.min(80,Math.max(48,+settings.pw||72)),x=Math.max(-10,Math.min(10,settings.px===''||settings.px==null?-1.5:+settings.px||0));return {w,x,ml:`calc(${((80-w)/2).toFixed(2)}mm + ${x}mm)`}}
+function applyPrintCss(){const g=printGeo();let st=document.getElementById('printGeo');if(!st){st=document.createElement('style');st.id='printGeo';document.head.appendChild(st)}
+  st.textContent=`@media print{#printArea{width:${g.w}mm!important;margin:0 0 0 ${g.ml}!important}}`}
+function receiptPage(b){const g=printGeo();
   const css=[...document.querySelectorAll('style')].map(x=>x.textContent).join('\n').match(/\.rc[^{]*\{[^}]*\}/g)?.join('\n')||'';
   return `<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>บิล ${esc(b.doc)}</title>
-<style>@page{size:80mm auto;margin:0}body{margin:0;background:#fff;color:#000}.rc{width:72mm;box-sizing:border-box;margin:0 auto;padding:2mm 1.5mm 8mm;font:13.5px/1.45 Sarabun,Tahoma,sans-serif}${css}
+<style>@page{size:80mm auto;margin:0}body{margin:0;background:#fff;color:#000}.rc{width:${g.w}mm;box-sizing:border-box;margin:0 0 0 ${g.ml};padding:2mm 1.5mm 8mm;font:13.5px/1.45 Sarabun,Tahoma,sans-serif}${css}
 .bar{padding:10px;text-align:center;font:16px Tahoma,sans-serif}.bar button{font-size:18px;padding:10px 22px}@media print{.bar{display:none}}</style></head>
 <body><div class="bar"><button onclick="print()">พิมพ์บิลนี้</button></div><div class="rc">${receipt(b)}</div><script>setTimeout(()=>print(),400)<\/script></body></html>`}
 function doPrint(b){
@@ -1054,8 +1061,8 @@ $('#payTabs').addEventListener('click',e=>{const b=e.target.closest('[data-p]');
 $('#payGo').onclick=loadPay;$('#payQ').addEventListener('input',renderPay);
 
 /* ---------- settings ---------- */
-function fillSettings(){$('#sTitle').value=settings.title||'';$('#sShop').value=settings.shop||'';$('#sLines').value=settings.lines||'';$('#sStaff').value=settings.staff||'';$('#sFoot').value=settings.foot||'';if(!editingBill&&!$('#docno').value)$('#docno').value=settings.nextDoc||1}
-$('#sSave').onclick=async()=>{Object.assign(settings,{title:$('#sTitle').value,shop:$('#sShop').value,lines:$('#sLines').value,staff:$('#sStaff').value,foot:$('#sFoot').value});await saveSettings();renderPaper();toast('บันทึกแล้ว')};
+function fillSettings(){applyPrintCss();$('#sPw')&&($('#sPw').value=printGeo().w);$('#sPx')&&($('#sPx').value=printGeo().x);$('#sTitle').value=settings.title||'';$('#sShop').value=settings.shop||'';$('#sLines').value=settings.lines||'';$('#sStaff').value=settings.staff||'';$('#sFoot').value=settings.foot||'';if(!editingBill&&!$('#docno').value)$('#docno').value=settings.nextDoc||1}
+$('#sSave').onclick=async()=>{const pw=+$('#sPw').value,px=$('#sPx').value.trim();Object.assign(settings,{pw:pw>=48&&pw<=80?pw:72,px:px===''?-1.5:(+px||0)});applyPrintCss();Object.assign(settings,{title:$('#sTitle').value,shop:$('#sShop').value,lines:$('#sLines').value,staff:$('#sStaff').value,foot:$('#sFoot').value});await saveSettings();renderPaper();toast('บันทึกแล้ว')};
 
 /* ---------- nav ---------- */
 const SEC=['hist','prod','stk','set','more','buy','use'];
