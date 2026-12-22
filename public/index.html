@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="shop-v79">
+<meta name="app-version" content="shop-v80">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ลงบิลด้วยเสียง</title>
 <meta name="theme-color" content="#00a86b">
@@ -112,7 +112,9 @@ h2{font-size:22px;margin:22px 0 10px;line-height:1.2}
 .paper{background:#fff;color:#111;width:min(100%,340px);margin:0 auto;padding:18px 16px 26px;font:14px/1.45 Sarabun,Tahoma,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.15);border-radius:4px}
 .rc .c{text-align:center}.rc .t{font-weight:600;font-size:16px}.rc hr{border:0;border-top:1px solid #111;margin:6px 0}
 .rc .l{display:flex;justify-content:space-between;gap:8px}.rc .l span:last-child{white-space:nowrap}
-.rc .big{font-weight:700;font-size:15.5px}.rc .big span{white-space:nowrap}.rc .ft{white-space:pre-line;text-align:center;margin-top:6px;font-size:15px;font-weight:600;line-height:1.55}
+.rc .big{font-weight:700;font-size:15.5px}.rc .big span{white-space:nowrap}
+.rc hr.tt{margin:5px 0 2px}.rc .tu{line-height:1.25}.rc .gt{align-items:baseline;line-height:1.2}.rc .gtn{font-size:21px;font-weight:800}.rc hr.tb{margin:3px 0 6px}
+#printArea.edge{outline:0.3mm dashed #000;outline-offset:0}.rc .ft{white-space:pre-line;text-align:center;margin-top:6px;font-size:15px;font-weight:600;line-height:1.55}
 .rc .kv{display:flex;gap:14px}.rc .kv span:first-child{min-width:7.2em}.rc .q{display:inline-block;min-width:1.6em}
 .rc .li{gap:6px;align-items:flex-start}.rc .li .q{flex:0 0 auto;min-width:1.9em}.rc .li .nm{flex:1;min-width:0}.rc .li .ul{white-space:nowrap}.rc .li .pr{flex:0 0 auto;white-space:nowrap}
 .side h2{margin-top:0}
@@ -507,7 +509,9 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
       <div><label for="sLines">บรรทัดใต้ชื่อร้าน (ที่อยู่ เบอร์โทร)</label><textarea id="sLines" rows="3"></textarea></div>
       <div><label for="sStaff">พนักงานขาย</label><input id="sStaff"></div>
       <div><label for="sFoot">ท้ายบิล</label><textarea id="sFoot" rows="5"></textarea></div>
-      <div><button class="pri" id="sSave">บันทึก</button></div>
+      <div class="row2"><div><label for="sPw">ความกว้างบิลตอนพิมพ์ (มม.)</label><input id="sPw" type="number" inputmode="decimal" step="0.5" min="48" max="80" placeholder="72"></div><div><label for="sPx">เลื่อนบิล ซ้าย (−) / ขวา (+) มม.</label><input id="sPx" type="number" inputmode="decimal" step="0.5" min="-10" max="10" placeholder="-1.5"></div></div>
+      <p class="small" style="margin:-6px 0 0">ถ้าขอบซ้ายกับขวาของบิลที่พิมพ์ออกมาไม่เท่ากัน: ขอบซ้ายกว้างกว่า ให้ใส่ค่าเลื่อนติดลบมากขึ้น (เช่น −2) ขอบขวากว้างกว่า ให้ใส่บวก แล้วกด "พิมพ์ทดสอบ" ดู (บิลทดสอบมีเส้นประให้เห็นขอบ) ตอนพิมพ์ให้ตั้ง ระยะขอบ = ไม่มี และ ขนาด = 100%</p>
+      <div class="acts"><button class="pri" id="sSave">บันทึก</button><button id="sTest">🖨 พิมพ์ทดสอบระยะขอบ</button></div>
     </div>
     <div id="userBox" hidden>
       <h2>ผู้ใช้</h2>
