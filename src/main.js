@@ -408,6 +408,7 @@ function srcSize(v){if(v)localStorage.setItem('srcSize',v);const z=localStorage.
 function setSource(o){const box=$('#srcBox');srcCur=o;if(!o||(!o.img&&!o.text)){box.hidden=true;$('#srcBody').innerHTML='';document.body.classList.remove('hasSrc');placeSrc();return}
   srcRot=0;$('#srcHead').textContent=o.img?'📷 รูปตั๋ว':o.kind==='audio'?'🎤 เสียงที่ได้ยิน':'📄 ข้อความต้นฉบับ';
   $('#srcBody').innerHTML=o.img?`<div class="srcimg"><img src="${esc(o.img)}" alt="รูปใบสั่ง" title="แตะเพื่อดูเต็มจอ"></div>${o.text?`<div class="srctx">${esc(o.text)}</div>`:''}`:`<div class="srctx only">${esc(o.text)}</div>`;
+  if(o.skipped)$('#srcBody').insertAdjacentHTML('beforeend',`<div class="srcskip">⚠️ ไม่ได้ลง ${o.skipped.length} บรรทัด (บอทคิดว่าเป็นของหน้าร้าน เพราะไม่มีเครื่องหมาย ก): ${esc(o.skipped.join(', '))} · ถ้าต้องลง พิมพ์หรือพูดเพิ่มได้เลย</div>`);
   $('#srcTools').hidden=!o.img;srcSize();box.open=true;box.hidden=false;document.body.classList.add('hasSrc');pinTop();placeSrc()}
 $('#srcBox').addEventListener('toggle',()=>{$('#srcTog').textContent=$('#srcBox').open?'ซ่อน ▴':'ดู ▾'});
 $('#srcX').onclick=e=>{e.preventDefault();setSource(null)};
@@ -450,7 +451,8 @@ function openViewer(src,rot=0){if(!src)return;let v=$('#viewer');
     addEventListener('keydown',e=>{if(e.key==='Escape'&&!v.hidden)closeViewer()})}
   const S=v._s;S.z=1;S.x=0;S.y=0;S.r=rot||0;v.querySelector('img').src=src;v._draw();v.hidden=false;document.body.classList.add('noscroll')}
 function closeViewer(){const v=$('#viewer');if(v)v.hidden=true;document.body.classList.remove('noscroll')}
-function inboxSource(b){return b.imgId&&b.imgKey&&lineCfg.botUrl?{img:lineCfg.botUrl+'/img/'+b.imgId+'?k='+b.imgKey,text:b.orig||''}:(b.orig||b.src)?{text:b.orig||String(b.src).replace(/^[📷🎤] ?/u,''),kind:b.origKind}:null}
+function inboxSource(b){const o=b.imgId&&b.imgKey&&lineCfg.botUrl?{img:lineCfg.botUrl+'/img/'+b.imgId+'?k='+b.imgKey,text:b.orig||''}:(b.orig||b.src)?{text:b.orig||String(b.src).replace(/^[📷🎤] ?/u,''),kind:b.origKind}:null;
+  if(o&&Array.isArray(b.skipped)&&b.skipped.length)o.skipped=b.skipped;return o}
 /* Photo of a slip or bill: shrink it on the phone, the bot's server reads it like a LINE photo. */
 function shrinkImage(file,max=1600){return new Promise((ok,bad)=>{const img=new Image();img.onload=()=>{const s=Math.min(1,max/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(img.src);ok(c.toDataURL('image/jpeg',.85).split(',')[1])};img.onerror=()=>bad(new Error('เปิดรูปไม่ได้'));img.src=URL.createObjectURL(file)})}
 $('#photoIn').onchange=async e=>{const f=e.target.files&&e.target.files[0];e.target.value='';if(!f)return;
