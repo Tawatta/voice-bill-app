@@ -623,10 +623,25 @@ function receiptPage(b){const g=printGeo();
 <style>@page{size:80mm auto;margin:0}body{margin:0;background:#fff;color:#000}.rc{width:${g.w}mm;box-sizing:border-box;margin:0 0 0 ${g.ml};padding:2mm 1.5mm 8mm;font:13.5px/1.45 Sarabun,Tahoma,sans-serif}${css}
 .bar{padding:10px;text-align:center;font:16px Tahoma,sans-serif}.bar button{font-size:18px;padding:10px 22px}@media print{.bar{display:none}}</style></head>
 <body><div class="bar"><button onclick="print()">พิมพ์บิลนี้</button></div><div class="rc">${receipt(b)}</div><script>setTimeout(()=>print(),400)<\/script></body></html>`}
+/* After printing, the bill page moves on by itself: the next waiting order (same order as ออเดอร์ ต้องทำ), else a blank bill.
+   A bar keeps the bill just printed one tap away (paper jam, wrong printer, cancelled print). */
+let lastPrinted=null;
+function afterPrint(b){lastPrinted=b;
+  let x=null;try{x=nextTodo()}catch{}
+  if(x){openNext();if(matchMedia('(pointer:fine)').matches&&items[0])kbFocus(items[0].id)}else{clearBill();renderItems();quick()}
+  renderJust();
+  if(!x&&matchMedia('(pointer:fine)').matches)setTimeout(()=>$('#txt').focus({preventScroll:true}),0);
+  if(!x)window.scrollTo(0,0)}
+function renderJust(){const bar=$('#justBar');if(!bar)return;const b=lastPrinted;bar.hidden=!b;if(!b)return;
+  bar.innerHTML=`<span>✓ พิมพ์บิลเลขที่ <b>${esc(b.doc)}</b>${b.customer?' · '+esc(b.customer):''} แล้ว</span><button type="button" class="jb-open">↩ เปิดบิลนี้</button><button type="button" class="jb-re">🖨 พิมพ์ซ้ำ</button><button type="button" class="jb-x" aria-label="ปิด">×</button>`}
+$('#justBar')&&$('#justBar').addEventListener('click',e=>{const b=lastPrinted;if(!b)return;
+  if(e.target.closest('.jb-x')){lastPrinted=null;renderJust();return}
+  if(e.target.closest('.jb-re')){$('#printArea').innerHTML=receipt(b);setTimeout(()=>{try{window.print()}catch{}},50);return}
+  if(e.target.closest('.jb-open')){const nb=bills.find(y=>y.id===b.id)||b;if(items.length&&!(editingBill&&editingBill.id===nb.id))parkCurrent();openBill(nb);showItems();lastPrinted=null;renderJust();toast('เปิดบิลที่เพิ่งพิมพ์แล้ว แก้แล้วกดพิมพ์ใหม่ได้ (เลขบิลเดิม)',3500)}});
 function doPrint(b){
   printShown=false;toast('กำลังเปิดหน้าพิมพ์… เลือกเครื่องพิมพ์ใบเสร็จแล้วกดพิมพ์',4000);
   setTimeout(()=>{try{window.print()}catch(e){console.error(e)}
-    if(matchMedia('(pointer:fine)').matches){const nx=$('#nextOrd');(nx&&!nx.hidden?nx:$('#txt')).focus({preventScroll:true})}},50);
+    afterPrint(b)},50);
   setTimeout(()=>{if(printShown)return;
     const url=URL.createObjectURL(new Blob([receiptPage(b)],{type:'text/html'}));
     $('#printHelp')?.remove();const d=document.createElement('div');d.id='printHelp';d.className='printhelp';
