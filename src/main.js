@@ -2,6 +2,7 @@ import { store, cloud } from './store.js';
 import { initAI, aiReady, readOrder, startRecording } from './ai.js';
 import { initBackup } from './backup.js';
 import { initLineDay } from './lineday.js';
+import { countUnits, looseUnits, countPlan, PER_DAY } from './count.js';
 import { UNITS, UNIT_WORDS, norm, grams, score, headOf, custKey, findCust, unitOf, prep, cleanName, parseLine, streamParse, r2, hkey } from './text.js';
 
 const DEF_SET={title:'บิลเงินสด',shop:'ชื่อร้าน',lines:'',staff:'Admin',foot:'',nextDoc:1};
@@ -984,15 +985,21 @@ $('#dashTabs').addEventListener('click',e=>{const b=e.target.closest('[data-d]')
 /* ---------- stock (rough): count once, add what comes in, bills take it out ----------
    stock/{pid} {base, baseAt, low, unit}: the count at baseAt. stockIn/{id} {pid, qty, at}. Left = base + in after baseAt - sold after baseAt.
    Only bill lines in the same unit as the count are taken out. */
-let stockCfg={},stockIns=[],stockSold=new Map(),stockSoldFrom=0;
+let stockCfg={},stockIns=[],stockSold=new Map(),stockReady=false;
+/* Bills since the oldest count, kept for this visit: the first look loads them all, later looks only the last 3 days (each bill read counts against the free quota). */
+let stkBills=null;
+async function loadAllBills(from,to){let out=[],end=to;for(let n=0;n<20;n++){const l=await store.loadRange(from,end);out=out.concat(l);if(l.length<2000)break;end=Math.min(...l.map(b=>+b.created))}return live(out)}
 async function refreshSold(){
-  const ts=Object.values(stockCfg).map(s=>+s.baseAt||0).filter(Boolean);if(!ts.length){stockSold=new Map();renderStock();return}
-  const from=Math.min(...ts);let list=[];try{list=await loadRange(from,Date.now()+864e5)}catch(e){console.warn(e)}
-  const m=new Map();for(const b of list)for(const i of b.items||[]){if(!i.pid||!stockCfg[i.pid])continue;const a=m.get(i.pid)||[];a.push({t:b.created||b.date,q:+i.qty||0,u:i.unit||''});m.set(i.pid,a)}
-  stockSold=m;stockSoldFrom=from;renderStock()}
+  const ts=Object.values(stockCfg).map(s=>+s.baseAt||0).filter(Boolean);if(!ts.length){stockSold=new Map();stockReady=true;renderStock();return}
+  const from=Math.min(...ts),now=Date.now();const old=stkBills&&stkBills.from<=from?stkBills:null,since=old?Math.max(from,old.at-3*864e5):from;
+  try{const l=await loadAllBills(since,now+864e5);const map=new Map(old?[...old.map].filter(([,b])=>+b.created<since):[]);for(const b of l)map.set(b.id,b);stkBills={from:old?old.from:from,at:now,map}}catch(e){console.warn(e)}
+  sumSold()}
+function sumSold(){const all=new Map(stkBills?stkBills.map:[]);for(const b of bills){if(b.void)all.delete(b.id);else all.set(b.id,b)}
+  const m=new Map();for(const b of all.values())for(const i of b.items||[]){if(!i.pid||!stockCfg[i.pid])continue;const a=m.get(i.pid)||[];a.push({t:b.created||b.date,q:+i.qty||0,u:i.unit||''});m.set(i.pid,a)}
+  stockSold=m;stockReady=true;renderStock()}
 /* Units: s.unit is the main unit (e.g. ลัง); s.conv=[{u:'แพ็ค',n:12}] means 1 ลัง = 12 แพ็ค. Amounts are kept in the main unit. */
 function unitFactor(s,u){if(!u||u===s.unit)return 1;const c=(s.conv||[]).find(c=>c.u===u);return c&&+c.n>0?1/+c.n:null}
-function fmtStock(s,t){const r=v=>Math.round(v*100)/100;const conv=(s.conv||[]).filter(c=>+c.n>0).sort((a,b)=>b.n-a.n)[0];
+function fmtStock(s,t){const r=v=>Math.round(v*100)/100;const conv=(s.conv||[]).filter(c=>+c.n>1).sort((a,b)=>b.n-a.n)[0];
   if(!conv)return `${r(t)} ${s.unit||''}`;const neg=t<0,a=Math.abs(t);let w=Math.floor(a+1e-9),rest=Math.round((a-w)*conv.n*100)/100;if(rest>=conv.n){w++;rest=0}
   return (neg?'−':'')+(w?`${w} ${s.unit}`:'')+(rest?`${w?' ':''}${rest} ${conv.u}`:'')+(!w&&!rest?`0 ${s.unit}`:'')}
 /* "3", "3 ลัง 5 แพ็ค", "5 แพ็ค", "3ลัง5แพ็ค" -> amount in the main unit; null when a unit is unknown */
@@ -1003,25 +1010,26 @@ function stockLeft(pid){const s=stockCfg[pid];if(!s)return null;const at=+s.base
   let out=0,other=0;for(const x of (stockSold.get(pid)||[])){if(x.t<at)continue;const f=unitFactor(s,x.u);if(f==null)other++;else out+=x.q*f}
   return {left:(+s.base||0)+inn-out,inn,out,other}}
 function renderStock(){
+  renderCount();
   const box=$('#stkList');if(!box)return;const q=norm($('#stkQ').value||'');
   const rows=Object.entries(stockCfg).map(([pid,s])=>{const p=products.find(x=>x.id===pid);return {pid,s,name:p?p.name:(s.name||pid),...stockLeft(pid)}})
     .filter(r=>!q||norm(r.name).includes(q)).sort((a,b)=>((a.left<=(+a.s.low||0))===(b.left<=(+b.s.low||0))?a.name.localeCompare(b.name,'th'):(a.left<=(+a.s.low||0)?-1:1)));
   const lowN=rows.filter(r=>r.s.low!==''&&r.s.low!=null&&r.left<=+r.s.low).length;
   $('#stkSum').textContent=rows.length?`ติดตาม ${rows.length} รายการ`+(lowN?` · ใกล้หมด ${lowN} รายการ`:''):'';
-  box.innerHTML=rows.length?`<table class="stack"><thead><tr><th>สินค้า</th><th>เหลือ</th><th>เตือนเมื่อเหลือ</th><th></th></tr></thead><tbody>${rows.map(r=>{const low=r.s.low!==''&&r.s.low!=null&&r.left<=+r.s.low;const s=r.s;const cv=(s.conv||[]).filter(c=>+c.n>0);
+  box.innerHTML=rows.length?`<table class="stack"><thead><tr><th>สินค้า</th><th>เหลือ</th><th>เตือนเมื่อเหลือ</th><th></th></tr></thead><tbody>${rows.map(r=>{const low=r.s.low!==''&&r.s.low!=null&&r.left<=+r.s.low;const s=r.s;const cv=(s.conv||[]).filter(c=>+c.n>1);
     const unitTxt=cv.length?cv.map(c=>`1 ${s.unit} = ${c.n} ${c.u}`).join(', '):'นับเป็น '+(s.unit||'');
     return `<tr class="${low?'late':''}" data-p="${esc(r.pid)}"><td data-l="สินค้า">${esc(r.name)}<div class="small">${esc(unitTxt)} · นับไว้ ${esc(fmtStock(s,+s.base||0))} เมื่อ ${esc(thDay(new Date(+s.baseAt)))} · เข้า +${esc(fmtStock(s,r.inn))} · ขาย −${esc(fmtStock(s,r.out))}${r.other?` · <span style="color:#c0392b">${r.other} บรรทัดหน่วยอื่น ยังไม่ได้หัก (กด หน่วย เพื่อเพิ่ม)</span>`:''}</div></td>
-    <td data-l="เหลือ"><b>${esc(fmtStock(s,r.left))}</b>${cv.length?`<div class="small">= ${esc(String(Math.round(r.left*Math.max(...cv.map(c=>+c.n))*100)/100))} ${esc(cv.sort((a,b)=>b.n-a.n)[0].u)}</div>`:''}${low?' ⚠ ใกล้หมด':''}</td>
+    <td data-l="เหลือ"><b>${esc(fmtStock(s,r.left))}</b>${cv.length?`<div class="small">= ${esc(String(Math.round(r.left*Math.max(...cv.map(c=>+c.n))*100)/100))} ${esc(cv.sort((a,b)=>b.n-a.n)[0].u)}</div>`:''}${r.left<-.001?'<div class="small" style="color:#c0392b">ติดลบ น่าจะลืมลงของเข้า ควรนับใหม่</div>':low?' ⚠ ใกล้หมด':''}</td>
     <td data-l="เตือนเมื่อเหลือ"><input class="s-low" type="number" inputmode="decimal" value="${esc(r.s.low??'')}" style="max-width:90px" aria-label="เตือนเมื่อเหลือ"> <span class="small">${esc(s.unit||'')}</span></td>
     <td data-l=""><button class="s-in">+ ของเข้า</button> <button class="s-cnt">นับใหม่</button> <button class="s-unit">หน่วย</button> <button class="s-del" aria-label="เลิกติดตาม">×</button></td></tr>`}).join('')}</tbody></table>`
-    :'<p class="empty">ยังไม่ได้ติดตามสินค้าตัวไหน เพิ่มด้านบนได้เลย ใส่เฉพาะตัวที่อยากรู้ก่อนก็พอ</p>'}
+    :'<p class="empty">ยังไม่ได้ติดตามสินค้าตัวไหน นับจากรายการด้านบนได้เลย</p>'}
 function askQty(s,what){const ex=(s.conv||[]).length?` (เช่น 3 หรือ 3 ${s.unit} 5 ${s.conv[0].u} หรือ 5 ${s.conv[0].u})`:'';
   const v=prompt(`${what} กี่ ${s.unit||''}?${ex}`);if(v===null||v.trim()==='')return null;const q=parseStockQty(s,v);if(q==null){toast('ไม่รู้จักหน่วยนี้ ใช้ '+[s.unit,...(s.conv||[]).map(c=>c.u)].join(' / '));return null}return q}
 function stockProduct(name){const n=norm(name);return products.find(p=>norm(p.name)===n)||products.find(p=>(p.aliases||[]).some(a=>norm(a)===n))}
 $('#stkAdd').onclick=async()=>{const p=stockProduct($('#stkName').value);
   if(!p){toast('ไม่พบสินค้านี้ เลือกจากรายการที่ขึ้นมา');return}
   const old=stockCfg[p.id];const sub=$('#stkSub').value.trim(),n=+$('#stkN').value;
-  const unit=(old&&old.unit)||p.unit||'ลัง';let conv=(old&&old.conv)||[];
+  const cu=countUnits(p,old),unit=cu.unit;let conv=cu.conv;
   if(sub&&sub!==unit){if(!(n>0)){toast(`ใส่ด้วยว่า 1 ${unit} มีกี่ ${sub}`);return}conv=[...conv.filter(c=>c.u!==sub),{u:sub,n}]}
   const cfg={unit,conv};const qty=parseStockQty(cfg,$('#stkQty').value);
   if(qty==null||qty<0){toast('ใส่จำนวนที่มีอยู่ตอนนี้ เช่น 3 หรือ 3 '+unit+(conv[0]?' 5 '+conv[0].u:''));return}
@@ -1040,6 +1048,49 @@ $('#stkList').addEventListener('change',async e=>{if(!e.target.classList.contain
   await store.saveStock(pid,{...s,low:e.target.value===''?'':+e.target.value}).catch(fail('บันทึกไม่สำเร็จ'))});
 $('#stkQ').addEventListener('input',renderStock);
 function fillStockNames(){const dl=$('#stkNames');if(dl)dl.innerHTML=products.slice(0,2000).map(p=>`<option value="${esc(p.name)}">`).join('')}
+
+/* ---------- นับวันนี้: a short daily list, best sellers first (which ones: src/count.js). Saving a count starts that product's stock from this moment. ---------- */
+const CNT={edit:null,focus:null};
+const cntLocal=()=>{let o={};try{o=JSON.parse(localStorage.getItem('stockCount')||'{}')}catch{}return {day:o.day===dayKey(Date.now())?o.day:dayKey(Date.now()),rounds:o.day===dayKey(Date.now())?+o.rounds||0:0,skip:o.skip||{}}};
+const setCntLocal=o=>{try{localStorage.setItem('stockCount',JSON.stringify(o))}catch{}};
+function cntPlan(){const o=cntLocal();return countPlan({products,stock:stockCfg,left:id=>{const l=stockLeft(id);return l&&l.left},skip:o.skip,rounds:o.rounds,today:o.day})}
+function cntRow(p,why){const s=stockCfg[p.id],cfg=countUnits(p,s),lo=looseUnits(cfg);
+  const note=why==='neg'?'<span class="cwhy">ยอดในแอปติดลบ นับใหม่หน่อย</span>':why==='low'?'<span class="cwhy">ใกล้หมด นับยืนยัน</span>':why==='edit'?'<span class="cwhy">แก้จำนวนที่นับวันนี้</span>':'';
+  return `<div class="crow2" data-p="${esc(p.id)}" data-why="${why}"><div class="cn"><b>${esc(p.name)}</b><span>${note}${lo.length?`1 ${esc(cfg.unit)} = ${[...lo].sort((a,b)=>a.n-b.n).map(c=>esc(Math.round(c.n*100)/100+' '+c.u)).join(' = ')}`:''}</span></div>
+   <div class="cq"><label><input class="c-a" inputmode="decimal" autocomplete="off" enterkeyhint="next" aria-label="${esc(p.name)} กี่${esc(cfg.unit)}"><span>${esc(cfg.unit)}</span></label>
+   ${lo.length?`<label><input class="c-b" inputmode="decimal" autocomplete="off" enterkeyhint="done" aria-label="${esc(p.name)} เศษ">${lo.length>1?`<select class="c-u" aria-label="หน่วยของเศษ">${lo.map(c=>`<option>${esc(c.u)}</option>`).join('')}</select>`:`<span>${esc(lo[0].u)}</span>`}</label>`:''}
+   <button class="pri c-ok">บันทึก</button><button class="c-skip">${why==='edit'?'ยกเลิก':'ข้าม'}</button></div></div>`}
+function renderCount(){const box=$('#cntBox');if(!box||!$('#v-stk').classList.contains('on'))return;
+  if(!products.length||!stockReady){box.innerHTML='<p class="small">กำลังเตรียมรายการ…</p>';return}
+  const keep={};box.querySelectorAll('.crow2').forEach(r=>{keep[r.dataset.p]=[...r.querySelectorAll('input,select')].map(x=>x.value)});
+  const act=document.activeElement,fr=act&&act.closest&&act.closest('#cntBox .crow2'),fc=fr&&act.matches('input')?[fr.dataset.p,act.className]:null;
+  const pl=cntPlan(),n=Math.min(pl.done.length,pl.goal),total=Math.min(pl.goal,pl.done.length+pl.todo.length);
+  const ed=CNT.edit&&stockCfg[CNT.edit]&&pById(CNT.edit);
+  box.innerHTML=`<div class="chead"><h3>นับวันนี้ ${total||PER_DAY} ตัว</h3><b>${n}/${total||0}</b></div><div class="cbar"><i style="width:${total?n/total*100:0}%"></i></div>
+   <p class="small">ตัวขายดีนับแล้ว ${pl.top.counted} จาก ${pl.top.all} ตัว · นับตอนเช้าก่อนของเข้า ของที่พิมพ์บิลแล้วแต่ยังไม่ออกรถ ไม่ต้องนับ · ไม่มีของเลยใส่ 0</p>
+   ${pl.todo.map(x=>cntRow(x.p,x.why)).join('')}
+   ${pl.todo.length?'':`<div class="cdone"><b>${pl.done.length?'วันนี้นับครบแล้ว':'ไม่มีตัวที่ต้องนับวันนี้'}</b> <button class="c-more">นับต่ออีก ${PER_DAY} ตัว</button></div>`}
+   ${pl.done.length?`<div class="cok"><div class="small">นับแล้ววันนี้</div>${pl.done.map(id=>{const s=stockCfg[id],p=pById(id);return ed&&id===CNT.edit?cntRow(ed,'edit'):`<div class="cokr" data-p="${esc(id)}"><span>✓ ${esc(p?p.name:s.name||id)}</span><b>${esc(fmtStock(s,+s.base||0))}</b><button class="c-edit">แก้</button></div>`}).join('')}</div>`:''}`;
+  box.querySelectorAll('.crow2').forEach(r=>{const v=keep[r.dataset.p];if(v)[...r.querySelectorAll('input,select')].forEach((x,i)=>{if(v[i]!=null)x.value=v[i]})});
+  const go=CNT.focus?[CNT.focus,'c-a']:fc;CNT.focus=null;if(go){const r=[...box.querySelectorAll('.crow2')].find(r=>r.dataset.p===go[0]);const i=r&&r.querySelector('.'+go[1]);if(i)i.focus()}}
+function saveCount(row){const pid=row.dataset.p,p=pById(pid),old=stockCfg[pid],why=row.dataset.why;if(!p)return;const cfg=countUnits(p,old);
+  const a=row.querySelector('.c-a').value.trim(),bi=row.querySelector('.c-b'),b=bi?bi.value.trim():'';
+  if(!a&&!b){toast('ใส่จำนวนก่อน ถ้าไม่มีของเลยใส่ 0');row.querySelector('.c-a').focus();return}
+  const lo=looseUnits(cfg),u=row.querySelector('.c-u')?row.querySelector('.c-u').value:lo[0]&&lo[0].u;
+  const qa=a?parseStockQty(cfg,a):0,qb=b?(/^\d+(\.\d+)?$/.test(b)?+b*unitFactor(cfg,u):null):0;
+  if(qa==null||qb==null||!(qa>=0)){toast('จำนวนไม่ถูก ใส่เป็นตัวเลข เช่น 3');return}
+  const base=Math.round((qa+qb)*1e6)/1e6;const rows=[...$('#cntBox').querySelectorAll('.crow2')],nx=rows[rows.indexOf(row)+1]||rows.find(r=>r!==row);
+  if(why!=='edit'&&nx&&nx.dataset.why!=='edit')CNT.focus=nx.dataset.p;else if(document.activeElement)document.activeElement.blur();
+  CNT.edit=null;
+  // fixing a typo keeps the time of the count, so what was sold since then is still taken out
+  store.saveStock(pid,{...(old||{}),base,baseAt:why==='edit'?old.baseAt:Date.now(),low:old?old.low??'':'',unit:cfg.unit,conv:cfg.conv,name:p.name,re:why==='edit'?!!old.re:!!old}).catch(fail('บันทึกไม่สำเร็จ'));
+  toast(`${p.name} = ${fmtStock(cfg,base)}`)}
+$('#cntBox').addEventListener('click',e=>{const row=e.target.closest('.crow2'),c=e.target.classList;
+  if(c.contains('c-ok'))saveCount(row);
+  else if(c.contains('c-skip')){if(row.dataset.why==='edit')CNT.edit=null;else{const o=cntLocal();o.skip[row.dataset.p]=Date.now();setCntLocal(o);toast('ข้ามไว้ก่อน จะถามอีกทีใน 7 วัน')}renderCount()}
+  else if(c.contains('c-more')){const o=cntLocal();o.rounds=Math.max(o.rounds+1,Math.ceil((cntPlan().done.length+1)/PER_DAY)-1);setCntLocal(o);renderCount()}
+  else if(c.contains('c-edit')){CNT.edit=CNT.focus=e.target.closest('[data-p]').dataset.p;renderCount()}});
+$('#cntBox').addEventListener('keydown',e=>{if(e.key!=='Enter'||e.isComposing||!e.target.matches('.crow2 input'))return;e.preventDefault();const row=e.target.closest('.crow2'),b=row.querySelector('.c-b');if(e.target.classList.contains('c-a')&&b)b.focus();else saveCount(row)});
 
 /* ---------- เก็บเงิน: every bill starts unpaid; tick when the money comes in. Grouped by bill day. ---------- */
 let PAY={un:[],paid:[],mode:'un',loaded:false,open:new Set()};
@@ -1081,7 +1132,7 @@ const SEC=['hist','prod','stk','set','more','buy','use','day','line'];
 function show(v){setTimeout(renderDock);if(v!=='line'&&v!=='day')LDAY.stop();document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));document.querySelectorAll('nav button').forEach(x=>{if(x.dataset.v===v||(x.dataset.v==='more'&&SEC.includes(v)))x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});window.scrollTo(0,0);
   if(v==='prod'&&stale.prod)renderProducts();if(v==='hist'&&stale.hist)renderBills();if(v==='buy'&&stale.buy)refreshDatalist()}
 function go(v){show(v);if(v==='sum'){runDash();runSum()}if(v==='stk'){fillStockNames();refreshSold()}if(v==='pay')loadPay();if(v==='ord')renderOrd();if(v==='buy'){if(BUY.tab==='pl')runPL();else loadBuy()}if(v==='more')renderMore();if(v==='use')loadUse();if(v==='day'){LDAY.load();loadDay()}if(v==='line')LDAY.load()}
-function renderMore(){$('#mWho').textContent=($('#whoName').textContent||'').replace(/^ผู้ใช้:\s*/,'')||'ร้านโชคชู';$('#mStatus').textContent=$('#status').textContent;$('#mInstall').hidden=$('#install').hidden;$('#mLogout').hidden=$('#logout').hidden;
+function renderMore(){{const c=cntPlan(),t=c.done.length+c.todo.length;$('#mStk').textContent=products.length&&c.todo.length?`นับวันนี้ ${c.done.length}/${Math.min(c.goal,t)} ตัว · ของเหลือ ของเข้า`:'ของเหลือ ของเข้า หลายหน่วย'}$('#mWho').textContent=($('#whoName').textContent||'').replace(/^ผู้ใช้:\s*/,'')||'ร้านโชคชู';$('#mStatus').textContent=$('#status').textContent;$('#mInstall').hidden=$('#install').hidden;$('#mLogout').hidden=$('#logout').hidden;
   $('#v-more [data-act=easy] small').textContent=document.body.classList.contains('easy')?'เปิดอยู่ · แตะเพื่อปิด':'ปุ่มใหญ่ ไมค์ใหญ่ สำหรับแม่'}
 document.querySelector('nav').addEventListener('click',e=>{const v=e.target.closest('[data-v]')?.dataset.v;if(v)go(v)});
 document.addEventListener('click',e=>{const g=e.target.closest('[data-go]');if(g){go(g.dataset.go);return}const a=e.target.closest('#v-more [data-act]');if(!a)return;
@@ -1240,8 +1291,8 @@ function startData(){
   if(store.onCustAlias)store.onCustAlias(o=>{custAlias=o||{}});
   store.onPrices(o=>{prices=o||{};refreshCust();quick();syncCatalog();if(items.length)renderFromElsewhere()});
   if(store.onLastPrices)store.onLastPrices(o=>{lastP=o||{}});
-  if(store.onStock)store.onStock((s,ins)=>{const newBase=Object.keys(s).some(k=>!stockCfg[k]||stockCfg[k].baseAt!==s[k].baseAt);stockCfg=s||{};stockIns=ins||[];if(newBase&&$('#v-stk').classList.contains('on'))refreshSold();else setTimeout(renderStock)});
-  let drafted=false;store.onRecentBills(list=>{bills=list;renderBills();setTimeout(renderOrd);quick();if(!drafted){drafted=true;restoreDraft();renderParked()}});setTimeout(loadRecent,1500);
+  if(store.onStock)store.onStock((s,ins)=>{const newBase=Object.keys(s).some(k=>!stockCfg[k]||stockCfg[k].baseAt!==s[k].baseAt);stockCfg=s||{};stockIns=ins||[];if(newBase&&$('#v-stk').classList.contains('on')){const from=Math.min(...Object.values(stockCfg).map(s=>+s.baseAt||0).filter(Boolean));if(stkBills&&stkBills.from<=from)sumSold();else refreshSold()}else setTimeout(renderStock)});
+  let drafted=false;store.onRecentBills(list=>{bills=list;if($('#v-stk').classList.contains('on')&&stockReady)setTimeout(sumSold);renderBills();setTimeout(renderOrd);quick();if(!drafted){drafted=true;restoreDraft();renderParked()}});setTimeout(loadRecent,1500);
   if(store.onMembers){$('#userBox').hidden=false;store.onMembers(list=>{members=list;renderMembers()})}
   openInboxFromLink();
   if(store.onInbox){$('#lineBox').hidden=false;store.onInbox(list=>{inbox=list;inboxReady=true;renderInbox();checkDraft()});if(store.onDlvMiss)store.onDlvMiss(l=>{dlvMiss=l;renderDlvMiss()});store.onLine(o=>{const had=lineCfg.botUrl;lineCfg=o||{};renderLine();if(lineCfg.botUrl!==had){renderDlvMiss();renderBills();const b=fromInboxDraft||editingBill;if(b&&b.imgId&&$('#srcBox').hidden){setSource(inboxSource(b));renderPaper()}}})}
@@ -1462,9 +1513,12 @@ async function saveBuy(){readBuyForm();const f=BUY.form;const btn=$('#bSave');
     // stock: one "ของเข้า" record per line for products whose stock is tracked (amount in the stock's main unit)
     for(const k of (old&&old.stockIds)||[])await store.removeStockIn(k).catch(()=>{});
     const stockIds=[];let inStock=0;
+    // counted on the same day as this bill: only the shop knows if these goods were already in that count
+    const same=items.filter(i=>i.pid&&stockCfg[i.pid]&&dayKey(+stockCfg[i.pid].baseAt)===dayKey(f.date));
+    const after=!same.length||confirm(`${same.slice(0,5).map(i=>i.name).join(', ')}${same.length>5?' และอีก '+(same.length-5)+' ตัว':''} นับสต็อกไปแล้วในวันเดียวกับบิลนี้\n\nของบิลนี้มาหลังจากนับใช่ไหม?\nตกลง = มาหลังนับ บวกเพิ่มในสต็อก\nยกเลิก = นับรวมไปแล้ว ไม่บวกซ้ำ`);
     if(store.addStockIn)for(const [n,i] of items.entries()){const s=i.pid&&stockCfg[i.pid];if(!s)continue;let fac=unitFactor(s,i.unit);
       if(fac==null){const p=pById(i.pid),a=pUnitN(p,i.unit),b=pUnitN(p,s.unit);if(a&&b)fac=a/b}if(fac==null)continue;
-      const id='buy_'+f.id+'_'+n;await store.addStockIn({id,pid:i.pid,qty:Math.round(+i.qty*fac*1000)/1000,at:f.date,by:store.user()?.name||'',buy:f.id});stockIds.push(id);inStock++}
+      const id='buy_'+f.id+'_'+n;await store.addStockIn({id,pid:i.pid,qty:Math.round(+i.qty*fac*1000)/1000,at:same.includes(i)?+s.baseAt+(after?1:-1):Math.min(f.date,Date.now()),by:store.user()?.name||'',buy:f.id});stockIds.push(id);inStock++}
     const rec={id:f.id,date:f.date,vendor:f.vendor,docNo:f.docNo,kind:f.kind,cat:f.kind==='expense'?(f.cat||'อื่นๆ'):'ซื้อสินค้า',total,note:f.note,items:items.map(i=>({pid:i.pid||null,name:i.name,qty:+i.qty,unit:i.unit,each:i.each===''?'':+i.each,total:i.total===''?'':+i.total})),stockIds,hasImg:!!(BUY.img||f.hasImg),by:store.user()?.name||'',at:(old&&old.at)||Date.now()};
     if(BUY.img&&!f.hasImg)await store.savePurchaseImg(f.id,BUY.img).catch(e=>console.warn('img',e));
     await store.savePurchase(rec);

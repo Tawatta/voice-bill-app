@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="shop-v85">
+<meta name="app-version" content="shop-v86">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ลงบิลด้วยเสียง</title>
 <meta name="theme-color" content="#00a86b">
@@ -305,6 +305,12 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
 .ld-all{width:100%;margin:0 0 10px}.ldlist{display:grid;gap:8px}.ldrow{background:var(--surf);border:1px solid var(--line);border-left:5px solid var(--line);border-radius:14px;padding:9px 12px;max-width:640px}.ldrow.need{border-left-color:#e08a00;background:light-dark(#fffaf0,#2a210c)}.ldrow.todo{border-left-color:#4b83e0}.ldrow.done{border-left-color:var(--g)}.ldrow.dlv{border-left-color:#8a63d2}.ldrow.chat{color:var(--mute)}
 .ldh{display:flex;gap:8px;align-items:baseline;font-size:14px;color:var(--mute)}.ldm{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:2px 0 4px}.ldx{white-space:pre-wrap;overflow-wrap:anywhere;font-size:17px;min-width:0}.ldm button,.ldst button,.ldwhy button{min-height:40px;padding:4px 12px}.ldm audio{max-width:100%}
 .ldst{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:15px;font-weight:600}.ldst small{font-weight:400}.ld-make.quiet{margin-left:auto;font-weight:500;color:var(--mute)}.ldwhy{margin:2px 0 8px;font-size:15px;color:light-dark(#8a4b00,#f1c27a)}.ldact{display:flex;gap:8px}.ldact button{flex:1;min-height:48px;max-width:240px}.ldfold{text-align:left;max-width:640px;min-height:42px;font-size:15px;font-weight:500;color:var(--mute);border-style:dashed}
+#cntBox .chead{display:flex;justify-content:space-between;align-items:baseline}#cntBox h3{margin:0;font-size:20px}.chead b{font-size:18px}
+.cbar{height:8px;border-radius:4px;background:var(--line);margin:8px 0;overflow:hidden}.cbar i{display:block;height:100%;background:var(--g)}
+.crow2{display:flex;align-items:center;gap:8px 16px;padding:12px 0;border-top:1px solid var(--line)}.crow2 .cn{flex:1}.crow2 .cn b{display:block}.crow2 .cn span{font-size:14px;color:var(--mute)}.crow2 .cn .cwhy{color:light-dark(#a33a00,#ffb27a);font-weight:600;margin-right:8px}
+.crow2 .cq{display:flex;gap:8px;align-items:center}.crow2 .cq label{display:flex;align-items:center;gap:6px;margin:0;font-size:15px;color:var(--ink)}.crow2 .cq input{width:72px;text-align:center;font-size:18px}.crow2 .cq select{width:auto;padding:8px}
+.cokr{display:flex;align-items:center;gap:10px;padding:4px 0}.cokr span{flex:1}.cok{border-top:1px solid var(--line);padding-top:10px}.cdone{padding:12px 0;display:flex;align-items:center;justify-content:space-between;gap:10px}
+@media(max-width:700px){.crow2{flex-direction:column;align-items:stretch}.crow2 .cq{display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}.crow2 .cq label:first-child{grid-column:span 2}.crow2 .cq label:nth-child(2){grid-column:span 4}.crow2 .cq label:first-child:nth-last-child(3){grid-column:1/-1}.crow2 .cq input{flex:1;width:auto}.crow2 .cq .c-ok{grid-column:span 4}.crow2 .cq .c-skip{grid-column:span 2}}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -386,7 +392,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
     <h3 class="mh">บิล</h3>
     <div class="mlist"><button data-go="line"><span class="mi">💬</span><span class="mt"><b>ไลน์วันนี้</b><small>ข้อความในกลุ่ม อันไหนลงบิลแล้ว อันไหนบอทไม่ได้ลง</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="day"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v16H5z M8.5 12l2.5 2.5 4.5-5"/></svg></span><span class="mt"><b>เช็กก่อนปิดร้าน</b><small>วันนี้ยังเหลืออะไร ลืมบิลไหนไหม</small></span></button><button data-go="hist"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M12 7v5l3 2"/></svg></span><span class="mt"><b>ประวัติบิล</b><small>ค้นหา เปิดดู พิมพ์ซ้ำ ส่งออก Excel</small></span><span class="chev" aria-hidden="true">›</span></button></div>
     <h3 class="mh">ร้าน</h3>
-    <div class="mlist"><button data-go="buy"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 11h11.2L21 8H7 M10 20a1 1 0 1 0 0-.01 M18 20a1 1 0 1 0 0-.01"/></svg></span><span class="mt"><b>ซื้อเข้า / กำไรขาดทุน</b><small>ถ่ายรูปบิลซื้อ ของเข้าสต็อก กำไรรายเดือน</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="prod"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4z M3 7v10l9 4 9-4V7 M12 11v10"/></svg></span><span class="mt"><b>สินค้า</b><small>รายการสินค้า ชื่อเรียก นำเข้าจาก Excel</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="stk"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6v3H9z M7 5H5v16h14V5h-2 M9 11h6 M9 15h6"/></svg></span><span class="mt"><b>สต็อก</b><small>ของเหลือ ของเข้า หลายหน่วย</small></span><span class="chev" aria-hidden="true">›</span></button></div>
+    <div class="mlist"><button data-go="buy"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 11h11.2L21 8H7 M10 20a1 1 0 1 0 0-.01 M18 20a1 1 0 1 0 0-.01"/></svg></span><span class="mt"><b>ซื้อเข้า / กำไรขาดทุน</b><small>ถ่ายรูปบิลซื้อ ของเข้าสต็อก กำไรรายเดือน</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="prod"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4z M3 7v10l9 4 9-4V7 M12 11v10"/></svg></span><span class="mt"><b>สินค้า</b><small>รายการสินค้า ชื่อเรียก นำเข้าจาก Excel</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="stk"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6v3H9z M7 5H5v16h14V5h-2 M9 11h6 M9 15h6"/></svg></span><span class="mt"><b>สต็อก</b><small id="mStk">ของเหลือ ของเข้า หลายหน่วย</small></span><span class="chev" aria-hidden="true">›</span></button></div>
     <h3 class="mh">ระบบ</h3>
     <div class="mlist"><button data-go="set"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9 M17 6h3 M15 4v4 M4 12h3 M11 12h9 M9 10v4 M4 18h11 M19 18h1 M17 16v4"/></svg></span><span class="mt"><b>ตั้งค่า</b><small>หัว/ท้ายบิล ผู้ใช้ LINE ล้างข้อมูลทดลอง</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="use"><span class="mi">📦</span><span class="mt"><b>พื้นที่และโควตาฟรี <span class="qdot" id="useDot" hidden></span></b><small>ใกล้เต็มหรือยัง · เก็บรูปและบิลเก่าลงเครื่อง</small></span><span class="chev" aria-hidden="true">›</span></button><button data-act="easy"><span class="mi">👵</span><span class="mt"><b>โหมดง่าย</b><small>ปุ่มใหญ่ ไมค์ใหญ่ สำหรับแม่</small></span><span class="chev">›</span></button><button data-act="install" id="mInstall" hidden><span class="mi">📲</span><span class="mt"><b>ติดตั้งแอป</b><small>เพิ่มไอคอนบนหน้าจอ</small></span><span class="chev">›</span></button><button data-act="logout" id="mLogout"><span class="mi">↩</span><span class="mt"><b>ออกจากระบบ</b><small>เปลี่ยนผู้ใช้</small></span><span class="chev">›</span></button></div>
   </section>
@@ -495,15 +501,18 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
   </section>
   <section class="view" id="v-stk">
     <button class="backbtn" data-go="more">‹ เมนู</button>
-    <h2 style="margin-top:0">สต็อกสินค้า (แบบคร่าวๆ)</h2>
-    <p class="small">นับของตัวที่อยากติดตามครั้งเดียว แล้วกด "+ ของเข้า" ทุกครั้งที่ของมาส่ง บิลที่ขายจะหักออกเอง ถ้าขายได้หลายหน่วย เช่น ลังกับแพ็ค ให้ใส่หน่วยย่อย (1 ลัง = 12 แพ็ค) บิลที่ขายเป็นแพ็คจะหักให้ถูก และยอดเหลือจะโชว์เป็น "3 ลัง 5 แพ็ค"</p>
+    <h2 style="margin-top:0">สต็อกสินค้า</h2>
+    <div class="box" id="cntBox"></div>
+    <h3 style="margin:22px 0 4px">ของเหลือตอนนี้</h3>
+    <p class="small" style="margin:0">ตัวที่นับแล้ว บิลที่ออกในแอปจะหักให้เอง ของมาส่งให้ลงที่หน้าซื้อเข้า หรือกด "+ ของเข้า" ที่นี่ อย่างใดอย่างหนึ่ง</p>
+    <details style="margin-top:10px"><summary>ตั้งยอดตัวอื่นเอง</summary>
     <div class="box filt">
       <div style="flex:2"><label for="stkName">สินค้า</label><input id="stkName" list="stkNames" placeholder="พิมพ์ชื่อแล้วเลือก"><datalist id="stkNames"></datalist></div>
       <div><label for="stkQty">มีอยู่ตอนนี้</label><input id="stkQty" placeholder="เช่น 3 หรือ 3 ลัง 5 แพ็ค"></div>
       <div><label for="stkSub">หน่วยย่อย (ถ้ามี)</label><input id="stkSub" placeholder="เช่น แพ็ค" style="max-width:120px"></div>
       <div><label for="stkN">1 หน่วยใหญ่ = กี่หน่วยย่อย</label><input id="stkN" type="number" inputmode="decimal" placeholder="เช่น 12" style="max-width:120px"></div>
       <div style="align-self:end"><button class="pri" id="stkAdd" style="width:100%">ตั้งยอด</button></div>
-    </div>
+    </div></details>
     <div style="display:flex;gap:10px;align-items:center;margin:14px 0 6px"><input id="stkQ" placeholder="ค้นหาในรายการที่ติดตาม" style="flex:1"><span class="small" id="stkSum"></span></div>
     <div id="stkList"></div>
   </section>
