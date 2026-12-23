@@ -1,6 +1,7 @@
 import { store, cloud } from './store.js';
 import { initAI, aiReady, readOrder, startRecording } from './ai.js';
 import { initBackup } from './backup.js';
+import { initLineDay } from './lineday.js';
 import { UNITS, UNIT_WORDS, norm, grams, score, headOf, custKey, findCust, unitOf, prep, cleanName, parseLine, streamParse, r2, hkey } from './text.js';
 
 const DEF_SET={title:'บิลเงินสด',shop:'ชื่อร้าน',lines:'',staff:'Admin',foot:'',nextDoc:1};
@@ -202,7 +203,7 @@ $('#items').addEventListener('click',async e=>{
 
 function money(n){return Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}
 function thDate(d){const p=n=>String(n).padStart(2,'0');return `${d.getDate()}/${d.getMonth()+1}/${d.getFullYear()+543} (${p(d.getHours())}:${p(d.getMinutes())})`}
-const ORIGIN_KEYS=['readN','skipped','from','got','urgent','imgId','imgKey','orig','origKind','src','parts','group'];
+const ORIGIN_KEYS=['readN','skipped','from','got','urgent','imgId','imgKey','orig','origKind','src','parts','group','tk'];
 function originOf(d){const o={};if(!d)return o;for(const k of ORIGIN_KEYS)if(d[k]!==undefined&&d[k]!==null&&d[k]!=='')o[k]=d[k];if(d.by)o.sender=d.by;if(!o.got&&(d.first||d.at))o.got=d.first||d.at;return o}
 function current(){return {...(editingBill||(fromInboxDraft&&fromInboxDraft.id===fromInbox?originOf(fromInboxDraft):{})),id:editingBill?.id||fromInbox||uid(),doc:$('#docno').value.trim(),customer:$('#cust').value.trim(),date:editingBill?.date||Date.now(),unpaid:!$('#paid').checked,paidAt:$('#paid').checked?(editingBill&&editingBill.paidAt||Date.now()):null,items:items.map(({name,qty,unit,price,pid,each})=>({name,qty,unit,price,pid,each:+each>0?+each:''})),total:items.reduce((a,i)=>a+(+i.price||0),0),created:editingBill?.created||Date.now()}}
 function uLabel(i){const q=+i.qty||0;const e=+i.each>0?+i.each:(q>0&&i.price!==''&&+i.price>0?Math.round(+i.price/q*100)/100:0);return e?`(${money(e)}/${i.unit||''})`:(i.unit?`(${i.unit})`:'')}
@@ -1076,10 +1077,10 @@ function fillSettings(){applyPrintCss();$('#sPw')&&($('#sPw').value=printGeo().w
 $('#sSave').onclick=async()=>{const pw=+$('#sPw').value,px=$('#sPx').value.trim();Object.assign(settings,{pw:pw>=48&&pw<=80?pw:72,px:px===''?-1.5:(+px||0)});applyPrintCss();Object.assign(settings,{title:$('#sTitle').value,shop:$('#sShop').value,lines:$('#sLines').value,staff:$('#sStaff').value,foot:$('#sFoot').value});await saveSettings();renderPaper();toast('บันทึกแล้ว')};
 
 /* ---------- nav ---------- */
-const SEC=['hist','prod','stk','set','more','buy','use','day'];
-function show(v){setTimeout(renderDock);document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));document.querySelectorAll('nav button').forEach(x=>{if(x.dataset.v===v||(x.dataset.v==='more'&&SEC.includes(v)))x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});window.scrollTo(0,0);
+const SEC=['hist','prod','stk','set','more','buy','use','day','line'];
+function show(v){setTimeout(renderDock);if(v!=='line'&&v!=='day')LDAY.stop();document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));document.querySelectorAll('nav button').forEach(x=>{if(x.dataset.v===v||(x.dataset.v==='more'&&SEC.includes(v)))x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});window.scrollTo(0,0);
   if(v==='prod'&&stale.prod)renderProducts();if(v==='hist'&&stale.hist)renderBills();if(v==='buy'&&stale.buy)refreshDatalist()}
-function go(v){show(v);if(v==='sum'){runDash();runSum()}if(v==='stk'){fillStockNames();refreshSold()}if(v==='pay')loadPay();if(v==='ord')renderOrd();if(v==='buy'){if(BUY.tab==='pl')runPL();else loadBuy()}if(v==='more')renderMore();if(v==='use')loadUse();if(v==='day')loadDay()}
+function go(v){show(v);if(v==='sum'){runDash();runSum()}if(v==='stk'){fillStockNames();refreshSold()}if(v==='pay')loadPay();if(v==='ord')renderOrd();if(v==='buy'){if(BUY.tab==='pl')runPL();else loadBuy()}if(v==='more')renderMore();if(v==='use')loadUse();if(v==='day'){LDAY.load();loadDay()}if(v==='line')LDAY.load()}
 function renderMore(){$('#mWho').textContent=($('#whoName').textContent||'').replace(/^ผู้ใช้:\s*/,'')||'ร้านโชคชู';$('#mStatus').textContent=$('#status').textContent;$('#mInstall').hidden=$('#install').hidden;$('#mLogout').hidden=$('#logout').hidden;
   $('#v-more [data-act=easy] small').textContent=document.body.classList.contains('easy')?'เปิดอยู่ · แตะเพื่อปิด':'ปุ่มใหญ่ ไมค์ใหญ่ สำหรับแม่'}
 document.querySelector('nav').addEventListener('click',e=>{const v=e.target.closest('[data-v]')?.dataset.v;if(v)go(v)});
@@ -1332,7 +1333,7 @@ $('#dlvMiss')&&$('#dlvMiss').addEventListener('click',e=>{
 function renderOrd(){const n=$('#ordN');const {drafts,today}=ordRows();const todo=drafts.length+today.filter(x=>x.st==='prn').length;
   if(n){n.hidden=!todo;n.textContent=todo}
   const uns=drafts.filter(x=>x.b.unsure);const ut=$('#ordUnsT');if(ut){ut.hidden=!uns.length&&ORD.mode!=='uns';ut.textContent='ไม่แน่ใจ'+(uns.length?' ('+uns.length+')':'')}
-  if(isOn('day'))renderDay();if(!isOn('ord'))return;renderFlow();
+  LDAY.render();if(isOn('day'))renderDay();if(!isOn('ord'))return;renderFlow();
   const q=norm($('#ordQ').value);
   let rows=ORD.mode==='todo'?[...drafts,...today.filter(x=>x.st==='prn')]:ORD.mode==='done'?today.filter(x=>x.st==='ok'):ORD.mode==='uns'?uns:ORD.mode==='chk'?drafts:ORD.mode==='prn'?today.filter(x=>x.st==='prn'):ORD.mode==='dlv'?toDeliver():[...drafts,...today];const pk=new Set(parkedList().map(x=>x.fromInbox||x.edit).filter(Boolean));
   if(q)rows=rows.filter(x=>norm(x.b.customer).includes(q));
@@ -1366,13 +1367,17 @@ $('#ordList').addEventListener('keydown',e=>{if(e.key!=='Enter')return;if(e.targ
 
 /* ---------- เช็กก่อนปิดร้าน: one page that says what is still open today, so nothing is forgotten ---------- */
 let DAY=null;
+/* ไลน์วันนี้ (src/lineday.js) */
+const LDAY=initLineDay({$,esc,toast,store,dayKey,thDay,openViewer,isOn,openDraft,openBill:b=>{openBill(b);showItems()},needPrint,fail,inbox:()=>inbox,bills:()=>bills,line:()=>lineCfg,userName:()=>store.user()?.name||'',onChange:()=>{if(isOn('day'))renderDay()}});
 async function loadDay(){DAY=null;renderDay();try{DAY=await loadRange(dayKey(Date.now()),Date.now()+864e5)}catch(e){console.warn(e)}renderDay()}
 function dayBills(){const t0=dayKey(Date.now());const m=new Map();for(const b of [...(DAY||[]),...bills])if((b.created||b.date)>=t0)m.set(b.id,b);return live([...m.values()])}
 function renderDay(){const el=$('#dayOut');if(!el||!isOn('day'))return;const l=dayBills(),{drafts,today}=ordRows();
   const sum=f=>l.filter(f).reduce((a,b)=>a+billTotal(b),0),np=l.filter(b=>noPrice(b)),prn=today.filter(x=>x.st==='prn'),snd=toDeliver(),pk=parkedList(),un=l.filter(b=>b.unpaid);
   const names=(a,f)=>{const n=a.map(f).map(x=>x||'ไม่มีชื่อ');return n.slice(0,4).join(', ')+(n.length>4?` และอีก ${n.length-4}`:'')};
   const last=+STORE_CFG.lastBackupAt||+localStorage.getItem('fullBackupAt')||0,bk=!cloud||Date.now()-last<7*864e5;
+  const ln=LDAY.summary();
   const rows=[
+    ...(ln.on?[['ดูข้อความในไลน์ครบ ไม่มีตั๋วตกหล่น',ln.need||(ln.ready?0:'…'),ln.need?'ในไลน์ที่บอทไม่ได้ลง':ln.err?'จากไลน์ยังโหลดไม่ได้':'จากไลน์กำลังโหลด',ln.last,'line']]:[]),
     ['ตรวจออเดอร์จาก LINE ครบ',drafts.length,'ยังไม่ได้ตรวจ',names(drafts,x=>x.b.customer),'chk'],
     ['ไม่มีบิลพักค้างในเครื่องนี้',pk.length,'พักไว้ยังไม่พิมพ์',names(pk,x=>x.cust),'park'],
     ['พิมพ์บิลครบ',prn.length,'ยังไม่พิมพ์',names(prn,x=>x.b.customer),'prn'],
@@ -1383,9 +1388,9 @@ function renderDay(){const el=$('#dayOut');if(!el||!isOn('day'))return;const l=d
   const left=rows.filter(x=>x[1]).length;
   el.innerHTML=`<div class="paybig"><div class="kpi"><span>บิลวันนี้</span><b>${l.length} ใบ</b><span>รวม ${esc(money(sum(()=>true)))} บาท</span></div><div class="kpi"><span>รับเงินแล้ว</span><b>${esc(money(sum(b=>!b.unpaid)))}</b><span>ยังไม่จ่าย ${esc(money(sum(b=>b.unpaid)))} บาท</span></div></div>
    <p class="daysum ${left?'':'ok'}">${left?`เหลืออีก ${left} เรื่อง แตะเพื่อไปทำ`:'ครบทุกอย่างแล้ว ปิดร้านได้เลย 🎉'}</p>
-   <div class="mlist daylist">${rows.map(([ok,n,bad,who,k])=>n?`<button type="button" data-day="${k}"><span class="dck no" aria-hidden="true">!</span><span class="mt"><b>${k==='bk'?'ยังไม่ได้สำรองข้อมูลสัปดาห์นี้':`${n} ${k==='park'||k==='chk'?'ออเดอร์':'บิล'} ${esc(bad)}`}</b><small>${esc(who)}</small></span><span aria-hidden="true">›</span></button>`:`<div class="dayok"><span class="dck" aria-hidden="true">✓</span><span class="mt"><b>${esc(ok)}</b></span></div>`).join('')}</div>`}
+   <div class="mlist daylist">${rows.map(([ok,n,bad,who,k])=>n?`<button type="button" data-day="${k}"><span class="dck no" aria-hidden="true">!</span><span class="mt"><b>${k==='bk'?'ยังไม่ได้สำรองข้อมูลสัปดาห์นี้':`${n} ${k==='line'?'ข้อความ':k==='park'||k==='chk'?'ออเดอร์':'บิล'} ${esc(bad)}`}</b><small>${esc(who)}</small></span><span aria-hidden="true">›</span></button>`:`<div class="dayok"><span class="dck" aria-hidden="true">✓</span><span class="mt"><b>${esc(ok)}</b>${k==='line'?`<small>${esc(who)}</small>`:''}</span></div>`).join('')}</div>`}
 $('#dayOut')&&$('#dayOut').addEventListener('click',e=>{const b=e.target.closest('[data-day]');if(!b)return;const k=b.dataset.day;
-  if(k==='chk'||k==='prn'||k==='dlv'){go('ord');ordMode(k)}else if(k==='park')go('bill');else if(k==='np'){PAY.mode='un';PAY.np=true;go('pay')}else if(k==='pay')go('pay');
+  if(k==='line'){go('line');LDAY.showNeed()}else if(k==='chk'||k==='prn'||k==='dlv'){go('ord');ordMode(k)}else if(k==='park')go('bill');else if(k==='np'){PAY.mode='un';PAY.np=true;go('pay')}else if(k==='pay')go('pay');
   else{go('set');setTimeout(()=>$('#fullBox')?.scrollIntoView({block:'start',behavior:'smooth'}),150)}});
 function renderLine(){const u=lineCfg.users||{};const ids=Object.keys(u);
   const live=lineCfg.pairCode&&lineCfg.pairUntil>Date.now();

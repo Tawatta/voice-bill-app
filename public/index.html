@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="shop-v84">
+<meta name="app-version" content="shop-v85">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ลงบิลด้วยเสียง</title>
 <meta name="theme-color" content="#00a86b">
@@ -299,6 +299,12 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
 .pl .r{display:flex;justify-content:space-between;padding:8px 12px;background:var(--surf);border-radius:8px}
 .pl .r.t{font-weight:700;font-size:17px}.pl .r.sub{padding-left:28px;font-size:14px;color:var(--mute)}
 .pl .r.neg em{color:#b4233c}.pl em{font-style:normal}
+/* ไลน์วันนี้ */
+.ldays{overflow-x:auto}.ldays button{white-space:nowrap}.ldtop{display:grid;gap:4px;padding:12px 14px;border-radius:14px;margin:0 0 10px;border:1px solid var(--line);background:var(--surf)}.ldtop>b{font-size:18px}.ldtop span{font-size:14px;color:var(--mute)}.ldtop.no{background:light-dark(#fff7e0,#33270a);border-color:#f0b46a}.ldtop.ok>b{color:var(--gd)}
+.ldchips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}.ldchips button{min-height:42px;padding:4px 12px;border-radius:999px;font-size:15px}.ldchips button[aria-pressed=true]{border:2px solid var(--g);background:light-dark(#e3f6ec,#0d3a26)}
+.ld-all{width:100%;margin:0 0 10px}.ldlist{display:grid;gap:8px}.ldrow{background:var(--surf);border:1px solid var(--line);border-left:5px solid var(--line);border-radius:14px;padding:9px 12px;max-width:640px}.ldrow.need{border-left-color:#e08a00;background:light-dark(#fffaf0,#2a210c)}.ldrow.todo{border-left-color:#4b83e0}.ldrow.done{border-left-color:var(--g)}.ldrow.dlv{border-left-color:#8a63d2}.ldrow.chat{color:var(--mute)}
+.ldh{display:flex;gap:8px;align-items:baseline;font-size:14px;color:var(--mute)}.ldm{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:2px 0 4px}.ldx{white-space:pre-wrap;overflow-wrap:anywhere;font-size:17px;min-width:0}.ldm button,.ldst button,.ldwhy button{min-height:40px;padding:4px 12px}.ldm audio{max-width:100%}
+.ldst{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:15px;font-weight:600}.ldst small{font-weight:400}.ld-make.quiet{margin-left:auto;font-weight:500;color:var(--mute)}.ldwhy{margin:2px 0 8px;font-size:15px;color:light-dark(#8a4b00,#f1c27a)}.ldact{display:flex;gap:8px}.ldact button{flex:1;min-height:48px;max-width:240px}.ldfold{text-align:left;max-width:640px;min-height:42px;font-size:15px;font-weight:500;color:var(--mute);border-style:dashed}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -378,7 +384,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
   <section class="view" id="v-more">
     <div class="mprof"><div class="av" aria-hidden="true">🧾</div><div><b id="mWho">ร้านโชคชู</b><span id="mStatus"></span></div></div><div class="sharebox"><b>🔗 ลิงก์แอปสำหรับส่งให้คนอื่น</b><div class="shrow"><input class="shareUrl" readonly aria-label="ลิงก์แอป" value="https://tawatta.github.io/voice-bill-app/"><button type="button" class="pri shareCopy">คัดลอก</button><button type="button" class="shareSend">ส่ง…</button></div><p class="small">คนที่ได้ลิงก์ต้องมีชื่อผู้ใช้กับรหัสผ่านก่อน สร้างให้ได้ที่ ตั้งค่า &gt; ผู้ใช้ แล้วบอกชื่อกับรหัสให้เขา เปิดลิงก์แล้วกด "ติดตั้งแอป" (หรือ เพิ่มไปยังหน้าจอโฮม) ได้</p></div>
     <h3 class="mh">บิล</h3>
-    <div class="mlist"><button data-go="day"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v16H5z M8.5 12l2.5 2.5 4.5-5"/></svg></span><span class="mt"><b>เช็กก่อนปิดร้าน</b><small>วันนี้ยังเหลืออะไร ลืมบิลไหนไหม</small></span></button><button data-go="hist"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M12 7v5l3 2"/></svg></span><span class="mt"><b>ประวัติบิล</b><small>ค้นหา เปิดดู พิมพ์ซ้ำ ส่งออก Excel</small></span><span class="chev" aria-hidden="true">›</span></button></div>
+    <div class="mlist"><button data-go="line"><span class="mi">💬</span><span class="mt"><b>ไลน์วันนี้</b><small>ข้อความในกลุ่ม อันไหนลงบิลแล้ว อันไหนบอทไม่ได้ลง</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="day"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v16H5z M8.5 12l2.5 2.5 4.5-5"/></svg></span><span class="mt"><b>เช็กก่อนปิดร้าน</b><small>วันนี้ยังเหลืออะไร ลืมบิลไหนไหม</small></span></button><button data-go="hist"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M12 7v5l3 2"/></svg></span><span class="mt"><b>ประวัติบิล</b><small>ค้นหา เปิดดู พิมพ์ซ้ำ ส่งออก Excel</small></span><span class="chev" aria-hidden="true">›</span></button></div>
     <h3 class="mh">ร้าน</h3>
     <div class="mlist"><button data-go="buy"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 11h11.2L21 8H7 M10 20a1 1 0 1 0 0-.01 M18 20a1 1 0 1 0 0-.01"/></svg></span><span class="mt"><b>ซื้อเข้า / กำไรขาดทุน</b><small>ถ่ายรูปบิลซื้อ ของเข้าสต็อก กำไรรายเดือน</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="prod"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4z M3 7v10l9 4 9-4V7 M12 11v10"/></svg></span><span class="mt"><b>สินค้า</b><small>รายการสินค้า ชื่อเรียก นำเข้าจาก Excel</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="stk"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6v3H9z M7 5H5v16h14V5h-2 M9 11h6 M9 15h6"/></svg></span><span class="mt"><b>สต็อก</b><small>ของเหลือ ของเข้า หลายหน่วย</small></span><span class="chev" aria-hidden="true">›</span></button></div>
     <h3 class="mh">ระบบ</h3>
@@ -444,11 +450,18 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
 
   <section class="view" id="v-ord">
     <div class="flow" id="flow" role="group" aria-label="ขั้นตอนงานวันนี้"></div>
+    <button type="button" class="golink dayl" data-go="line" style="margin:0 0 12px">💬 ไลน์วันนี้ บอทเอาตั๋วมาครบไหม ›</button>
     <div class="seg" id="ordTabs"><button data-o="todo" aria-selected="true">ต้องทำ</button><button data-o="done">เสร็จวันนี้</button><button data-o="all">ทั้งหมดวันนี้</button><button data-o="uns" id="ordUnsT" hidden>ไม่แน่ใจ</button></div>
     <input id="ordQ" type="search" placeholder="🔍 ค้นหาชื่อลูกค้า" autocomplete="off" style="margin:0 0 10px">
     <div id="ordList"></div>
     <button type="button" class="golink dayl" data-go="day">✅ เช็กก่อนปิดร้าน ว่าวันนี้ลืมอะไรไหม ›</button>
     <div id="dlvMiss" class="dlvmiss" hidden></div>
+  </section>
+
+  <section class="view" id="v-line">
+    <button class="backbtn" data-go="ord">‹ ออเดอร์</button>
+    <h2 style="margin-top:0">ไลน์วันนี้</h2>
+    <div id="lineOut"></div>
   </section>
 
   <section class="view" id="v-day">

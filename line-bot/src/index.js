@@ -39,6 +39,10 @@ async function route(req, env, ctx, hold) {
       if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(req) });
       if (req.method === 'POST') return apiRead(req, env);
     }
+    if (url.pathname === '/api/line-make') { // app, หน้า ไลน์วันนี้: "ลงบิล" on a message the bot had left out
+      if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(req) });
+      if (req.method === 'POST') return lineMake(req, env);
+    }
     if (req.method !== 'POST' || url.pathname !== '/webhook') return new Response('not found', { status: 404 });
     const body = await req.text();
     if (!(await validSignature(body, req.headers.get('x-line-signature') || '', env.LINE_CHANNEL_SECRET))) {
@@ -219,6 +223,42 @@ async function memberName(env, gid, uid, room) {
   if (!uid) return '';
   try { const p = await lineApi(env, 'GET', `/v2/bot/${room ? 'room' : 'group'}/${gid}/member/${uid}`); return p.displayName || ''; } catch { return ''; }
 }
+/* ---------------- "ไลน์วันนี้": one note per group message ----------------
+   lineDay/{message id} says what happened to every message of the paired group, so the shop can see that no ticket was missed without
+   scrolling through LINE. It is written twice: 'wait' when the message arrives (if the bot dies half way, the note stays on 'wait' and the
+   app shows it as not done) and then the result. No AI, nothing sent to LINE, removed after LOG_DAYS days.
+   {at, type, text, who, st: wait|bill|dlv|skip, draft (ticket id = tk of the draft/bill), ref (bill it answers or proves), why, sus (1 = worth a look),
+    heard (voice), key (opens /img/m<message id>), ok/okBy (someone in the app said it is not a ticket)} */
+const LOG_DAYS = 5;
+const LOG_KEYS = ['at', 'type', 'gid', 'text', 'who', 'st', 'draft', 'ref', 'why', 'sus', 'heard', 'key'];
+const SAID_QTY = new RegExp('(หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ครึ่ง|คู่)\\s*(' + [...UNITS.map(u => u.replace('.', '\\.')), 'หิ้ว', 'ลูก', 'โล', 'แพค'].join('|') + ')');
+/* Why a message the bot left out could still be a ticket ('' = plain chat). Clock times, phone numbers and links don't count as numbers. */
+function susOf(t, cat) {
+  const s = String(t || '').replace(/[๐-๙]/g, d => '๐๑๒๓๔๕๖๗๘๙'.indexOf(d)).replace(/https?:\/\/\S+/g, ' ').replace(/0\d{1,2}[-\s]?\d{3}[-\s]?\d{3,4}/g, ' ')
+    .replace(/\d{1,2}[.:]\d{2}\s*(น\.?|โมง)|\d{1,2}:\d{2}|\d+\s*(โมง|ทุ่ม|นาที|ชั่วโมง|ชม\.?)/g, ' ').replace(/5{3,}/g, ' ');
+  if (/\d/.test(s)) return 'มีตัวเลข';
+  if (SAID_QTY.test(s)) return 'มีจำนวนของ';
+  const w = norm(s), pw = productWords(cat);
+  for (let i = 0; i + 3 <= w.length; i++) if (pw.has(w.slice(i, i + 3)) || pw.has(w.slice(i, i + 4)) || pw.has(w.slice(i, i + 6))) return 'มีคำคล้ายชื่อสินค้า';
+  return '';
+}
+let logPruneAt = 0;
+async function pruneLog(db) {
+  if (Date.now() - logPruneAt < 6 * 3600e3) return;
+  logPruneAt = Date.now();
+  const old = await db.query('lineDay', 'at', 'LESS_THAN', Date.now() - LOG_DAYS * 864e5, ['at']);
+  if (old.length) await db.delMany(old.map(x => 'lineDay/' + x.id));
+}
+/* Turns the outcome (L, filled in along the way) into the note's fields. Anything that never said where it went counts as left out. */
+function logResult(L, note) {
+  const o = { st: L.st || 'skip', draft: L.draft || '', ref: L.ref || '', heard: String(L.heard || '').slice(0, 1000), why: L.st === 'bill' ? '' : L.why || '', sus: 0 };
+  if (o.st === 'skip') {
+    const w = susOf(note.type === 'text' ? note.text : o.heard, L.cat);
+    o.sus = (L.sus ?? (w || (note.type !== 'text' && note.type !== 'sticker' && !o.heard))) ? 1 : 0;
+    if (!o.why) o.why = w ? 'บอทคิดว่าเป็นข้อความคุยกัน แต่' + w : note.type === 'text' ? '' : note.type === 'sticker' ? 'สติกเกอร์' : 'บอทอ่านไฟล์แบบนี้ไม่ได้';
+  }
+  return o;
+}
 async function handleGroup(ev, env, gid) {
   const db = fs(env);
   const room = !ev.source.groupId;
@@ -229,6 +269,11 @@ async function handleGroup(ev, env, gid) {
     const line = (await db.get('config/line')) || {};
     const g = { ...(line.groups || {}) }; delete g[gid];
     return db.patch('config/line', { groups: g }, ['groups']);
+  }
+  if (ev.type === 'unsend' && ev.unsend) { // taken back by the sender: keep the line, drop its words
+    const p = 'lineDay/' + ev.unsend.messageId;
+    if (await db.get(p).catch(() => null)) await db.patch(p, { unsent: Date.now(), text: '', heard: '' }, ['unsent', 'text', 'heard']);
+    return;
   }
   if (ev.type !== 'message') return;
   const msg = ev.message;
@@ -245,22 +290,44 @@ async function handleGroup(ev, env, gid) {
   }
   if (!(line.groups || {})[gid]) return; // not paired: say nothing
   const uid = ev.source.userId || '';
+  const note = { at: +ev.timestamp || Date.now(), type: String(msg.type || ''), gid, text: msg.type === 'text' ? String(msg.text || '').slice(0, 1000) : String(msg.fileName || '').slice(0, 200), st: 'wait' };
+  const path = 'lineDay/' + msg.id;
+  const [name] = await Promise.all([memberName(env, gid, uid, room), db.set(path, note).catch(e => console.log('lineDay', e))]);
+  const who = name || 'กลุ่ม';
+  const L = {};
+  let err = null;
+  try { await groupMessage(ev, env, db, gid, uid, who, L); } catch (e) { err = e; L.st = 'skip'; L.sus = 1; L.why = 'บอทอ่านไม่สำเร็จ'; }
+  const done = { ...note, who, ...logResult(L, note), key: msg.type === 'image' || msg.type === 'audio' ? await editKey(env, 'img:m' + msg.id) : '' };
+  await db.patch(path, done, LOG_KEYS).catch(e => console.log('lineDay', e));
+  await pruneLog(db).catch(e => console.log('lineDay prune', e));
+  if (err) throw err;
+}
+/* What the bot does with one message of the paired group. L (the note for ไลน์วันนี้) gets st/draft/ref/why whenever the message ends up somewhere. */
+async function groupMessage(ev, env, db, gid, uid, who, L) {
+  const msg = ev.message;
   const key = 'g' + gid.slice(-10) + '_' + (uid || 'x').slice(-12);
-  const who = (await memberName(env, gid, uid, room)) || 'กลุ่ม';
   const G = { gid, key };
+  const onTicket = (id, d) => { L.st = 'bill'; L.draft = d.tk || id; };
   if (msg.type === 'text') {
     const t = msg.text.trim();
-    const cat = await db.get('config/catalog').catch(() => null);
-    if (STATUS_Q.test(t) && !looksOrder(t)) return statusReply(env, db, ev, t, cat);
-    if (/^(ออเดอร์(วันนี้)?|ยังไม่จ่าย|ค้างจ่าย|บิลวันนี้)$/.test(t)) return boardSummary(env, db, ev, /จ่าย/.test(t) ? 'un' : 'new');
-    const base = { text: t, quoted: msg.quotedMessageId || '', msgId: msg.id, group: G };
+    const cat = L.cat = await db.get('config/catalog').catch(() => null);
+    const asks = STATUS_Q.test(t) && !looksOrder(t), board = /^(ออเดอร์(วันนี้)?|ยังไม่จ่าย|ค้างจ่าย|บิลวันนี้)$/.test(t);
+    if (asks || board) { L.sus = 0; L.why = 'คำถาม'; }
+    if (asks) return statusReply(env, db, ev, t, cat);
+    if (board) return boardSummary(env, db, ev, /จ่าย/.test(t) ? 'un' : 'new');
+    const base = { text: t, quoted: msg.quotedMessageId || '', msgId: msg.id, group: G, log: L };
     if (msg.quotedMessageId) {
       const q = (await db.get('lineSrc/' + msg.quotedMessageId).catch(() => null)) || (await db.get('lineMsg/' + msg.quotedMessageId).catch(() => null));
       if (q && q.draft) {
         // a Reply to an order (any time later): a short one-line name sets its customer ("เจ้ใมห่", "331", "8309 ซอยไก่");
         // numbers or a fix change that draft ("550 1060 1000", "รสดี 2 ลัง ไม่ใช่ 3"); "อย่าลืมนะ" / "โอเค" is just chat
         const d = await db.get('inbox/' + q.draft).catch(() => null);
-        if (!d || d.status !== 'draft') return;
+        if (!d || d.status !== 'draft') {
+          // the ticket is already a bill (or was deleted): the bot can't add to it, so the app must say so
+          L.ref = q.draft;
+          if (susOf(t, cat) || EDIT_WORDS.test(t)) { L.sus = 1; L.why = 'ตอบกลับตั๋วที่ลงบิลไปแล้วหรือถูกลบ ที่พิมพ์มายังไม่เข้าบิล'; }
+          return;
+        }
         const f = cat ? findCust(t, cat.official, cat.alias) : { name: '' };
         const one = !t.includes('\n') && t.length <= 30 && !EDIT_WORDS.test(t) && !ORDER_UNIT.test(t);
         const chat = /(นะ|ครับ|คะ|ค่ะ|จ้า|จ้ะ|โอเค|ok|ด่วน|รับทราบ|ขอบคุณ|ได้เลย|แล้ว|ยัง|ไหม|มั้ย|[?？]|ราคา|บาท)/i;
@@ -273,6 +340,7 @@ async function handleGroup(ev, env, gid) {
         if (isName) {
           await db.patch('inbox/' + q.draft, { customer: f.name || cleanCust(t), orig: addOrig(d.orig, who, t) }, ['customer', 'orig']);
           await db.set('lineSrc/' + msg.id, { draft: q.draft, at: Date.now() }).catch(() => {});
+          onTicket(q.draft, d);
           return;
         }
         if (/\d/.test(t) || EDIT_WORDS.test(t)) return order(env, db, ev, who, base);
@@ -293,6 +361,8 @@ async function handleGroup(ev, env, gid) {
         const d = await db.get('inbox/' + last.id).catch(() => null);
         if (d && d.status === 'draft' && priceOnly(t, d)) return order(env, db, ev, who, { ...base, draftId: last.id });
       }
+      if (/^5{3,}$/.test(t)) return; // laughing
+      L.sus = 1; L.why = 'คล้ายราคา แต่ไม่รู้ว่าของตั๋วไหน (จำนวนราคาไม่ตรงกับรายการ หรือตั๋วลงบิลไปแล้ว)';
       return;
     }
     // a customer name on its own right after the sender's draft ("เจ้ใมห่")
@@ -300,11 +370,13 @@ async function handleGroup(ev, env, gid) {
       const f = cat ? findCust(t, cat.official, cat.alias) : { name: '' };
       if (f.name || (CK_HON.test(custKey(t)) && custKey(t).length >= 3)) {
         const last = await db.get('lineLast/' + key).catch(() => null);
+        if (f.name) { L.sus = 1; L.why = 'เป็นชื่อลูกค้า แต่ไม่มีตั๋วที่รอชื่ออยู่'; }
         if (last && last.id && Date.now() - (+last.at || 0) < 15 * 60 * 1000) {
           const d = await db.get('inbox/' + last.id).catch(() => null);
           if (d && d.status === 'draft' && !d.customer) {
             await db.patch('inbox/' + last.id, { customer: f.name || cleanCust(t), orig: addOrig(d.orig, who, t) }, ['customer', 'orig']);
             await db.set('lineSrc/' + msg.id, { draft: last.id, at: Date.now() }).catch(() => {});
+            onTicket(last.id, d);
           }
         }
       }
@@ -312,13 +384,14 @@ async function handleGroup(ev, env, gid) {
     return; // chat
   }
   if (msg.type === 'image' || msg.type === 'audio') {
-    const inp = { kind: msg.type, msgId: msg.id, group: G };
+    const inp = { kind: msg.type, msgId: msg.id, group: G, log: L };
     try {
       inp.media = await lineContent(env, msg.id);
       return await order(env, db, ev, who, inp);
     } catch (e) {
       console.error('group media', e && e.stack || e);
       if (msg.type === 'image') return groupHold(env, db, inp, who, 'บอทอ่านรูปไม่สำเร็จ (' + String(e && e.message || e).slice(0, 60) + ')');
+      L.sus = 1; L.why = 'บอทฟังเสียงนี้ไม่สำเร็จ';
     }
   }
 }
@@ -326,8 +399,8 @@ async function handleGroup(ev, env, gid) {
 async function groupHold(env, db, input, who, why) {
   const id = 'L' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const now = Date.now();
-  const bill = { customer: '', items: [], by: who, uid: input.group.key, from: 'line', status: 'draft', at: now, first: now, group: input.group.gid, unsure: why,
-    src: (input.kind === 'image' ? '📷 รูปตั๋ว' : String(input.text || '').slice(0, 160)), orig: String(input.text || '').slice(0, 2000), origKind: input.kind || 'text', srcMsgs: [String(input.msgId || '')].filter(Boolean) };
+  const bill = { customer: input.cust || '', items: [], tk: id, by: who, uid: input.group.key, from: 'line', status: 'draft', at: now, first: input.sentAt || now, group: input.group.gid, unsure: why,
+    src: (input.kind === 'image' ? '📷 รูปตั๋ว' : input.kind === 'audio' ? '🎤 เสียงสั่งของ' : String(input.text || '').slice(0, 160)), orig: String(input.text || '').slice(0, 2000), origKind: input.kind || 'text', srcMsgs: [String(input.msgId || '')].filter(Boolean) };
   if (input.kind === 'image' && input.media) {
     bill.imgId = id; bill.imgKey = await editKey(env, 'img:' + id);
     const small = input.media.body.byteLength < 700000;
@@ -336,7 +409,8 @@ async function groupHold(env, db, input, who, why) {
   }
   await db.set('inbox/' + id, bill);
   for (const m of bill.srcMsgs) await db.set('lineSrc/' + m, { draft: id, at: now }).catch(() => {});
-  await db.set('lineLast/' + input.group.key, { id, at: now }).catch(() => {});
+  if (!input.force) await db.set('lineLast/' + input.group.key, { id, at: now }).catch(() => {});
+  if (input.log) { input.log.st = 'bill'; input.log.draft = id; }
   return null;
 }
 /* First line of a group photo's transcription: "ชนิด: ตั๋ว|บิลพิมพ์|ใบส่งของ|อื่นๆ". */
@@ -350,7 +424,7 @@ function imageKind(text) {
     return { kind: 'printed', doc: get('เลขที่บิล').replace(/[^\d]/g, ''), customer: get('ลูกค้า'), by: get('คนส่ง'), total: +get('ยอด').replace(/[^\d.]/g, '') || 0 };
   }
   if (/ตั๋ว/.test(k)) return { kind: rest ? 'order' : 'other', text: rest };
-  return { kind: 'other' };
+  return { kind: 'other', slip: /ใบส่งของ/.test(k) };
 }
 /* A photo of a printed bill after delivery: find the bill by its number (or customer + total) and mark it delivered. */
 async function markDelivered(env, db, k, input, who) {
@@ -367,6 +441,8 @@ async function markDelivered(env, db, k, input, who) {
   const small = input.media && input.media.body.byteLength < 700000;
   if (input.media) { await db.set('srcImg/' + id, { msgId: String(input.msgId || ''), type: input.media.type, b64: small ? b64(input.media.body) : '', bytes: small ? b64len(input.media.body) : 0, at: Date.now() }).catch(() => {}); pruneImgs(db).catch(() => {}); }
   const imgKey = await editKey(env, 'img:' + id);
+  const L = input.log || {};
+  L.st = 'dlv'; L.ref = b ? b.id : ''; if (!b) L.why = 'ยังหาบิลในแอปที่ตรงกันไม่เจอ';
   if (!b) {
     // no bill in the app matches (e.g. printed from the old program, or the number was misread): keep it so the app can show it
     console.log('delivered: no bill', JSON.stringify(k));
@@ -439,9 +515,12 @@ function maiLines(text) {
 async function order(env, db, ev, who, input) {
   // in the work group the bot never talks: drafts go to the app's ออเดอร์ list
   const G = input.group || null;
+  const L = input.log || {}; // the note for ไลน์วันนี้
+  const left = (why, sus = 1) => { L.st = 'skip'; L.why = why; L.sus = sus; return null; };
   const uid = G ? G.key : ev.source.userId;
   const say = msgs => G ? null : reply(env, ev.replyToken, msgs);
   const [cat, line] = await Promise.all([db.get('config/catalog'), db.get('config/line')]);
+  L.cat = cat;
   const products = parseCatalog(cat && cat.list);
   const customers = (cat && cat.customers) || [];
   const byId = new Map(products.map(p => [p.id, p]));
@@ -452,17 +531,18 @@ async function order(env, db, ev, who, input) {
     input.vocab = products.map(p => [p.name, ...p.aliases].join(' / ')).join('\n');
     input.people = customers.slice(0, 300).join(', ');
     heard = text = (await transcribe(env, input)).trim();
-    if (G && input.kind === 'image') {
+    if (G && input.kind === 'image' && !input.force) {
       // group photos: only order slips become drafts; a photo of a printed bill marks it delivered; anything else is ignored
       const k = imageKind(text);
       if (k.kind === 'printed') return markDelivered(env, db, k, input, who);
-      if (k.kind === 'other') return null;
+      if (k.kind === 'other') return left(k.slip ? 'บอทดูแล้วคิดว่าเป็นใบส่งของจากบริษัทอื่น' : 'บอทดูแล้วคิดว่าไม่ใช่รูปตั๋ว');
       if (k.kind === 'unknown') input.unsure = 'ไม่แน่ใจว่ารูปนี้เป็นตั๋ว';
       heard = text = k.text;
     }
-    if (G && input.kind === 'audio' && !looksOrder(text)) return null; // a voice note that is just talk
+    if (input.kind === 'audio') L.heard = text;
+    if (G && input.kind === 'audio' && !input.force && !looksOrder(text)) return left(text ? 'บอทฟังแล้วคิดว่าไม่ใช่การสั่งของ' : 'บอทฟังเสียงนี้ไม่ออก', text ? null : 1); // a voice note that is just talk
     if (input.kind === 'image') { const w = warehouseOnly(text); heard = text = w.text; input.skipped = w.skipped; }
-    if (!text && G && input.kind === 'image') return groupHold(env, db, input, who, 'อ่านตัวหนังสือในรูปไม่ออก');
+    if (!text && G && (input.kind === 'image' || input.force)) return groupHold(env, db, input, who, 'อ่านตัวหนังสือในรูปไม่ออก');
     if (!text) return say([{ type: 'text', text: input.kind === 'image' ? 'อ่านตัวหนังสือในรูปไม่ออก ลองถ่ายใหม่ให้ชัด ตรง ไม่เอียง หรือพิมพ์/พูดมาแทนได้' : 'ฟังเสียงไม่ออก ลองพูดใหม่ใกล้ๆ ไมค์ หรือพิมพ์มาแทนได้' }]);
   }
   text = bagSizes(maiLines(text), products);
@@ -526,7 +606,7 @@ async function order(env, db, ev, who, input) {
   if (hab) { const have = new Set(list.map(p => p.id)); hab.list.forEach(h => { if (!have.has(h.p.id)) list.push(h.p); }); }
   // prices only ("550 1060 1000") answering a ticket: put them on its lines in order, no AI
   const pf = quotedDraft && input.kind === undefined ? priceOnly(text, draft) : null;
-  const r = pf ? { mode: 'edit', customer: draft.customer || '', items: [] } : await gemini(env, { text, kind: input.kind, ocr: input.ocr, habits: hab, replied: quotedDraft, group: !!G }, list, customers, draft);
+  const r = pf ? { mode: 'edit', customer: draft.customer || '', items: [] } : await gemini(env, { text, kind: input.kind, ocr: input.ocr, habits: hab, replied: quotedDraft, group: !!G && !input.force }, list, customers, draft);
   // a Reply to a ticket (or the same items re-sent with prices) is always a change of that ticket
   const isEdit = !!draft && (r.mode === 'edit' || (quotedDraft && !!G));
   const items0 = (r.items || []).filter(x => x && (x.id || x.said)).map(x => {
@@ -551,11 +631,12 @@ async function order(env, db, ev, who, input) {
   await fillPrices(db, items, hab, draft).catch(e => console.log('prices', e));
   const short = s => (s.length > 200 ? s.slice(0, 200) + '…' : s);
   // the AI says it is just talk and the words don't look like the shop's items: stay quiet, no draft
-  if (G && !isEdit && !joinTo && r.chat && input.kind !== 'image' && (input.maybe || (!items.some(i => i.pid) && !ORDER_UNIT.test(text)))) return null;
-  if (G && !isEdit && input.maybe && !items.some(i => i.pid) && input.kind !== 'image') return null;
+  if (G && !isEdit && !joinTo && !input.force && r.chat && input.kind !== 'image' && (input.maybe || (!items.some(i => i.pid) && !ORDER_UNIT.test(text)))) return left('บอทอ่านแล้วคิดว่าเป็นข้อความคุยกัน');
+  if (G && !isEdit && input.maybe && !items.some(i => i.pid) && input.kind !== 'image') return left('ไม่เจอชื่อสินค้าที่รู้จักในข้อความนี้');
   if (joinTo && items.length) items = [...(joinTo.items || []), ...items];
   if (!items.length) {
-    if (G && !isEdit && !input.maybe && (input.kind === 'image' || looksOrder(text))) return groupHold(env, db, { ...input, text: input.kind === 'image' ? '' : text }, who, 'อ่านรายการไม่ออก');
+    if (G && !isEdit && !input.maybe && (input.force || input.kind === 'image' || looksOrder(text))) return groupHold(env, db, { ...input, text: input.kind === 'image' ? '' : text }, who, 'อ่านรายการไม่ออก');
+    if (G) return left('บอทอ่านรายการไม่ออก' + (isEdit ? ' ตั๋วเดิมยังไม่ถูกแก้' : ''));
     return say([{ type: 'text', text: 'อ่านรายการไม่ออก' + (heard ? `\nอ่าน/ได้ยินว่า: ${short(heard)}` : '') + '\nลองพิมพ์หรือพูดใหม่ เช่น เจ๊หนิง อายิ500 2 ลัง' }]);
   }
   const msgs = [];
@@ -572,10 +653,12 @@ async function order(env, db, ev, who, input) {
   if (guess && !(isEdit && draft && guess === draft.customer) && !mentioned(guess, text)) guess = '';
   const said = cleanCust((isEdit && String(r.rename || '').trim()) || guess || (isEdit ? draft.customer || '' : ''));
   // the shop's name for this customer ("เจ๊ฝน" -> "เจ้ฝนลูกชิ้น") when exactly one fits
-  const customer = (said && findCust(said, cat && cat.official, cat && cat.alias).name) || said || (joinTo && joinTo.customer) || '';
-  const bill = { customer, items, by: G && isEdit && draft && draft.by ? draft.by : who, uid, from: 'line', status: 'draft', heard: input.kind === 'audio' ? short(heard) : '', at: Date.now(),
+  const customer = (said && findCust(said, cat && cat.official, cat && cat.alias).name) || said || (joinTo && joinTo.customer) || input.cust || '';
+  // ticket id: stays the same when the draft is replaced by an edited one, and goes onto the bill
+  const tk = isEdit && draft ? draft.tk || draftId : joinTo ? joinTo.tk || joinId : id;
+  const bill = { customer, items, tk, by: G && isEdit && draft && draft.by ? draft.by : who, uid, from: 'line', status: 'draft', heard: input.kind === 'audio' ? short(heard) : '', at: Date.now(),
     src: isEdit && draft && draft.src ? draft.src : (input.kind === 'image' ? '📷 ' : input.kind === 'audio' ? '🎤 ' : '') + short(String(input.kind === 'audio' ? heard : text || '')).slice(0, 160),
-    first: isEdit && draft ? (draft.first || draft.at || Date.now()) : Date.now(), urgent: !!(isEdit && draft && draft.urgent),
+    first: isEdit && draft ? (draft.first || draft.at || Date.now()) : input.sentAt || Date.now(), urgent: !!(isEdit && draft && draft.urgent),
     // the original order, shown on top of the editor so nobody has to remember it
     // exactly what was sent, never rewritten: the photo itself (imgId) or the text as typed, plus every Reply / fix after it
     orig: isEdit && draft && input.kind !== 'image' ? addOrig(draft.orig, who, input.kind === 'audio' ? '🎤 ' + heard : rawText) : input.kind === 'image' ? '' : String(input.kind === 'audio' ? heard : rawText).slice(0, 2000),
@@ -612,7 +695,8 @@ async function order(env, db, ev, who, input) {
     if (input.maybe && !bill.unsure) bill.unsure = 'อาจเป็นข้อความคุยกัน ไม่ใช่ออเดอร์';
   }
   await db.set('inbox/' + id, bill);
-  await db.set('lineLast/' + uid, { id, at: Date.now() }).catch(() => {});
+  if (!input.force) await db.set('lineLast/' + uid, { id, at: Date.now() }).catch(() => {});
+  L.st = 'bill'; L.draft = tk;
   // keep the voice (LINE m4a is small) to pair with the confirmed bill later
   if (input.kind === 'audio' && input.media && input.media.body.byteLength < 700000) {
     await db.set('voiceClips/' + bill.clip, { audio: b64(input.media.body), mime: input.media.type, heard, final: '', bill: id, bytes: b64len(input.media.body), at: Date.now(), from: 'line' }).catch(e => console.log('clip', e));
@@ -1096,7 +1180,7 @@ async function confirmDraft(env, db, id, b, who) {
   const items = (b.items || []).map(i => ({ name: i.name, qty: i.qty, unit: i.unit, each: i.each || '', price: i.price === undefined ? '' : i.price, pid: i.pid || null, ...(i.raw && i.raw !== i.name ? { raw: String(i.raw).slice(0, 80) } : {}) }));
   const bill = { doc: String(n), customer: b.customer || '', date: now, created: now, items, total: items.reduce((a, i) => a + (+i.price || 0), 0), by: who, from: 'line', key: rnd(16), unpaid: true, got: b.first || b.at || now, urgent: !!b.urgent };
   // keep the original order (photo / typed text / replies) with the bill, so it can still be checked after the draft is gone
-  for (const k of ['imgId', 'imgKey', 'orig', 'origKind', 'src', 'parts', 'group', 'readN', 'skipped']) if (b[k] !== undefined && b[k] !== null && b[k] !== '') bill[k] = b[k];
+  for (const k of ['imgId', 'imgKey', 'orig', 'origKind', 'src', 'parts', 'group', 'readN', 'skipped', 'tk']) if (b[k] !== undefined && b[k] !== null && b[k] !== '') bill[k] = b[k];
   if (b.by && b.by !== who) bill.sender = b.by;
   await db.set('bills/' + id, bill);
   await rememberPrices(db, bill).catch(e => console.log('remember', e));
@@ -1223,6 +1307,10 @@ async function editSave(req, env, id, key) {
 /* The photo an order came from: kept in Firestore (small ones) or fetched again from LINE by message id. */
 async function srcImage(env, id, key) {
   if (!key || key !== await editKey(env, 'img:' + id)) return new Response('not found', { status: 404 });
+  if (/^m\d+$/.test(id)) { // a group message shown in ไลน์วันนี้: straight from LINE, nothing stored
+    try { const m = await lineContent(env, id.slice(1)); return new Response(m.body, { headers: { 'content-type': m.type, 'cache-control': 'private, max-age=86400', 'access-control-allow-origin': '*' } }); }
+    catch { return new Response('ไฟล์หมดอายุใน LINE แล้ว', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } }); }
+  }
   const d = await fs(env).get('srcImg/' + id);
   if (!d) return new Response('ไม่พบรูป', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
   let body, type = d.type || 'image/jpeg';
@@ -1594,19 +1682,62 @@ function cors(req) {
   const o = req.headers.get('origin') || '';
   return { 'access-control-allow-origin': APP_ORIGINS.includes(o) ? o : APP_ORIGINS[0], 'access-control-allow-methods': 'POST, OPTIONS', 'access-control-allow-headers': 'content-type, authorization', 'access-control-max-age': '86400', vary: 'origin' };
 }
+// who is calling: a signed-in app user who is a member of the shop (null), else [message, http status]
+async function notMember(req, env, db) {
+  const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  if (!token) return ['no login', 401];
+  const lr = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${env.FIREBASE_API_KEY}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ idToken: token }) });
+  const lj = await lr.json().catch(() => ({}));
+  const uid = lr.ok && lj.users && lj.users[0] && lj.users[0].localId;
+  if (!uid) return ['login expired', 401];
+  return (await db.get('members/' + uid)) ? null : ['not a member', 403];
+}
+/* "ลงบิล" on a message the bot had left out: read it now as an order (this is the only place ไลน์วันนี้ uses the AI).
+   Always ends as a draft in ออเดอร์, even when nothing could be read, so the person can type it in beside the original. */
+async function lineMake(req, env) {
+  const h = cors(req);
+  const out = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...h, 'content-type': 'application/json' } });
+  try {
+    const db = fs(env);
+    const no = await notMember(req, env, db);
+    if (no) return out({ error: no[0] }, no[1]);
+    const { id } = await req.json().catch(() => ({}));
+    if (!/^\d+$/.test(String(id || ''))) return out({ error: 'ไม่พบข้อความ' }, 400);
+    const path = 'lineDay/' + id, e = await db.get(path);
+    if (!e || e.unsent) return out({ error: 'ไม่พบข้อความนี้แล้ว' }, 404);
+    if (!['text', 'image', 'audio'].includes(e.type)) return out({ error: 'บอทอ่านไฟล์แบบนี้ไม่ได้ เปิดดูในไลน์แล้วพิมพ์เอง' }, 400);
+    // pressed on two devices, or twice: one bill only
+    if (+e.mk && Date.now() - e.mk < 60e3) return out({ error: 'กำลังลงให้อยู่ รอสักครู่' }, 409);
+    if (e.st === 'bill' && e.draft && ((await db.query('inbox', 'tk', 'EQUAL', e.draft)).length || (await db.query('bills', 'tk', 'EQUAL', e.draft)).length)) return out({ ok: true, draft: e.draft });
+    await db.patch(path, { mk: Date.now() }, ['mk']);
+    const L = {};
+    const input = { force: true, msgId: String(id), sentAt: +e.at || Date.now(), group: { gid: e.gid || '', key: 'x' + id }, log: L };
+    if (e.type === 'text') input.text = String(e.text || '');
+    else {
+      input.kind = e.type;
+      try { input.media = await lineContent(env, id); }
+      catch { await db.patch(path, { mk: 0 }, ['mk']); return out({ error: 'ไฟล์นี้หมดอายุใน LINE แล้ว ให้พิมพ์บิลเอง' }, 410); }
+    }
+    // an answer to a ticket that is already a bill: same customer
+    if (e.ref) { const b = await db.get('bills/' + e.ref).catch(() => null); if (b) input.cust = b.customer || ''; }
+    const who = e.who || 'LINE';
+    try { await order({ ...env, deadline: Date.now() + 25000 }, db, { source: {} }, who, input); }
+    catch (err) { console.error('line-make', err && err.stack || err); }
+    if (L.st !== 'bill') await groupHold(env, db, input, who, 'บอทอ่านไม่สำเร็จ พิมพ์รายการเองจากต้นฉบับ');
+    await db.patch(path, { st: 'bill', draft: L.draft, sus: 0, why: '', mk: 0, ok: 0, byHand: 1 }, ['st', 'draft', 'sus', 'why', 'mk', 'ok', 'byHand']);
+    return out({ ok: true, draft: L.draft });
+  } catch (e) {
+    console.log('line-make', e && e.stack || e);
+    return out({ error: String(e && e.message || e).slice(0, 200) }, 500);
+  }
+}
 async function apiRead(req, env) {
   const h = cors(req);
   const out = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...h, 'content-type': 'application/json' } });
   try {
-    const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
-    if (!token) return out({ error: 'no login' }, 401);
-    // who is calling: a signed-in app user who is a member of the shop
-    const lr = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${env.FIREBASE_API_KEY}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ idToken: token }) });
-    const lj = await lr.json().catch(() => ({}));
-    const uid = lr.ok && lj.users && lj.users[0] && lj.users[0].localId;
-    if (!uid) return out({ error: 'login expired' }, 401);
     const db = fs(env);
-    if (!(await db.get('members/' + uid))) return out({ error: 'not a member' }, 403);
+    const no = await notMember(req, env, db);
+    if (no) return out({ error: no[0] }, no[1]);
     const b = await req.json();
     const env2 = { ...env, deadline: Date.now() + 25000 };
     if (b.image && String(b.image).length > 8000000) return out({ error: 'รูปใหญ่เกินไป' }, 413);
@@ -1854,7 +1985,7 @@ async function transcribe(env, input) {
     } catch (e) { console.log('typhoon failed, using Gemini', String(e && e.message || e)); }
   }
   const f = await geminiUpload(env, input.media);
-  const groupHead = input.group && input.kind === 'image' ? `รูปนี้ส่งมาในกลุ่ม LINE ของร้าน บรรทัดแรกสุดต้องตอบชนิดของรูปก่อนเสมอ อย่างใดอย่างหนึ่ง:
+  const groupHead = input.group && !input.force && input.kind === 'image' ? `รูปนี้ส่งมาในกลุ่ม LINE ของร้าน บรรทัดแรกสุดต้องตอบชนิดของรูปก่อนเสมอ อย่างใดอย่างหนึ่ง:
 "ชนิด: ตั๋ว" = รายการสินค้าที่ลูกค้าสั่ง (ใบสั่งลายมือ กระดาษจด ภาพแชทสั่งของ หรือรูปที่มีชื่อสินค้ากับจำนวน)
 "ชนิด: บิลพิมพ์" = บิลเงินสดที่ร้านโชคชูพิมพ์ออกมาแล้ว (กระดาษใบเสร็จยาว มีหัวร้านโชคชู Doc No ชื่อลูกค้า Grand total) มักมีลายมือปากกาเขียนเพิ่ม
 "ชนิด: ใบส่งของ" = บิลหรือใบส่งของจากบริษัทอื่นที่มาส่งของให้ร้าน
