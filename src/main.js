@@ -215,7 +215,7 @@ function lineUnitOpts(it){const p=it.pid&&products.find(x=>x.id===it.pid);const 
   return list.map(u=>`<option${u===it.unit?' selected':''}>${esc(u)}</option>`).join('')+'<option value="__other">อื่นๆ (พิมพ์เอง)…</option>'}
 function unitList(){if($('#uAll'))return;const d=document.createElement('datalist');d.id='uAll';d.innerHTML=UNITS.map(u=>`<option value="${esc(u)}">`).join('');document.body.appendChild(d)}
 function refreshDatalist(){let d=$('#plist');if(!d){d=document.createElement('datalist');d.id='plist';document.body.appendChild(d)}d.innerHTML=products.map(p=>`<option value="${esc(p.name)}">`).join('')}
-function renderItems(){unitList();
+function renderItems(){unitList();try{renderParked()}catch{}
   const box=$('#items');
   if(!items.length){box.innerHTML='<div class="empty">ยังไม่มีรายการ กดไมค์แล้วพูด หรือพิมพ์ แล้วกด "ลงบิล"</div>';renderPaper();quick();return}
   box.innerHTML=items.map((it,i)=>{
@@ -371,7 +371,7 @@ async function readViaBot(text,audio){
   const j=await res.json().catch(()=>({}));if(!res.ok)throw new Error(j.error||('bot '+res.status));
   return {customer:j.customer,heard:j.heard,items:(j.items||[]).map(i=>({id:i.pid||'',said:i.pid?i.raw||i.name:i.name,qty:i.qty,unit:i.unit,price:i.price,each:i.each}))}}
 let quickRead=false;
-async function parseNow(audio){quickRead=false;
+async function parseNow(audio,fromMic){quickRead=false;
   const text=$('#txt').value.trim();if(!text&&!audio){toast('ยังไม่มีข้อความ');return}
   const btn=$('#go');btn.disabled=true;btn.textContent='AI กำลังอ่าน…';$('#mic').disabled=true;
   const fresh=freshIfPrinted();let got=null,cust='';
@@ -386,13 +386,18 @@ async function parseNow(audio){quickRead=false;
     catch(e){console.error(e);toast('AI อ่านไม่สำเร็จ ('+String(e&&e.message||e).slice(0,80)+') ใช้วิธีอ่านแบบเดิมแทน',6000);got=null}}
   if(!got){const t=$('#txt').value.trim();const lp=t?localParse(t):[];if(lp.customer)cust=lp.customer;ctxCust=cust||$('#cust').value.trim();got=lp.map(x=>toItem(x))}
   // a different customer's order while an unprinted bill is open: set that bill aside (พักบิล) instead of mixing the two
-  let parkedFor='';if(!fresh&&cust&&items.length&&$('#cust').value.trim()&&!sameCust(cust,$('#cust').value.trim())){parkedFor=$('#cust').value.trim();parkCurrent()}
+  // Only a TYPED/pasted order naming another KNOWN customer on a bill typed here starts a new bill. Speech, and lines added to a bill
+  // opened from LINE / history, always join the bill on screen: the AI sometimes takes a number said ("6064") for a customer.
+  let parkedFor='',ignoredCust='';const curC=$('#cust').value.trim();
+  if(!fresh&&cust&&items.length&&curC&&!sameCust(cust,curC)){
+    const known=knownCustTest()(cust);
+    if(!audio&&!fromInbox&&!editingBill&&known&&!fromMic){parkedFor=curC;parkCurrent()}else{ignoredCust=cust;ctxCust=curC}}
   const priced=autoPrices(got,ctxCust||null);ctxCust='';
   btn.disabled=false;btn.textContent='ลงบิล';$('#mic').disabled=false;
   if(cust&&!$('#cust').value.trim()){$('#cust').value=cust;$('#cust').dispatchEvent(new Event('change'))}
   if(!got.length){toast('อ่านไม่ออก ลองพูดใหม่: ชื่อลูกค้า ชื่อสินค้า จำนวน หน่วย');return}
   const firstNew=got[0]&&got[0].id;items.push(...got);$('#txt').value='';txtSug();renderItems();showItems();if(firstNew&&matchMedia('(pointer:fine)').matches)kbFocus(firstNew);
-  const bad=got.filter(i=>!i.pid).length;toast((fresh?'เริ่มบิลใหม่ให้แล้ว · ':'')+(parkedFor?`⏸️ พักบิลของ ${parkedFor} ไว้ด้านบนแล้ว · `:'')+(quickRead?'⚡ ':'')+`ลงแล้ว ${got.length} รายการ`+(cust?` ลูกค้า ${cust}`:'')+(bad?` (ไม่รู้จัก ${bad} รายการ ช่วยเลือกให้หน่อย)`:'')+(priced?` ใส่ราคาเดิมให้ ${priced} รายการ`:'')+' ตรวจก่อนพิมพ์นะ',4500)}
+  const bad=got.filter(i=>!i.pid).length;toast((fresh?'เริ่มบิลใหม่ให้แล้ว · ':'')+(parkedFor?`⏸️ พักบิลของ ${parkedFor} ไว้ด้านบนแล้ว · `:'')+(ignoredCust?`(ได้ยินชื่อ "${ignoredCust}" แต่ใส่ต่อในบิลนี้ ถ้าเป็นบิลใหม่ให้กด ⏸️ พักบิล ก่อน) · `:'')+(quickRead?'⚡ ':'')+`ลงแล้ว ${got.length} รายการ`+(cust&&!ignoredCust?` ลูกค้า ${cust}`:'')+(bad?` (ไม่รู้จัก ${bad} รายการ ช่วยเลือกให้หน่อย)`:'')+(priced?` ใส่ราคาเดิมให้ ${priced} รายการ`:'')+' ตรวจก่อนพิมพ์นะ',4500)}
 $('#go').onclick=()=>parseNow(null);
 /* The original order (photo or text) stays on top of the bill while checking it, so nobody has to remember it. */
 /* The original order (photo or text) stays pinned on top while scrolling the bill lines, so nobody has to scroll back up to read it.
@@ -548,7 +553,7 @@ let txtUndo=null; // the last name put in by a suggestion: Shift+Tab / Ctrl+Z pu
 ['#cust','#docno'].forEach(s=>$(s).addEventListener('input',renderPaper));
 $('#parkBtn')&&($('#parkBtn').onclick=()=>{if(!items.length||justPrinted){toast('ยังไม่มีบิลที่ต้องพัก');return}const c=$('#cust').value.trim()||'ไม่มีชื่อ';parkCurrent();renderItems();toast('⏸️ พักบิลของ '+c+' ไว้ด้านบนแล้ว ลงบิลต่อไปได้เลย',3500);if(matchMedia('(pointer:fine)').matches)$('#txt').focus()});
 $('#newBill').onclick=()=>{if(items.length&&!editingBill&&!$('#newBill').dataset.sure){$('#newBill').dataset.sure=1;$('#newBill').textContent='กดอีกครั้งเพื่อล้าง';setTimeout(()=>{delete $('#newBill').dataset.sure;$('#newBill').textContent='บิลใหม่'},3000);return}
-  delete $('#newBill').dataset.sure;$('#newBill').textContent='บิลใหม่';justPrinted=false;$('#paid').checked=false;items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;renderItems()};
+  delete $('#newBill').dataset.sure;$('#newBill').textContent='บิลใหม่';clearBill();renderItems()};
 $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(receiptText(current()));toast('คัดลอกแล้ว วางในไลน์ได้เลย')}catch{toast('คัดลอกไม่ได้ในเครื่องนี้')}};
 if($('#dockPrint'))$('#dockPrint').onclick=()=>$('#print').click();
 for(const id of ['#dockNext','#nextOrd'])if($(id))$(id).onclick=openNext;
@@ -569,8 +574,16 @@ function unpark(id){const a=parkedList();const x=a.find(y=>y.id===id);if(!x)retu
   $('#cust').dispatchEvent(new Event('change'));renderItems();showItems();toast('เปิดบิลที่พักไว้ของ '+(x.cust||'ไม่มีชื่อ')+' แล้ว',3000);
   if(matchMedia('(pointer:fine)').matches&&items[0])kbFocus(items[0].id)}
 function renderParked(){const box=$('#parkBox');if(!box)return;const a=parkedList();box.hidden=!a.length;
-  box.innerHTML=a.length?'<span class="lbl">⏸️ บิลที่พักไว้ (ยังไม่พิมพ์) กดเพื่อกลับไปทำต่อ</span>'+a.map(x=>{const tot=x.items.reduce((t,i)=>t+(+i.price||0),0);return `<button type="button" data-park="${esc(x.id)}"><b>${esc(x.cust||'ไม่มีชื่อ')}</b> · ${x.items.length} รายการ${tot?' · '+esc(money(tot)):''}</button>`}).join(''):''}
-$('#parkBox')&&$('#parkBox').addEventListener('click',e=>{const b=e.target.closest('[data-park]');if(b)unpark(b.dataset.park)});
+  box.innerHTML=a.length?'<span class="lbl">⏸️ บิลที่พักไว้ (ยังไม่พิมพ์) กดเพื่อกลับไปทำต่อ</span>'+a.map(x=>{const tot=x.items.reduce((t,i)=>t+(+i.price||0),0);return `<span class="pk"><button type="button" data-park="${esc(x.id)}"><b>${esc(x.cust||'ไม่มีชื่อ')}</b> · ${x.items.length} รายการ${tot?' · '+esc(money(tot)):''}</button>${items.length&&!justPrinted?`<button type="button" class="pk-merge" data-merge="${esc(x.id)}" title="เอารายการที่อยู่บนจอตอนนี้ ไปรวมในบิลนี้">＋ รวมรายการบนจอเข้าบิลนี้</button>`:''}</span>`}).join(''):''}
+$('#parkBox')&&$('#parkBox').addEventListener('click',e=>{const m=e.target.closest('[data-merge]');if(m){mergeInto(m.dataset.merge);return}const b=e.target.closest('[data-park]');if(b)unpark(b.dataset.park)});
+/* The lines on screen belong to a parked bill (e.g. a new bill was started by mistake): put them back into it, under its customer. */
+function mergeInto(id){const a=parkedList();const x=a.find(y=>y.id===id);if(!x||!items.length)return;const moved=items.map(i=>({...i}));const n=moved.length;
+  if(fromInbox&&store.deleteInbox&&fromInbox!==x.fromInbox){/* keep the LINE draft: it stays in ออเดอร์ */}
+  parkedSave(a.filter(y=>y.id!==id));clearBill();
+  items=[...x.items,...moved];$('#cust').value=x.cust||'';$('#paid').checked=!!x.paid;
+  if(x.edit){const b=bills.find(y=>y.id===x.edit);if(b){editingBill=b;$('#docno').value=x.doc||b.doc||''}}
+  if(x.fromInbox){fromInbox=x.fromInbox;fromInboxDraft=x.draft||null;if(x.draft)setSource(inboxSource(x.draft))}
+  $('#cust').dispatchEvent(new Event('change'));renderItems();showItems();toast(`รวม ${n} รายการเข้าบิลของ ${x.cust||'ไม่มีชื่อ'} แล้ว`,3500)}
 function sameCust(a,b){const ka=custKey(a),kb=custKey(b);if(!ka||!kb)return true;if(ka===kb||(ka.length>=3&&kb.startsWith(ka))||(kb.length>=3&&ka.startsWith(kb)))return true;
   const fa=findCust(a,officialCust(),custAlias).name,fb=findCust(b,officialCust(),custAlias).name;return !!fa&&fa===(fb||b)}
 function freshIfPrinted(){if(!justPrinted)return false;$('#custHint')&&($('#custHint').innerHTML='');setSource(null);justPrinted=false;$('#paid').checked=false;items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;return true}
@@ -681,7 +694,7 @@ $('#mic').onclick=()=>{
   rec.onerror=e=>{failed=e.error;if(e.error==='audio-capture')toast('ไม่พบไมค์ในเครื่องนี้ ต่อไมค์หรือหูฟังที่มีไมค์ก่อน แล้วลองใหม่',6000);else if(e.error==='not-allowed'||e.error==='service-not-allowed')toast('ไม่ได้รับอนุญาตใช้ไมค์ ไปเปิดสิทธิ์ไมค์ในตั้งค่าเบราว์เซอร์',4200);else if(e.error!=='no-speech'&&e.error!=='aborted'&&!srAI)toast('ไมค์มีปัญหา: '+e.error)};
   rec.onend=()=>{setMic(false);rec=null;setHint();
     if(!srAI)return;
-    if(srGot&&$('#txt').value.trim()){parseNow(null);return}
+    if(srGot&&$('#txt').value.trim()){parseNow(null,true);return}
     // live speech-to-text gave nothing: fall back to recording the voice for the AI
     if(failed&&!['not-allowed','no-speech','aborted','audio-capture','service-not-allowed'].includes(failed)&&navigator.mediaDevices){toast('ใช้วิธีอัดเสียงแทน กดไมค์แล้วพูดอีกครั้ง',3500);useRecorder=true}
     else if(!srStopAsked&&failed==='no-speech')toast('ไม่ได้ยินเสียง ลองกดไมค์แล้วพูดอีกครั้ง',3000)};
