@@ -119,6 +119,10 @@ function localStore() {
     },
     async raiseCounter() {},
     async bumpSync() {},
+    onInbox(cb) { (subs.inbox = subs.inbox || []).push(cb); cb(LS.get('inbox', [])); },
+    async deleteInbox(id) { const a = LS.get('inbox', []).filter(x => x.id !== id); LS.set('inbox', a); (subs.inbox || []).forEach(f => f(a)); },
+    async getInbox(id) { return LS.get('inbox', []).find(x => x.id === id) || null; },
+    onLine(cb) { cb({}); },
     async nextDocNo(suggest) { const s = all('settings') || {}; const n = Math.max(+s.nextDoc || 1, +suggest || 0); LS.set('settings', { ...s, nextDoc: n + 1 }); return n; },
   };
 }
@@ -270,6 +274,7 @@ function firebaseStore() {
     saveLastPrices(m) { return setDoc(doc(db, 'config', 'lastPrices'), m, { merge: true }); },
     // Unique bill numbers across all devices; falls back to the suggestion when offline.
     async nextDocNo(suggest) {
+      if (!navigator.onLine) return suggest; // no point waiting 6 seconds
       const ref = doc(db, 'config', 'counter');
       try {
         return await Promise.race([
