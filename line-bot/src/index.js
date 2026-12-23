@@ -466,6 +466,7 @@ async function order(env, db, ev, who, input) {
     if (!text) return say([{ type: 'text', text: input.kind === 'image' ? 'อ่านตัวหนังสือในรูปไม่ออก ลองถ่ายใหม่ให้ชัด ตรง ไม่เอียง หรือพิมพ์/พูดมาแทนได้' : 'ฟังเสียงไม่ออก ลองพูดใหม่ใกล้ๆ ไมค์ หรือพิมพ์มาแทนได้' }]);
   }
   text = bagSizes(maiLines(text), products);
+  const readN = input.kind === 'image' ? slipLines(text) : 0;
   // A typed or spoken message right after a draft may be a correction of that draft ("อายิ500ไม่ใช่1000").
   let draft = null, draftId = null;
   // Replying (quote) to a draft's message always edits that draft, even when other orders came in after it.
@@ -580,6 +581,7 @@ async function order(env, db, ev, who, input) {
     orig: isEdit && draft && input.kind !== 'image' ? addOrig(draft.orig, who, input.kind === 'audio' ? '🎤 ' + heard : rawText) : input.kind === 'image' ? '' : String(input.kind === 'audio' ? heard : rawText).slice(0, 2000),
     origKind: isEdit && draft && draft.origKind && input.kind !== 'image' ? draft.origKind : (input.kind || 'text') };
   if (input.skipped && input.skipped.length) bill.skipped = input.skipped.slice(0, 40); // shown in the app: lines left off as front-shop (no ก)
+  if (readN) bill.readN = readN; else if (isEdit && draft && draft.readN && items.length >= draft.items.length) bill.readN = draft.readN;
   if (isEdit && draft && draft.imgId) { bill.imgId = draft.imgId; bill.imgKey = draft.imgKey; }
   if (joinTo) {
     // one bill from several messages: keep the first message's time, photo and text, add this message below it
@@ -1094,7 +1096,7 @@ async function confirmDraft(env, db, id, b, who) {
   const items = (b.items || []).map(i => ({ name: i.name, qty: i.qty, unit: i.unit, each: i.each || '', price: i.price === undefined ? '' : i.price, pid: i.pid || null, ...(i.raw && i.raw !== i.name ? { raw: String(i.raw).slice(0, 80) } : {}) }));
   const bill = { doc: String(n), customer: b.customer || '', date: now, created: now, items, total: items.reduce((a, i) => a + (+i.price || 0), 0), by: who, from: 'line', key: rnd(16), unpaid: true, got: b.first || b.at || now, urgent: !!b.urgent };
   // keep the original order (photo / typed text / replies) with the bill, so it can still be checked after the draft is gone
-  for (const k of ['imgId', 'imgKey', 'orig', 'origKind', 'src', 'parts', 'group']) if (b[k] !== undefined && b[k] !== null && b[k] !== '') bill[k] = b[k];
+  for (const k of ['imgId', 'imgKey', 'orig', 'origKind', 'src', 'parts', 'group', 'readN', 'skipped']) if (b[k] !== undefined && b[k] !== null && b[k] !== '') bill[k] = b[k];
   if (b.by && b.by !== who) bill.sender = b.by;
   await db.set('bills/' + id, bill);
   await rememberPrices(db, bill).catch(e => console.log('remember', e));
@@ -1641,10 +1643,11 @@ async function readOnly(env, db, input) {
     input.vocab = products.map(p => [p.name, ...p.aliases].join(' / ')).join('\n');
     input.people = customers.slice(0, 300).join(', ');
     heard = text = (await transcribe(env, input)).trim();
-    if (input.kind === 'image') heard = text = warehouseOnly(text).text;
+    if (input.kind === 'image') { const w = warehouseOnly(text); heard = text = w.text; input.skipped = w.skipped; }
     if (!text) return { customer: '', items: [], heard: '' };
   }
   text = maiLines(text);
+  const readN = input.kind === 'image' ? slipLines(text) : 0;
   const list = products.length <= 1200 ? products : shortlist(products, text);
   const hab = await habits(db, text, customers, null, byId).catch(() => null);
   if (hab) { const have = new Set(list.map(p => p.id)); hab.list.forEach(h => { if (!have.has(h.p.id)) list.push(h.p); }); }
@@ -1660,7 +1663,7 @@ async function readOnly(env, db, input) {
   if (customer && !mentioned(customer, text)) customer = '';
   customer = cleanCust(customer);
   if (customer && cat) customer = findCust(customer, cat.official, cat.alias).name || customer;
-  return { customer, items, heard };
+  return { customer, items, heard, readN, skipped: (input.skipped || []).slice(0, 40) };
 }
 
 /* ---------------- product list ---------------- */
@@ -1807,6 +1810,8 @@ async function typhoonOCR(env, media) {
 
 /* Handwritten slips: lines marked with a ก are warehouse items; unmarked (or only ✓) lines are front-shop items and stay off the bill.
    Only when at least one line has the ก mark; otherwise every line is kept. */
+/* How many item lines the slip has, as written: the app compares it with the bill, so a line that was read but not entered is noticed. */
+function slipLines(text) { return String(text || '').split('\n').filter(l => /\|/.test(l) && /\d/.test(l) && !/^\s*ลูกค้า\s*:/.test(l)).length; }
 function warehouseOnly(text) {
   const ls = String(text || '').split('\n');
   const mark = l => (l.match(/^\s*\[(ก|✓|✔)\]\s*/) || [])[1] || '';

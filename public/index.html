@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="shop-v83">
+<meta name="app-version" content="shop-v84">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ลงบิลด้วยเสียง</title>
 <meta name="theme-color" content="#00a86b">
@@ -38,6 +38,15 @@ nav button[aria-current=page]{background:#fff;color:#00563a;border-color:#fff}
 #status{font-size:13px;opacity:.9;width:100%}
 main.wrap{padding-top:20px;padding-bottom:60px}
 .justbar[hidden]{display:none}.justbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#e8f7ef;border:1px solid #9fd8b9;border-radius:12px;padding:8px 10px;margin:0 0 10px}.justbar span{flex:1;min-width:180px}.justbar button{min-height:38px;padding:4px 12px}.justbar .jb-x{min-width:38px;padding:0}
+.srccnt{font-size:13px;font-weight:700;border-radius:999px;padding:1px 9px;margin-left:8px;background:#e3f5ec;color:#0b7a55;white-space:nowrap}.srccnt.low{background:#fde2e2;color:#a8281b}.srccnt[hidden]{display:none}
+.updbar{position:sticky;top:var(--pinTop,0px);z-index:7;background:#e6f0ff;border-color:#9dbdf0;color:#173b7a}.updbar button.pri{color:#fff}
+.flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:0 0 12px}.flow button{display:grid;justify-items:center;gap:0;padding:8px 2px;min-height:62px;border-radius:14px;line-height:1.25}.flow small{font-size:13px;color:var(--mute);font-weight:600}.flow b{font-size:21px;color:light-dark(#9a5b00,#f1c27a)}.flow .ok b{color:var(--gd)}.flow button[aria-pressed=true]{border:2px solid var(--g);background:light-dark(#e3f6ec,#0d3a26)}
+.st.snd{background:#efe6ff;color:#5b34a3}.st.pkd{background:#fff7e6;color:#8a5a00}
+.orow .o-sent{min-height:40px;padding:4px 12px;white-space:nowrap}.dlvpick{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 10px 12px;background:light-dark(#f4f8ff,#0f1d30);border-bottom:1px solid var(--line)}.dlvpick span{font-weight:600}.dlvpick button{min-height:42px;padding:4px 14px}.dlvpick input{flex:1 1 130px;max-width:220px}
+.sentall{width:100%;margin:0 0 8px}
+.dayl{display:block;width:100%;text-align:left;margin-top:14px;font-weight:700;color:var(--gd)}
+.daysum{font-weight:700;font-size:18px;margin:14px 2px 8px;color:light-dark(#9a5b00,#f1c27a)}.daysum.ok{color:var(--gd)}.daylist .dck{width:32px;height:32px;flex:0 0 32px;border-radius:50%;display:grid;place-items:center;font-weight:800;background:light-dark(#e3f6ec,#0d3a26);color:var(--gd)}.daylist .dck.no{background:#ffe2c2;color:#9a4b00}.dayok{display:flex;align-items:center;gap:14px;padding:10px 14px;border-bottom:1px solid var(--line)}.dayok b{font-weight:600;color:var(--mute)}
+.printask .pa-i{display:flex;justify-content:space-between;gap:10px;align-items:center;width:100%;min-height:42px;padding:6px 10px;text-align:left;font-weight:500;background:transparent;color:inherit;border-color:rgba(128,128,128,.45)}.printask .pa-i i{font-style:normal;font-size:13px;opacity:.8;white-space:nowrap}
 .parkbox .pk{display:inline-flex;gap:4px;flex-wrap:wrap}.parkbox .pk-merge{font-size:13px;min-height:40px;border-style:dashed}
 .srcskip{margin-top:6px;padding:6px 8px;border-radius:8px;background:#fff3cd;color:#7a4b00;font-size:14px}
 .parkbox{background:#fff7e6;border:1px solid #f3d08a;border-radius:12px;padding:8px 10px}.parkbox button{background:#fff;border-color:#e8b95a}
@@ -58,6 +67,7 @@ label.chk{display:flex;align-items:center;gap:8px;font-size:16px;color:var(--ink
 .orow{display:flex;align-items:center;gap:10px;padding:12px 8px;border-bottom:1px solid var(--line);background:var(--surf);cursor:pointer}.orow:hover{background:var(--bg)}.orow .who{flex:1;min-width:0}.orow .who b{font-size:17px}.orow .who span{display:block;font-size:13px;color:var(--mute)}.orow .pit{color:var(--ink)!important;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.orow .qn{flex:0 0 auto;min-width:28px;height:28px;border-radius:999px;background:var(--bg);border:1px solid var(--line);font-weight:700;display:flex;align-items:center;justify-content:center;font-size:14px}.orow .who span.st{display:inline-block}.orow .who b.tm{display:inline;font-size:14px;color:var(--ink)}.orow .o-del{flex:0 0 auto;min-height:36px;padding:2px 10px;font-size:13px;color:#b03030;background:transparent;border:1px solid #f0c4c4;border-radius:10px}.orow .o-del.sure{background:#e5484d;color:#fff;border-color:#e5484d}.orow em{font-style:normal;font-weight:700;white-space:nowrap}.linkb{min-height:28px;padding:0 8px;font-size:12px;margin-left:6px;border-radius:8px}
 .uedit{margin:8px 0 4px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--bg);display:grid;gap:6px}.uedit .small{margin:0 0 4px}
 .uerow{display:flex;flex-wrap:wrap;align-items:center;gap:6px}.uerow select{width:auto;min-width:90px}.uerow input{width:96px}.uerow span{font-size:14px}.uerow .ue-del{min-width:36px;min-height:36px;padding:0}.sharebox{background:var(--surf);border:1px solid var(--line);border-radius:14px;padding:12px;margin:10px 0 14px}.sharebox .shrow{display:flex;gap:6px;margin:8px 0 4px}.sharebox .shareUrl{flex:1;min-width:0;font-size:15px}.sharebox .small{margin:4px 0 0}.orow .o-exp{flex:0 0 auto;min-height:36px;min-width:40px;padding:2px 8px;font-size:16px;border-radius:10px}
+@media(max-width:600px){.orow{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:6px 10px}.orow .who{grid-column:2/-1}.orow em{grid-column:1/3;align-self:center;padding-left:2px}.orow .o-exp{grid-column:3}.orow .o-del{grid-column:4}.orow:has(.o-sent){grid-template-columns:auto minmax(0,1fr) auto auto auto}.orow:has(.o-sent) .o-sent{grid-column:4}.orow:has(.o-sent) .o-del{grid-column:5}}
 .oexp{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;padding:10px 10px 14px;background:light-dark(#fffbea,#2a2410);border-bottom:1px solid var(--line)}
 .oexp h4{margin:0 0 6px;font-size:14px;color:light-dark(#7a5b00,#f1d27a)}
 .oexp .oorig img{display:block;max-width:100%;max-height:60vh;margin:0 auto;border-radius:8px;cursor:zoom-in;background:#fff}
@@ -121,7 +131,7 @@ h2{font-size:22px;margin:22px 0 10px;line-height:1.2}
 .rc .kv{display:flex;gap:14px}.rc .kv span:first-child{min-width:7.2em}.rc .q{display:inline-block;min-width:1.6em}
 .rc .li{gap:6px;align-items:flex-start}.rc .li .q{flex:0 0 auto;min-width:1.9em}.rc .li .nm{flex:1;min-width:0}.rc .li .ul{white-space:nowrap}.rc .li .pr{flex:0 0 auto;white-space:nowrap}
 .side h2{margin-top:0}
-.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;font-size:15px;max-width:92vw;z-index:9;display:none}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);width:max-content;background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;font-size:15px;max-width:92vw;z-index:9;display:none}
 table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:14px;color:var(--mute)}
 .scroll{overflow-x:auto}
 .pform{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,2fr) auto;gap:8px;align-items:end}
@@ -320,6 +330,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
     <div class="bills inbox" id="inbox" hidden></div>
     <div class="chips parkbox" id="parkBox" hidden></div>
     <div class="justbar" id="justBar" hidden></div>
+    <div class="justbar updbar" id="updBar" role="status" hidden></div>
     <div class="grid">
       <div>
         <div class="row2">
@@ -346,7 +357,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><h2 id="itemsHead">รายการในบิล</h2><label class="chk ok"><input type="checkbox" id="paid"> รับเงินแล้ว</label></div>
         <p class="small kbhint" id="itemsKb">⌨️ ตรวจ: Enter หรือ ↓ = รายการถัดไป · ↑ หรือ Shift+Enter = ย้อนกลับ · Space หรือ F2 = เข้าไปแก้ &nbsp;|&nbsp; แก้: Enter = ช่องถัดไป (สินค้า › จำนวน › หน่วย › ราคา › รายการถัดไป) · Shift+Enter = ย้อนกลับช่องก่อนหน้า · Esc = ออกมาที่กล่อง</p>
         <div class="acts" id="lastBox" style="display:none;margin:0 0 10px"><button id="useLast">ใช้ราคาครั้งก่อนของลูกค้านี้</button></div>
-        <details class="srcbox" id="srcBox" open hidden><summary><span id="srcHead">📷 ต้นฉบับ</span><span class="srcbtns"><span id="srcTools" hidden><button type="button" id="srcFull" title="ดูเต็มจอ ซูมได้">🔍 ขยาย</button><button type="button" id="srcRotB" title="หมุนรูป">↻</button><button type="button" id="srcSz" title="ขนาดกล่องรูป">กลาง</button></span><span id="srcTog">ซ่อน ▴</span><button type="button" id="srcX" aria-label="ปิดต้นฉบับ">✕</button></span></summary><div id="srcBody"></div></details>
+        <details class="srcbox" id="srcBox" open hidden><summary><span id="srcHead">📷 ต้นฉบับ</span><span id="srcCnt" class="srccnt" hidden></span><span class="srcbtns"><span id="srcTools" hidden><button type="button" id="srcFull" title="ดูเต็มจอ ซูมได้">🔍 ขยาย</button><button type="button" id="srcRotB" title="หมุนรูป">↻</button><button type="button" id="srcSz" title="ขนาดกล่องรูป">กลาง</button></span><span id="srcTog">ซ่อน ▴</span><button type="button" id="srcX" aria-label="ปิดต้นฉบับ">✕</button></span></summary><div id="srcBody"></div></details>
         <div class="items" id="items"></div>
       </div>
       <div class="side">
@@ -367,7 +378,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
   <section class="view" id="v-more">
     <div class="mprof"><div class="av" aria-hidden="true">🧾</div><div><b id="mWho">ร้านโชคชู</b><span id="mStatus"></span></div></div><div class="sharebox"><b>🔗 ลิงก์แอปสำหรับส่งให้คนอื่น</b><div class="shrow"><input class="shareUrl" readonly aria-label="ลิงก์แอป" value="https://tawatta.github.io/voice-bill-app/"><button type="button" class="pri shareCopy">คัดลอก</button><button type="button" class="shareSend">ส่ง…</button></div><p class="small">คนที่ได้ลิงก์ต้องมีชื่อผู้ใช้กับรหัสผ่านก่อน สร้างให้ได้ที่ ตั้งค่า &gt; ผู้ใช้ แล้วบอกชื่อกับรหัสให้เขา เปิดลิงก์แล้วกด "ติดตั้งแอป" (หรือ เพิ่มไปยังหน้าจอโฮม) ได้</p></div>
     <h3 class="mh">บิล</h3>
-    <div class="mlist"><button data-go="hist"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M12 7v5l3 2"/></svg></span><span class="mt"><b>ประวัติบิล</b><small>ค้นหา เปิดดู พิมพ์ซ้ำ ส่งออก Excel</small></span><span class="chev" aria-hidden="true">›</span></button></div>
+    <div class="mlist"><button data-go="day"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v16H5z M8.5 12l2.5 2.5 4.5-5"/></svg></span><span class="mt"><b>เช็กก่อนปิดร้าน</b><small>วันนี้ยังเหลืออะไร ลืมบิลไหนไหม</small></span></button><button data-go="hist"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M12 7v5l3 2"/></svg></span><span class="mt"><b>ประวัติบิล</b><small>ค้นหา เปิดดู พิมพ์ซ้ำ ส่งออก Excel</small></span><span class="chev" aria-hidden="true">›</span></button></div>
     <h3 class="mh">ร้าน</h3>
     <div class="mlist"><button data-go="buy"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 11h11.2L21 8H7 M10 20a1 1 0 1 0 0-.01 M18 20a1 1 0 1 0 0-.01"/></svg></span><span class="mt"><b>ซื้อเข้า / กำไรขาดทุน</b><small>ถ่ายรูปบิลซื้อ ของเข้าสต็อก กำไรรายเดือน</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="prod"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4z M3 7v10l9 4 9-4V7 M12 11v10"/></svg></span><span class="mt"><b>สินค้า</b><small>รายการสินค้า ชื่อเรียก นำเข้าจาก Excel</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="stk"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6v3H9z M7 5H5v16h14V5h-2 M9 11h6 M9 15h6"/></svg></span><span class="mt"><b>สต็อก</b><small>ของเหลือ ของเข้า หลายหน่วย</small></span><span class="chev" aria-hidden="true">›</span></button></div>
     <h3 class="mh">ระบบ</h3>
@@ -432,10 +443,18 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
   </section>
 
   <section class="view" id="v-ord">
+    <div class="flow" id="flow" role="group" aria-label="ขั้นตอนงานวันนี้"></div>
     <div class="seg" id="ordTabs"><button data-o="todo" aria-selected="true">ต้องทำ</button><button data-o="done">เสร็จวันนี้</button><button data-o="all">ทั้งหมดวันนี้</button><button data-o="uns" id="ordUnsT" hidden>ไม่แน่ใจ</button></div>
     <input id="ordQ" type="search" placeholder="🔍 ค้นหาชื่อลูกค้า" autocomplete="off" style="margin:0 0 10px">
     <div id="ordList"></div>
+    <button type="button" class="golink dayl" data-go="day">✅ เช็กก่อนปิดร้าน ว่าวันนี้ลืมอะไรไหม ›</button>
     <div id="dlvMiss" class="dlvmiss" hidden></div>
+  </section>
+
+  <section class="view" id="v-day">
+    <button class="backbtn" data-go="more">‹ เมนู</button>
+    <h2 style="margin-top:0">เช็กก่อนปิดร้าน</h2>
+    <div id="dayOut"></div>
   </section>
 
   <section class="view" id="v-pay">

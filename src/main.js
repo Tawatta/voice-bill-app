@@ -1,9 +1,8 @@
 import { store, cloud } from './store.js';
 import { initAI, aiReady, readOrder, startRecording } from './ai.js';
 import { initBackup } from './backup.js';
+import { UNITS, UNIT_WORDS, norm, grams, score, headOf, custKey, findCust, unitOf, prep, cleanName, parseLine, streamParse, r2, hkey } from './text.js';
 
-const UNITS=['ลัง','แพ็ค','โหล','กระสอบ','ห่อ','มัด','ถุง','ขวด','แกลลอน','ปี๊บ','กล่อง','ซอง','แผง','ถัง','กก.','โล','ลูก','หิ้ว','พับ','กระป๋อง','กระปุก','ม้วน','แผ่น','ถาด','ใบ','หลอด','ก้อน','ชุด','พวง','ชิ้น'];
-const UNIT_ALIAS={'แพค':'แพ็ค','แพ็ก':'แพ็ค','แพก':'แพ็ค','แพ๊ค':'แพ็ค','pack':'แพ็ค','แกลอน':'แกลลอน','แกลลอน':'แกลลอน','กิโลฯ':'โล','ปิ๊บ':'ปี๊บ','ปี๊ป':'ปี๊บ','กิโล':'กก.','กิโลกรัม':'กก.','กก':'กก.','ลูก':'ลูก','กะสอบ':'กระสอบ','กสอบ':'กระสอบ'};
 const DEF_SET={title:'บิลเงินสด',shop:'ชื่อร้าน',lines:'',staff:'Admin',foot:'',nextDoc:1};
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -11,12 +10,18 @@ const uid=()=>Math.random().toString(36).slice(2,10)+Date.now().toString(36);
 let rec=null;
 let products=[],settings={...DEF_SET},bills=[],prices={},lastP={},hist=null;
 let items=[],editingBill=null,justPrinted=false;
+/* Lists on pages that are not open are not drawn, only marked: they are drawn when the page is opened (see show). */
+const isOn=v=>$('#v-'+v).classList.contains('on');
+const stale={};
+/* Run fn once after the current burst of changes instead of on every keystroke. */
+const later=(fn,ms)=>{let t=0;return()=>{clearTimeout(t);t=setTimeout(fn,ms)}};
 
 function toast(m,ms=2600){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',ms)}
 function status(m){$('#status').textContent=m}
 
 /* ---------- storage ---------- */
 const fail=m=>e=>{console.error(e);toast(m)};
+const thSort=new Intl.Collator('th').compare;
 async function saveProduct(p){
   const i=products.findIndex(x=>x.id===p.id);if(i<0)products.push(p);else products[i]=p;
   sortProducts();renderProducts();refreshDatalist();
@@ -32,24 +37,9 @@ function saveVoiceClip(b){const v=lastVoice;if(!v||!store.saveClip||Date.now()-v
   if(v.wav.length>900000)return; // Firestore keeps up to ~1 MB per record: skip very long recordings
   const said=(b.customer?b.customer+' ':'')+(b.items||[]).map(i=>`${i.name} ${i.qty} ${i.unit}${i.price?' '+i.price:''}`).join(' ');
   store.saveClip(b.id+'_v',{audio:v.wav,mime:'audio/wav',heard:v.heard||'',final:said,bill:b.id,at:Date.now(),from:'app'}).catch(e=>console.warn('clip',e))}
-function sortProducts(){products.sort((a,b)=>a.name.localeCompare(b.name,'th'))}
+function sortProducts(){products.sort((a,b)=>thSort(a.name,b.name))}
 
 /* ---------- text matching ---------- */
-function norm(s){return String(s||'').toLowerCase().replace(/[๐-๙]/g,d=>'๐๑๒๓๔๕๖๗๘๙'.indexOf(d)).replace(/กรัม|กรัมม์/g,'g').replace(/มิลลิลิตร|มล\.?|ml/g,'ml').replace(/ลิตร/g,'l').replace(/(?<=[\d/]\s*)(?:กิโลกรัม|กิโล|กก\.?)/g,'kg').replace(/[\s\-_.,()\[\]\/'"]+/g,'')}
-// keyNorm = the old norm, frozen: price docs are keyed by its hash (app + LINE bot), so it must never change
-function keyNorm(s){return String(s||'').toLowerCase().replace(/[๐-๙]/g,d=>'๐๑๒๓๔๕๖๗๘๙'.indexOf(d)).replace(/กรัม|กรัมม์/g,'g').replace(/มิลลิลิตร|มล\.?|ml/g,'ml').replace(/ลิตร/g,'l').replace(/กิโลกรัม|กิโล|กก\.?/g,'kg').replace(/[\s\-_.,()\[\]\/'"]+/g,'')}
-function grams(s){const a=[];for(let i=0;i<s.length-1;i++)a.push(s.slice(i,i+2));return a.length?a:[s]}
-function dice(a,b){if(!a||!b)return 0;if(a===b)return 1;const A=grams(a),B=grams(b);const m=new Map();B.forEach(g=>m.set(g,(m.get(g)||0)+1));let n=0;A.forEach(g=>{const c=m.get(g);if(c){n++;m.set(g,c-1)}});return 2*n/(A.length+B.length)}
-const noTone=s=>s.replace(/[็่้๊๋]/g,''); // "แม๊กกี้" typed for "แม็กกี้": counts too, a hair below an exact spelling
-function score1(nq,nc){let s=dice(nq,nc);if(nq===nc)s=1;else if(nc.includes(nq)||nq.includes(nc))s=Math.max(s,.72+.2*Math.min(nq.length,nc.length)/Math.max(nq.length,nc.length)+(nc.startsWith(nq)?.06:0));return s}
-function score(q,p){
-  const nq=norm(q);if(!nq)return 0;const tq=noTone(nq);let best=0;
-  for(const c of [p.name,...(p.aliases||[])]){const nc=norm(c);if(!nc)continue;
-    let s=score1(nq,nc);if(s<1){const tc=noTone(nc);if(tq!==nq||tc!==nc)s=Math.max(s,score1(tq,tc)-.03)}
-    best=Math.max(best,s)}
-  return best}
-/* Closest products for a line, best first: what was read and what is in the box both count, and a shared head word ("รสดีไก่") ranks the whole family. */
-function headOf(s){return norm(s).replace(/[0-9].*$/,'')}
 function rankFor(qs,max=8){
   qs=qs.filter(q=>norm(q));if(!qs.length)return [];
   const heads=qs.map(headOf).filter(h=>h.length>=3);
@@ -65,26 +55,6 @@ function setProduct(it,p){const was=it.pid;delete it.uFree;it.pid=p.id;it.name=p
   const learn=it.raw&&norm(it.raw)!==norm(p.name)&&!(p.aliases||[]).some(a=>norm(a)===norm(it.raw))&&was!==p.id;
   const pu=(p.units||[]).map(u=>u&&u.u).filter(Boolean);if(!it.unit||it.auto||(pu.length&&!pu.includes(it.unit)&&it.unit!==p.unit))it.unit=usualUnit(p);if(it.auto){it.price='';it.each='';delete it.auto}autoPrice(it);return learn?saveProduct({...p,aliases:[...(p.aliases||[]),it.raw]}).then(()=>toast(`จำแล้ว: "${it.raw}" = ${p.name}`)):null}
 /* What the shop sells often, and what this customer buys, wins between look-alike names (data from the old program + new bills). */
-/* One customer, many names: "เจ๊ฝน" = "เจ้ฝนลูกชิ้น", "331" = "ร้าน331". Tone marks and spaces don't count, เจ๊/เจ้/เจ are the same.
-   Returns {name, list}: name set when exactly one known customer fits (or a taught nickname), list = the candidates. */
-const CK_HON = /^(เจ|เฮีย|ปา|พี|นา|ลุง|อา|ยาย|ตา|ราน|คุณ|นอง|ครู)/;
-function custKey(s) { return String(s || '').toLowerCase().replace(/[\s.\-_,()'"]/g, '').replace(/[่-๋็์]/g, ''); }
-function findCust(q, official, alias) {
-  const k = custKey(q); if (k.length < 2) return { name: '', list: [] };
-  if (alias && alias[k]) return { name: alias[k], list: [alias[k]], taught: true };
-  const offs = (official || []).filter(Boolean).map(o => [o, custKey(o)]);
-  const ex = offs.find(x => x[1] === k); if (ex) return { name: ex[0], list: [ex[0]] };
-  const hq = (k.match(CK_HON) || [''])[0], kb = k.slice(hq.length);
-  const dig = (k.match(/\d{2,}/) || [''])[0], onlyDig = dig && !kb.replace(/\d/g, '');
-  const list = offs.filter(([, ko]) => {
-    const ho = (ko.match(CK_HON) || [''])[0], kob = ko.slice(ho.length);
-    if (ko.startsWith(k) && k.length >= 3) return true;
-    if (kb.length >= 2 && kob.startsWith(kb) && (!hq || hq === ho)) return true;
-    if (onlyDig && ko.includes(dig)) return true;
-    return kob.length >= 4 && k.startsWith(ko);
-  }).map(x => x[0]).filter((n, i, a) => a.indexOf(n) === i);
-  return { name: list.length === 1 ? list[0] : '', list: list.slice(0, 8) };
-}
 let custAlias={};
 function officialCust(){return [...new Set(Object.values(prices).filter(p=>p&&p.customer&&+p.bills>0).map(p=>p.customer))]}
 /* After a customer name is typed or read: use the name the shop already knows (with a way back), or offer the choices. */
@@ -103,44 +73,6 @@ function match(q){let best=null,bs=0,ba=-1,a2=-1;const top=custTop();for(const p
   // two products almost equally close ("น้ำปลา"): keep the best guess but show the choices on the line
   if(best&&bs<1&&ba-a2<.03)bs=Math.min(bs,.7);return best?{p:best,s:bs}:null}
 
-/* Thai number words just before a unit or after "ราคา" */
-const NW='(?:หนึ่ง|นึง|เอ็ด|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|ศูนย์|สิบ|ยี่|ร้อย|พัน|ครึ่ง)';
-function wordsToNum(w){const v={'ศูนย์':0,'หนึ่ง':1,'นึง':1,'เอ็ด':1,'สอง':2,'ยี่':2,'สาม':3,'สี่':4,'ห้า':5,'หก':6,'เจ็ด':7,'แปด':8,'เก้า':9};
-  let total=0,cur=0;const toks=w.match(new RegExp(NW,'g'))||[];
-  for(const t of toks){if(t in v)cur=v[t];else if(t==='สิบ'){total+=(cur||1)*10;cur=0}else if(t==='ร้อย'){total+=(cur||1)*100;cur=0}else if(t==='พัน'){total+=(cur||1)*1000;cur=0}else if(t==='ครึ่ง'){total+=.5}}
-  return total+cur}
-const UNIT_WORDS=[...UNITS.map(u=>u.replace('.','\\.?')),...Object.keys(UNIT_ALIAS)].sort((a,b)=>b.length-a.length).join('|');
-function unitOf(u){u=u.replace(/\s/g,'');if(UNIT_ALIAS[u])return UNIT_ALIAS[u];if(u==='กก')return 'กก.';return UNITS.find(x=>x===u||x.replace('.','')===u)||u}
-function prep(t){
-  t=t.replace(/[๐-๙]/g,d=>'๐๑๒๓๔๕๖๗๘๙'.indexOf(d));
-  t=t.replace(new RegExp('('+NW+'+)\\s*(?=(?:'+UNIT_WORDS+'))','g'),m=>wordsToNum(m)+' ');
-  t=t.replace(new RegExp('(ราคา|ละ)\\s*('+NW+'+)','g'),(m,a,b)=>a+' '+wordsToNum(b));
-  return t}
-const FILL=/^(?:แล้วก็|และ|กับ|เอา|ก็|อีก|แล้ว|ต่อไป|ต่อ|ครับ|ค่ะ|คะ|นะ|,|\s)+|(?:แล้วก็|และ|กับ|ครับ|ค่ะ|นะ|,|\s)+$/g;
-function cleanName(s){let p;do{p=s;s=s.replace(FILL,'').trim()}while(s!==p);return s}
-/* One typed line = one item: "มาม่า 5 ลัง @160", "ไข่ 10 แผง แผงละ 110", "โค้ก 1 ลัง 380" (bare number after the unit = price per unit),
-   "ทิพรส 2 ลัง ราคา 450" / "... 450 บาท" (line total), "น้ำตาล 1 ลูก 50*24" / "พริกน้ำส้มบด 2กะสอบ185*8" (price of ONE unit = 50x24, 185x8). Returns null when the line doesn't fit. */
-const NUM='(\\d[\\d,]*(?:\\.\\d+)?)';
-function parseLine(seg){
-  const m=seg.match(new RegExp('^(.*?)(\\d+(?:\\.\\d+)?)\\s*('+UNIT_WORDS+')(?!(?!ละ)[ก-๙])(.*)$'));if(!m)return noUnitLine(seg);
-  const name=cleanName(m[1]);if(!name)return null;
-  const qty=+m[2],unit=unitOf(m[3]);let rest=m[4].trim(),price='',each='';const n=x=>+String(x).replace(/,/g,'');
-  if(new RegExp('\\d\\s*(?:'+UNIT_WORDS+')(?![ก-๙])').test(rest))return null; // two items on one line
-  let k;
-  if((k=rest.match(new RegExp('^(?:ราคา\\s*)?'+NUM+'\\s*[*xX×]\\s*'+NUM+'\\s*(?:บาท)?$'))))each=Math.round(n(k[1])*n(k[2])*100)/100; // "2กะสอบ185*8" = 185x8 for ONE กระสอบ
-  else if((k=rest.match(new RegExp('^(?:@|(?:'+UNIT_WORDS+')?\\s*ละ)\\s*'+NUM+'\\s*(?:บาท)?$'))))each=n(k[1]);
-  else if((k=rest.match(new RegExp('^ราคา\\s*'+NUM+'\\s*(?:บาท)?$')))||(k=rest.match(new RegExp('^'+NUM+'\\s*บาท$'))))price=n(k[1]);
-  else if((k=rest.match(new RegExp('^'+NUM+'$'))))each=n(k[1]);
-  else if(rest&&!/\d/.test(rest))return {raw:cleanName(name+' '+rest),qty,unit,price:''};
-  else if(rest)return null;
-  if(each!==''&&price==='')price=Math.round(each*qty*100)/100;
-  return {raw:name,qty,unit,price,each}}
-/* No unit written: "อายิ1000g 1 2280" = 1 @2,280 (the unit is guessed from the price later); "รสดี 3" = 3; a lone big number
-   ("อายิโล 2280") is a price for 1, since nobody orders 2,280 of anything here. */
-function noUnitLine(seg){const n=x=>+String(x).replace(/,/g,'');let k;
-  if((k=seg.match(/^(.*?[ก-๙a-z][^\s]*)\s+(\d+(?:\.\d+)?)\s+@?\s*(\d[\d,]*(?:\.\d+)?)\s*(?:บาท|บ\.?)?$/i))){const name=cleanName(k[1]);if(!name)return null;const q=n(k[2]),e=n(k[3]);return {raw:name,qty:q,unit:'',price:Math.round(q*e*100)/100,each:e}}
-  if((k=seg.match(/^(.*?[ก-๙a-z][^\s]*)\s+(\d+(?:\.\d+)?)$/i))){const name=cleanName(k[1]);if(!name)return null;const v=n(k[2]);return v>=100?{raw:name,qty:1,unit:'',price:v,each:v}:{raw:name,qty:v,unit:'',price:''}}
-  return null}
 /* Last line of a typed order with no amount and no close product = the customer ("เจ๊หมวย", "8309 ซอยไก่"). */
 function custLine(seg){seg=cleanName(seg);let m;if((m=seg.match(/^ลูกค้า\s*[:：]?\s*(.+)$/)))return m[1].trim();
   if(!seg||new RegExp('\\d\\s*(?:'+UNIT_WORDS+')').test(seg)||/\s\d+(?:\.\d+)?$/.test(seg))return '';
@@ -161,24 +93,7 @@ function localParse(text){
   if(!customer&&out.length>1){const l=out[out.length-1];if(l.qty===1&&!l.unit&&l.price===''&&!/\d/.test(l.raw)&&isKnown(l.raw)){const mt=match(l.raw);if(!(mt&&mt.s>=.75)){customer=l.raw;out.pop()}}}
   out.customer=customer;return out}
 function knownCustTest(){const kc=new Set(knownCustomers().map(norm));return l=>{const c=cleanName(l);const n=norm(c);return n.length>=2&&!new RegExp('\\d\\s*(?:'+UNIT_WORDS+')').test(c)&&(kc.has(n)||!!findCust(c,officialCust(),custAlias).name)}}
-function streamParse(text){
-  const t=prep(text);const out=[];
-  const re=new RegExp('(\\d+(?:\\.\\d+)?)\\s*('+UNIT_WORDS+')(?:\\s*(?:ราคา|ละ)\\s*(\\d[\\d,]*(?:\\.\\d+)?)\\s*(?:บาท)?|\\s+(\\d[\\d,]*(?:\\.\\d+)?)\\s*บาท|\\s+@?(\\d[\\d,]*(?:\\.\\d+)?)(?=\\s|$)(?!\\s*(?:'+UNIT_WORDS+')))?','g');
-  let last=0,m;
-  while((m=re.exec(t))){
-    const name=cleanName(t.slice(last,m.index));last=re.lastIndex;
-    if(!name){continue}
-    const pr=(m[3]||m[4]||'').replace(/,/g,'');const ea=+(m[5]||'').replace(/,/g,'');
-    if(m[5]&&ea<20){last=m.index+m[0].length-m[5].length;re.lastIndex=last} // a small bare number is the next item's start, not a price
-    out.push(m[5]&&ea>=20?{raw:name,qty:+m[1],unit:unitOf(m[2]),price:r2(ea*+m[1]),each:ea}:{raw:name,qty:+m[1],unit:unitOf(m[2]),price:pr?+pr:''});
-  }
-  const rest=t.slice(last);
-  for(let seg of rest.split(/\n|,/)){seg=cleanName(seg);if(!seg)continue;
-    const mm=seg.match(/^(.*?)\s+(\d+(?:\.\d+)?)$/);
-    out.push(mm?{raw:cleanName(mm[1]),qty:+mm[2],unit:'',price:''}:{raw:seg,qty:1,unit:'',price:''})}
-  return out}
 /* Unit price and line total stay in step: a unit price set means total = unit price x qty. */
-const r2=n=>Math.round(n*100)/100;
 function eachOf(i){if(+i.each>0)return +i.each;const q=+i.qty||0;return q>0&&i.price!==''&&+i.price>0?r2(+i.price/q):''}
 function toItem(x,pid){
   const p=pid?products.find(q=>q.id===pid):null;const mt=p?{p,s:1}:match(x.raw);
@@ -214,10 +129,22 @@ function lineUnitOpts(it){const p=it.pid&&products.find(x=>x.id===it.pid);const 
   const list=[...us];if(it.unit&&!list.includes(it.unit))list.push(it.unit);
   return list.map(u=>`<option${u===it.unit?' selected':''}>${esc(u)}</option>`).join('')+'<option value="__other">อื่นๆ (พิมพ์เอง)…</option>'}
 function unitList(){if($('#uAll'))return;const d=document.createElement('datalist');d.id='uAll';d.innerHTML=UNITS.map(u=>`<option value="${esc(u)}">`).join('');document.body.appendChild(d)}
-function refreshDatalist(){let d=$('#plist');if(!d){d=document.createElement('datalist');d.id='plist';document.body.appendChild(d)}d.innerHTML=products.map(p=>`<option value="${esc(p.name)}">`).join('')}
+/* product names for the ซื้อเข้า form only */
+function refreshDatalist(){if(!$('#v-buy')||!isOn('buy')){stale.buy=1;return}stale.buy=0;let d=$('#plist');if(!d){d=document.createElement('datalist');d.id='plist';document.body.appendChild(d)}d.innerHTML=products.map(p=>`<option value="${esc(p.name)}">`).join('')}
+/* The lines are rebuilt after many changes; the cursor stays in the box it was in. */
+function keepFocus(box,draw){const a=document.activeElement;const inBox=a&&a!==document.body&&box.contains(a);
+  const id=inBox?a.id:'',card=inBox&&!id?a.closest('.it')?.dataset.i:null;let s=null,e=null;if(inBox)try{s=a.selectionStart;e=a.selectionEnd}catch{}
+  draw();
+  if(!inBox)return;const el=id?document.getElementById(id):card!=null?box.querySelector(`.it[data-i="${card}"]`):null;if(!el)return;
+  el.focus({preventScroll:true});try{if(s!=null)el.setSelectionRange(s,e)}catch{}}
+/* New prices from another device or the bot: never redraw while someone is typing in a line, wait until they leave the box. */
+let redrawWaits=false;
+function renderFromElsewhere(){const a=document.activeElement;if(a&&a.tagName==='INPUT'&&$('#items').contains(a)){redrawWaits=true;return}redrawWaits=false;renderItems()}
+$('#items').addEventListener('focusout',()=>{if(redrawWaits)setTimeout(()=>{if(redrawWaits)renderFromElsewhere()},50)});
 function renderItems(){unitList();try{renderParked()}catch{}
-  const box=$('#items');
-  if(!items.length){box.innerHTML='<div class="empty">ยังไม่มีรายการ กดไมค์แล้วพูด หรือพิมพ์ แล้วกด "ลงบิล"</div>';renderPaper();quick();return}
+  const box=$('#items');keepFocus(box,()=>drawItems(box));renderPaper();quickSoon()}
+function drawItems(box){
+  if(!items.length){box.innerHTML='<div class="empty">ยังไม่มีรายการ กดไมค์แล้วพูด หรือพิมพ์ แล้วกด "ลงบิล"</div>';return}
   box.innerHTML=items.map((it,i)=>{
     const bad=!it.pid;const weak=it.pid&&it.sure<.75&&norm(it.raw)!==norm(it.name);
     return `<div class="it${bad?' bad':''}" data-i="${i}" tabindex="0" aria-label="รายการที่ ${i+1} ${esc(it.name||it.raw||'')}">
@@ -228,10 +155,10 @@ function renderItems(){unitList();try{renderParked()}catch{}
       <div><label for="p${it.id}">ราคารวม</label><input id="p${it.id}" class="f-price" type="text" inputmode="decimal" autocomplete="off" value="${esc(fmtIn(it.price))}" placeholder="${(()=>{const l=lastFor(it);return l?'ครั้งก่อน '+esc(money(l.u*(+it.qty||1))):'เว้นไว้'})()}"></div>
       ${it.auto&&!bad?`<p class="note auto">${it.auto.from==='c'?'ราคาครั้งก่อนของลูกค้านี้':'ราคาล่าสุดของร้าน'}${it.auto.at?' ('+esc(thDay(new Date(it.auto.at)))+')':''} ถ้าวันนี้ราคาไม่เท่านี้ แก้ได้เลย</p>`:''}
       ${(()=>{const o=bad?0:oddPrice(it,$('#cust').value.trim());return o?`<p class="note odd">⚠️ ราคาปกติ ${esc(money(o))}/${esc(it.unit||'')} ราคาที่ใส่ต่างมาก ตรวจอีกที</p>`:''})()}
+      ${(()=>{const o=oddQty(it,$('#cust').value.trim());return o?`<p class="note odd">⚠️ จำนวน ${esc(it.qty)} ${esc(it.unit||'')} ดูผิดปกติ (${esc(o)}) ตรวจอีกที</p>`:''})()}
       ${bad?`<p class="note">ไม่รู้จัก "${esc(it.raw)}" พิมพ์หรือเลือกชื่อสินค้าที่ถูก แล้วระบบจะจำไว้<button class="f-new">เพิ่มเป็นสินค้าใหม่</button></p>`:weak?`<p class="note" style="color:var(--mute)">ได้ยินว่า "${esc(it.raw)}" ถ้าไม่ใช่ แตะเลือกตัวที่ถูกข้างล่าง</p>`:''}
       ${(bad||weak||sugOpen===it.id)?`<div class="sug">${sugHtml(it)}</div>`:''}
-    </div>`}).join('');
-  renderPaper();quick()}
+    </div>`}).join('')}
 $('#items').addEventListener('focusout',e=>{if(e.target.tagName==='INPUT'&&e.target.classList.contains('f-unit')&&!e.target.value.trim()){const it=rowOf(e.target);if(it&&it.uFree){delete it.uFree;setTimeout(renderItems,0)}}});
 function rowOf(el){const r=el.closest('.it');return r?items[+r.dataset.i]:null}
 $('#items').addEventListener('change',async e=>{
@@ -275,9 +202,9 @@ $('#items').addEventListener('click',async e=>{
 
 function money(n){return Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}
 function thDate(d){const p=n=>String(n).padStart(2,'0');return `${d.getDate()}/${d.getMonth()+1}/${d.getFullYear()+543} (${p(d.getHours())}:${p(d.getMinutes())})`}
-const ORIGIN_KEYS=['from','got','urgent','imgId','imgKey','orig','origKind','src','parts','group'];
+const ORIGIN_KEYS=['readN','skipped','from','got','urgent','imgId','imgKey','orig','origKind','src','parts','group'];
 function originOf(d){const o={};if(!d)return o;for(const k of ORIGIN_KEYS)if(d[k]!==undefined&&d[k]!==null&&d[k]!=='')o[k]=d[k];if(d.by)o.sender=d.by;if(!o.got&&(d.first||d.at))o.got=d.first||d.at;return o}
-function current(){return {...(editingBill||(fromInboxDraft&&fromInboxDraft.id===fromInbox?originOf(fromInboxDraft):{})),id:editingBill?.id||uid(),doc:$('#docno').value.trim(),customer:$('#cust').value.trim(),date:editingBill?.date||Date.now(),unpaid:!$('#paid').checked,paidAt:$('#paid').checked?(editingBill&&editingBill.paidAt||Date.now()):null,items:items.map(({name,qty,unit,price,pid,each})=>({name,qty,unit,price,pid,each:+each>0?+each:''})),total:items.reduce((a,i)=>a+(+i.price||0),0),created:editingBill?.created||Date.now()}}
+function current(){return {...(editingBill||(fromInboxDraft&&fromInboxDraft.id===fromInbox?originOf(fromInboxDraft):{})),id:editingBill?.id||fromInbox||uid(),doc:$('#docno').value.trim(),customer:$('#cust').value.trim(),date:editingBill?.date||Date.now(),unpaid:!$('#paid').checked,paidAt:$('#paid').checked?(editingBill&&editingBill.paidAt||Date.now()):null,items:items.map(({name,qty,unit,price,pid,each})=>({name,qty,unit,price,pid,each:+each>0?+each:''})),total:items.reduce((a,i)=>a+(+i.price||0),0),created:editingBill?.created||Date.now()}}
 function uLabel(i){const q=+i.qty||0;const e=+i.each>0?+i.each:(q>0&&i.price!==''&&+i.price>0?Math.round(+i.price/q*100)/100:0);return e?`(${money(e)}/${i.unit||''})`:(i.unit?`(${i.unit})`:'')}
 function receipt(b){
   const s=settings;const hasP=b.items.some(i=>i.price!=='');const tot=b.items.reduce((a,i)=>a+(+i.price||0),0);const units=b.items.reduce((a,i)=>a+(+i.qty||0),0);
@@ -291,10 +218,11 @@ ${s.foot?`<div class="ft">${esc(s.foot)}</div>`:''}`}
 /* Bring the bill lines into view (they sit below the mic box): after reading an order and when a bill/draft is opened. */
 function showItems(){requestAnimationFrame(()=>{const h=$('#itemsHead');if(!h||!$('#v-bill').classList.contains('on'))return;const r=h.getBoundingClientRect();if(r.top<70||r.top>innerHeight*.45)h.scrollIntoView({behavior:'smooth',block:'start'})})}
 /* The next order waiting in ออเดอร์ › ต้องทำ (same order as that list), so a printed bill can go straight to the next one. */
-function nextTodo(){const {drafts,today}=ordRows();const rows=[...drafts,...today.filter(x=>x.st==='prn')].filter(x=>x.b.id!==fromInbox&&!(editingBill&&x.b.id===editingBill.id));
+function nextTodo(){const {drafts,today}=ordRows();const pk=new Set(parkedList().map(x=>x.fromInbox||x.edit).filter(Boolean)); // set aside on purpose (waiting for a price): not next
+  const rows=[...drafts,...today.filter(x=>x.st==='prn')].filter(x=>x.b.id!==fromInbox&&!pk.has(x.b.id)&&!(editingBill&&x.b.id===editingBill.id));
   rows.sort((a,b)=>a.at-b.at);return rows[0]||null}
 function openNext(){const x=nextTodo();if(!x){toast('ไม่มีออเดอร์รอแล้ว 🎉');renderDock();return}
-  if(x.k==='d'){openInbox(x.b);toast(`เปิดออเดอร์ถัดไป: ${x.b.customer||'(ไม่มีชื่อ)'}`,3000)}else openBill(x.b);showItems()}
+  if(x.k==='d'){openDraft(x.b);toast(`เปิดออเดอร์ถัดไป: ${x.b.customer||'(ไม่มีชื่อ)'}`,3000)}else openBill(x.b);showItems()}
 function renderNext(){let x=null;try{x=justPrinted?nextTodo():null}catch{}const t=x?`ถัดไป: ${(x.b.customer||'ออเดอร์').slice(0,12)} ›`:'';
   for(const id of ['#dockNext','#nextOrd']){const b=$(id);if(b){b.hidden=!x;b.textContent=t}}}
 function renderDock(){renderNext();const d=$('#dock');if(!d)return;const on=items.length&&$('#v-bill').classList.contains('on');d.hidden=!on;document.body.classList.toggle('docked',!!on);if(!on)return;
@@ -304,6 +232,7 @@ function renderDock(){renderNext();const d=$('#dock');if(!d)return;const on=item
 let REC=[];
 function recentBills(){const m=new Map();for(const b of [...REC,...bills])m.set(b.id,b);return [...m.values()].filter(b=>!b.void).sort((a,b)=>(b.created||b.date)-(a.created||a.date))}
 async function loadRecent(){try{REC=live(await store.loadRange(Date.now()-30*864e5,Date.now()+864e5))}catch(e){console.warn(e)}quick()}
+const quickSoon=later(()=>quick(),120);
 function quick(){const list=recentBills();const c=$('#cust').value.trim();
   const cc=new Map();for(const b of list)if(b.customer)cc.set(b.customer,(cc.get(b.customer)||0)+1);
   const top=[...cc.entries()].sort((a,b)=>b[1]-a[1]).slice(0,10).map(x=>x[0]);
@@ -317,7 +246,7 @@ function quick(){const list=recentBills();const c=$('#cust').value.trim();
   if(!tp.length)tp=byRank(products).filter(p=>+p.rank>0).slice(0,12);
   $('#topLbl')&&($('#topLbl').textContent=ct.length?`ที่ ${c} สั่งประจำ แตะเพิ่ม:`:'ขายดี แตะเพิ่ม:');$('#topBox').hidden=!tp.length;$('#topChips').innerHTML=tp.map(p=>`<button type="button" data-p="${esc(p.id)}">${esc(p.name)}</button>`).join('')}
 $('#custChips').addEventListener('click',e=>{const b=e.target.closest('[data-c]');if(!b)return;$('#cust').value=b.dataset.c;$('#cust').dispatchEvent(new Event('change'));quick();renderPaper()});
-$('#cust').addEventListener('input',()=>quick());
+$('#cust').addEventListener('input',quickSoon);
 $('#cust').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.ctrlKey&&!e.metaKey&&!e.isComposing){e.preventDefault();setTimeout(()=>{$('#cust').dispatchEvent(new Event('change'));$('#txt').focus()},0)}});
 $('#repeatBtn').onclick=()=>{const c=$('#cust').value.trim();const last=recentBills().find(b=>norm(b.customer)===norm(c));if(!last)return;freshIfPrinted();$('#cust').value=c;
   items=(last.items||[]).map(i=>({id:uid(),raw:i.name,pid:i.pid||null,name:i.name,qty:i.qty,unit:i.unit||'ลัง',price:i.price===undefined?'':i.price,each:+i.each>0?+i.each:'',sure:i.pid?1:0}));renderItems();quick();toast(`ใส่รายการจากบิล #${last.doc} แล้ว แก้จำนวน/ราคาได้เลย`,4000)};
@@ -326,12 +255,12 @@ $('#topChips').addEventListener('click',e=>{const b=e.target.closest('[data-p]')
   renderItems();quick();const n=items.find(i=>i.pid===p.id);toast((fresh?'เริ่มบิลใหม่ · ':'')+`${p.name} = ${n.qty} ${n.unit}`,1800)});
 /* The bill being typed is kept on this device, so a refresh, an update or a closed tab never loses it. */
 let draftReady=false;
-function saveDraft(){if(!draftReady)return;try{if(items.length&&!justPrinted)localStorage.setItem('draftBill',JSON.stringify({items,cust:$('#cust').value,doc:$('#docno').value,paid:$('#paid').checked,edit:editingBill?editingBill.id:null,at:Date.now()}));else localStorage.removeItem('draftBill')}catch{}}
+function saveDraft(){if(!draftReady)return;try{if(items.length&&!justPrinted)localStorage.setItem('draftBill',JSON.stringify({items,cust:$('#cust').value,doc:$('#docno').value,paid:$('#paid').checked,edit:editingBill?editingBill.id:null,bill:editingBill||null,fromInbox,draft:fromInboxDraft&&fromInboxDraft.id===fromInbox?fromInboxDraft:null,opened:openedAs,at:Date.now()}));else localStorage.removeItem('draftBill')}catch{}}
 function restoreDraft(){draftReady=true;try{const d=JSON.parse(localStorage.getItem('draftBill')||'null');if(!d||items.length||!d.items?.length||Date.now()-d.at>3*864e5)return;
-  items=d.items;$('#cust').value=d.cust||'';$('#paid').checked=!!d.paid;if(d.edit){const b=bills.find(x=>x.id===d.edit);if(b){editingBill=b;$('#docno').value=d.doc||b.doc}}renderItems();toast('เปิดบิลที่ลงค้างไว้ให้แล้ว ('+items.length+' รายการ)',4000)}catch{}}
-function renderPaper(){renderDock();saveDraft();$('#paper').innerHTML=receipt(current());$('#lastBox').style.display=items.some(i=>i.price===''&&lastFor(i))?'flex':'none'}
+  items=d.items;$('#cust').value=d.cust||'';$('#paid').checked=!!d.paid;openedAs=d.opened||'';if(d.edit){const b=bills.find(x=>x.id===d.edit)||d.bill;if(b){editingBill=b;$('#docno').value=d.doc||b.doc;setSource((b.imgId||b.orig||b.src)?inboxSource(b):null)}}
+  if(d.fromInbox){fromInbox=d.fromInbox;fromInboxDraft=d.draft||null;if(d.draft)setSource(inboxSource(d.draft));checkDraft()}renderItems();toast('เปิดบิลที่ลงค้างไว้ให้แล้ว ('+items.length+' รายการ)',4000)}catch{}}
+function renderPaper(){renderDock();renderSrcCount();saveDraft();$('#paper').innerHTML=receipt(current());$('#lastBox').style.display=items.some(i=>i.price===''&&lastFor(i))?'flex':'none'}
 /* ---------- last price per customer ---------- */
-function hkey(str){let h=2166136261;for(const ch of keyNorm(str)){h^=ch.codePointAt(0);h=Math.imul(h,16777619)>>>0}return h.toString(36)}
 const ckey=c=>'c'+hkey(c);const ikey=i=>i.pid?('p'+String(i.pid).replace(/[^A-Za-z0-9_-]/g,'')):('n'+hkey(i.name));
 function lastFor(it){const c=$('#cust').value.trim();if(!c||!it.name)return null;const d=prices[ckey(c)];return d&&d.items?d.items[ikey(it)]||null:null}
 async function savePrices(b){
@@ -343,8 +272,8 @@ async function savePrices(b){
   const doc={...old,customer:b.customer,items:its,at:Date.now(),lastAt:Math.max(+old.lastAt||0,+b.date||0)};prices[k]=doc;refreshCust();
   if(!ch&&old.customer)return;
   store.savePrice(k,doc).catch(()=>{})}
-function refreshCust(){let d=$('#clist');if(!d){d=document.createElement('datalist');d.id='clist';document.body.appendChild(d)}
-  const names=new Set([...Object.values(prices).map(p=>p.customer),...bills.map(b=>b.customer)].filter(Boolean));d.innerHTML=[...names].sort((a,b)=>a.localeCompare(b,'th')).map(n=>`<option value="${esc(n)}">`).join('')}
+const refreshCust=later(()=>{let d=$('#clist');if(!d){d=document.createElement('datalist');d.id='clist';document.body.appendChild(d)}
+  const names=new Set([...Object.values(prices).map(p=>p.customer),...bills.map(b=>b.customer)].filter(Boolean));d.innerHTML=[...names].sort(thSort).map(n=>`<option value="${esc(n)}">`).join('')},150);
 $('#useLast').onclick=()=>{let n=0;for(const i of items){const l=lastFor(i);if(i.price===''&&l){i.each=r2(l.u);i.price=r2(l.u*(+i.qty||1));n++}}renderItems();toast(`ใส่ราคาครั้งก่อน ${n} รายการ ตรวจอีกทีก่อนพิมพ์นะ`)};
 $('#cust').addEventListener('change',()=>{resolveCust();for(const i of items){if(i.auto){i.price='';i.each='';delete i.auto}}autoPrices(items);renderItems()});
 function receiptText(b){const s=settings;const tot=b.items.reduce((a,i)=>a+(+i.price||0),0);
@@ -374,30 +303,44 @@ let quickRead=false;
 async function parseNow(audio,fromMic){quickRead=false;
   const text=$('#txt').value.trim();if(!text&&!audio){toast('ยังไม่มีข้อความ');return}
   const btn=$('#go');btn.disabled=true;btn.textContent='AI กำลังอ่าน…';$('#mic').disabled=true;
-  const fresh=freshIfPrinted();let got=null,cust='';
+  const fresh=freshIfPrinted(),scr=screenId,startCust=$('#cust').value.trim();let got=null,cust='',heard='';
   if(audio)lastVoice={wav:audio,heard:text,at:Date.now()};
-  // every line starts with a product's exact name (picked from the suggestions): read it here at once, no AI wait
-  if(!audio){const lp=localParse(text);const exact=lp.length&&lp.every(x=>{const n=norm(x.raw);return n&&products.some(p=>norm(p.name)===n||(p.aliases||[]).some(a=>norm(a)===n))});
-    if(exact){got=lp.map(x=>toItem(x));if(lp.customer)cust=lp.customer;ctxCust=cust||$('#cust').value.trim();quickRead=true}}
-  if(!got&&botReady()){try{const r=await readViaBot(text,audio);cust=String(r.customer||'').trim();ctxCust=cust||$('#cust').value.trim();got=aiItems(r);if(audio&&r.heard){$('#txt').value=String(r.heard);lastVoice.heard=String(r.heard)}}
-    catch(e){console.error(e);got=null}}
-  if(!got&&aiReady()){try{const r=await readOrder({text,audio,products:byRank(products.length<=1500?products:shortlist(text,400)),customers:knownCustomers(),units:UNITS});
-      cust=String(r.customer||'').trim();ctxCust=cust||$('#cust').value.trim();got=aiItems(r);if(audio&&r.heard)$('#txt').value=String(r.heard)}
-    catch(e){console.error(e);toast('AI อ่านไม่สำเร็จ ('+String(e&&e.message||e).slice(0,80)+') ใช้วิธีอ่านแบบเดิมแทน',6000);got=null}}
-  if(!got){const t=$('#txt').value.trim();const lp=t?localParse(t):[];if(lp.customer)cust=lp.customer;ctxCust=cust||$('#cust').value.trim();got=lp.map(x=>toItem(x))}
+  const asCust=()=>{ctxCust=cust||startCust};
+  reading++;
+  try{
+    // every line starts with a product's exact name (picked from the suggestions): read it here at once, no AI wait
+    if(!audio){asCust();const lp=localParse(text);const names=lp.length?new Set(products.flatMap(p=>[p.name,...(p.aliases||[])]).map(norm)):null;
+      if(lp.length&&lp.every(x=>{const n=norm(x.raw);return n&&names.has(n)})){cust=lp.customer||'';asCust();got=lp.map(x=>toItem(x));quickRead=true}}
+    if(!got&&botReady()&&navigator.onLine){try{const r=await readViaBot(text,audio);cust=String(r.customer||'').trim();asCust();got=aiItems(r);if(audio&&r.heard){heard=String(r.heard);lastVoice&&(lastVoice.heard=heard)}}
+      catch(e){console.error(e);got=null}}
+    if(!got&&aiReady()&&navigator.onLine){try{const r=await readOrder({text,audio,products:byRank(products.length<=1500?products:shortlist(text,400)),customers:knownCustomers(),units:UNITS});
+        cust=String(r.customer||'').trim();asCust();got=aiItems(r);if(audio&&r.heard)heard=String(r.heard)}
+      catch(e){console.error(e);toast('AI อ่านไม่สำเร็จ ('+String(e&&e.message||e).slice(0,80)+') ใช้วิธีอ่านแบบเดิมแทน',6000);got=null}}
+    if(!got){cust='';asCust();const lp=text?localParse(text):[];cust=lp.customer||'';asCust();got=lp.map(x=>toItem(x))}
+  }finally{reading--;ctxCust='';btn.disabled=false;btn.textContent='ลงบิล';$('#mic').disabled=false}
+  if(!got.length){if(heard&&screenId===scr)$('#txt').value=heard;toast('อ่านไม่ออก ลองพูดใหม่: ชื่อลูกค้า ชื่อสินค้า จำนวน หน่วย');return}
+  // clear only what was read: words typed for the next order while waiting stay
+  const now=$('#txt').value;if(now.trim()===text||audio)$('#txt').value='';else if(now.trimStart().startsWith(text))$('#txt').value=now.trimStart().slice(text.length).trimStart();
+  txtSug();
+  addLines(got,cust,{scr,startCust,fresh,voice:!!(audio||fromMic),quick:quickRead,said:'ลงแล้ว'})}
+/* Lines read from text, voice or a photo go onto the bill they were read for. Returns true when they are on the bill on screen. */
+function addLines(got,cust,o){
+  const bad=got.filter(i=>!i.pid).length,badMsg=bad?` (ไม่รู้จัก ${bad} รายการ ช่วยเลือกให้หน่อย)`:'';
+  // another bill was opened while the AI was reading: put the lines on the bill they belong to, which is waiting in พักบิล
+  if(screenId!==o.scr){const a=parkedList();let x=a.find(y=>y.sid===o.scr);autoPrices(got,(x&&x.cust)||cust||o.startCust||null);
+    if(x){x.items=[...x.items,...got];if(!x.cust)x.cust=cust}else{x={id:uid(),sid:o.scr,items:got,cust:cust||o.startCust,at:Date.now()};a.push(x)}
+    parkedSave(a);toast(`อ่านเสร็จแล้ว ${got.length} รายการ เก็บไว้ในบิลที่พักไว้ของ ${x.cust||'ไม่มีชื่อ'} (แถบสีเหลืองด้านบน)`+badMsg,7000);return false}
   // a different customer's order while an unprinted bill is open: set that bill aside (พักบิล) instead of mixing the two
-  // Only a TYPED/pasted order naming another KNOWN customer on a bill typed here starts a new bill. Speech, and lines added to a bill
-  // opened from LINE / history, always join the bill on screen: the AI sometimes takes a number said ("6064") for a customer.
-  let parkedFor='',ignoredCust='';const curC=$('#cust').value.trim();
-  if(!fresh&&cust&&items.length&&curC&&!sameCust(cust,curC)){
-    const known=knownCustTest()(cust);
-    if(!audio&&!fromInbox&&!editingBill&&known&&!fromMic){parkedFor=curC;parkCurrent()}else{ignoredCust=cust;ctxCust=curC}}
-  const priced=autoPrices(got,ctxCust||null);ctxCust='';
-  btn.disabled=false;btn.textContent='ลงบิล';$('#mic').disabled=false;
+  // Only a TYPED/pasted order (or a photo) naming another KNOWN customer on a bill typed here starts a new bill. Speech, and lines added to a
+  // bill opened from LINE / history, always join the bill on screen: the AI sometimes takes a number said ("6064") for a customer.
+  let parkedFor='',ignored='';const curC=$('#cust').value.trim();
+  if(!o.fresh&&cust&&items.length&&curC&&!sameCust(cust,curC)){
+    if(!o.voice&&!fromInbox&&!editingBill&&knownCustTest()(cust)){parkedFor=curC;parkCurrent()}else ignored=cust}
+  const priced=autoPrices(got,(ignored?curC:cust||curC)||null);
   if(cust&&!$('#cust').value.trim()){$('#cust').value=cust;$('#cust').dispatchEvent(new Event('change'))}
-  if(!got.length){toast('อ่านไม่ออก ลองพูดใหม่: ชื่อลูกค้า ชื่อสินค้า จำนวน หน่วย');return}
-  const firstNew=got[0]&&got[0].id;items.push(...got);$('#txt').value='';txtSug();renderItems();showItems();if(firstNew&&matchMedia('(pointer:fine)').matches)kbFocus(firstNew);
-  const bad=got.filter(i=>!i.pid).length;toast((fresh?'เริ่มบิลใหม่ให้แล้ว · ':'')+(parkedFor?`⏸️ พักบิลของ ${parkedFor} ไว้ด้านบนแล้ว · `:'')+(ignoredCust?`(ได้ยินชื่อ "${ignoredCust}" แต่ใส่ต่อในบิลนี้ ถ้าเป็นบิลใหม่ให้กด ⏸️ พักบิล ก่อน) · `:'')+(quickRead?'⚡ ':'')+`ลงแล้ว ${got.length} รายการ`+(cust&&!ignoredCust?` ลูกค้า ${cust}`:'')+(bad?` (ไม่รู้จัก ${bad} รายการ ช่วยเลือกให้หน่อย)`:'')+(priced?` ใส่ราคาเดิมให้ ${priced} รายการ`:'')+' ตรวจก่อนพิมพ์นะ',4500)}
+  items.push(...got);renderItems();showItems();if(matchMedia('(pointer:fine)').matches)kbFocus(got[0].id);
+  toast((o.fresh?'เริ่มบิลใหม่ให้แล้ว · ':'')+(parkedFor?`⏸️ พักบิลของ ${parkedFor} ไว้ด้านบนแล้ว · `:'')+(ignored?`(ได้ยินชื่อ "${ignored}" แต่ใส่ต่อในบิลนี้ ถ้าเป็นบิลใหม่ให้กด ⏸️ พักบิล ก่อน) · `:'')+(o.quick?'⚡ ':'')+`${o.said} ${got.length} รายการ`+(cust&&!ignored?` ลูกค้า ${cust}`:'')+badMsg+(priced?` ใส่ราคาเดิมให้ ${priced} รายการ`:'')+' ตรวจก่อนพิมพ์นะ',4500);
+  return true}
 $('#go').onclick=()=>parseNow(null);
 /* The original order (photo or text) stays on top of the bill while checking it, so nobody has to remember it. */
 /* The original order (photo or text) stays pinned on top while scrolling the bill lines, so nobody has to scroll back up to read it.
@@ -452,23 +395,31 @@ function openViewer(src,rot=0){if(!src)return;let v=$('#viewer');
   const S=v._s;S.z=1;S.x=0;S.y=0;S.r=rot||0;v.querySelector('img').src=src;v._draw();v.hidden=false;document.body.classList.add('noscroll')}
 function closeViewer(){const v=$('#viewer');if(v)v.hidden=true;document.body.classList.remove('noscroll')}
 function inboxSource(b){const o=b.imgId&&b.imgKey&&lineCfg.botUrl?{img:lineCfg.botUrl+'/img/'+b.imgId+'?k='+b.imgKey,text:b.orig||''}:(b.orig||b.src)?{text:b.orig||String(b.src).replace(/^[📷🎤] ?/u,''),kind:b.origKind}:null;
-  if(o&&Array.isArray(b.skipped)&&b.skipped.length)o.skipped=b.skipped;return o}
+  if(o&&Array.isArray(b.skipped)&&b.skipped.length)o.skipped=b.skipped;if(o){o.n=+b.readN||0;o.parts=+b.parts||1}return o}
+/* How many items the original order has, to compare with the bill (0 = can't tell). Photos: counted by the bot when it read the slip.
+   Text: lines with an amount; lines added later as a Reply (↩) count only when the bill was joined from several messages. */
+function orderLines(text,parts){let n=0;const known=knownCustTest();
+  for(let l of String(text||'').split('\n')){l=l.trim();if(/^↩/.test(l)){if(!(parts>1))break;l=l.replace(/^↩[^:]*:\s*/,'')}if(!l||known(l))continue;
+    n+=parseLine(prep(l))?1:streamParse(l).filter(x=>x.unit).length}
+  return n}
+function srcLines(){const o=srcCur;if(!o||$('#srcBox').hidden)return 0;if(+o.n>0)return +o.n;return o.img||o.kind==='audio'?0:(o.cnt??(o.cnt=orderLines(o.text,o.parts)))}
+function renderSrcCount(){const el=$('#srcCnt');if(!el)return;const n=srcLines(),have=items.length;el.hidden=!n;if(!n)return;
+  el.textContent=have<n?`ต้นฉบับ ${n} · ในบิล ${have} ขาด ${n-have}`:`ครบ ${n} รายการ ✓`;el.className='srccnt'+(have<n?' low':'')}
 /* Photo of a slip or bill: shrink it on the phone, the bot's server reads it like a LINE photo. */
 function shrinkImage(file,max=1600){return new Promise((ok,bad)=>{const img=new Image();img.onload=()=>{const s=Math.min(1,max/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(img.src);ok(c.toDataURL('image/jpeg',.85).split(',')[1])};img.onerror=()=>bad(new Error('เปิดรูปไม่ได้'));img.src=URL.createObjectURL(file)})}
 $('#photoIn').onchange=async e=>{const f=e.target.files&&e.target.files[0];e.target.value='';if(!f)return;
   if(!botReady()){toast('อ่านรูปต้องใช้บอท LINE: ส่งข้อความหาบอทหนึ่งครั้ง แล้วเปิดแอปใหม่',6000);return}
   const lb=$('#photoBtn');lb.style.opacity=.5;lb.style.pointerEvents='none';const old=lb.firstChild.textContent;lb.firstChild.textContent='AI กำลังอ่านรูป… ';
-  const fresh=freshIfPrinted();
-  try{const img=await shrinkImage(f);setSource({img:'data:image/jpeg;base64,'+img});const tok=await store.idToken();
+  const fresh=freshIfPrinted(),scr=screenId,startCust=$('#cust').value.trim();reading++;let done=false;const free=()=>{if(!done){done=true;reading--}};
+  try{const img=await shrinkImage(f);const src={img:'data:image/jpeg;base64,'+img};if(screenId===scr)setSource(src);const tok=await store.idToken();
     const res=await fetch(lineCfg.botUrl+'/api/read',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+tok},body:JSON.stringify({image:img}),signal:AbortSignal.timeout(35000)});
     const j=await res.json().catch(()=>({}));if(!res.ok)throw new Error(j.error||('bot '+res.status));
-    const cust=String(j.customer||'').trim();ctxCust=cust||$('#cust').value.trim();const got=aiItems({items:(j.items||[]).map(i=>({id:i.pid||'',said:i.pid?i.raw||i.name:i.name,qty:i.qty,unit:i.unit,price:i.price,each:i.each}))});autoPrices(got,ctxCust||null);ctxCust='';
-    if(cust&&!$('#cust').value.trim()){$('#cust').value=cust;$('#cust').dispatchEvent(new Event('change'))}
-    if(!got.length){toast('อ่านรายการในรูปไม่ออก ลองถ่ายใหม่ให้ชัดและตรง',5000);return}
-    items.push(...got);renderItems();showItems();const bad=got.filter(i=>!i.pid).length;
-    toast((fresh?'เริ่มบิลใหม่ให้แล้ว · ':'')+`อ่านรูปได้ ${got.length} รายการ`+(cust?` ลูกค้า ${cust}`:'')+(bad?` (ไม่รู้จัก ${bad} รายการ)`:'')+' ตรวจก่อนพิมพ์นะ',5000)}
+    const cust=String(j.customer||'').trim();ctxCust=cust||startCust;let got;try{got=aiItems({items:(j.items||[]).map(i=>({id:i.pid||'',said:i.pid?i.raw||i.name:i.name,qty:i.qty,unit:i.unit,price:i.price,each:i.each}))})}finally{ctxCust=''}
+    free();if(!got.length){toast('อ่านรายการในรูปไม่ออก ลองถ่ายใหม่ให้ชัดและตรง',5000);return}
+    if(+j.readN>0)src.n=+j.readN;if(Array.isArray(j.skipped)&&j.skipped.length)src.skipped=j.skipped;
+    if(addLines(got,cust,{scr,startCust,fresh,said:'อ่านรูปได้'})){setSource(src);renderPaper()}}
   catch(err){console.error(err);toast('อ่านรูปไม่สำเร็จ ('+String(err&&err.message||err).slice(0,80)+')',6000)}
-  finally{lb.style.opacity='';lb.style.pointerEvents='';lb.firstChild.textContent=old}};
+  finally{free();lb.style.opacity='';lb.style.pointerEvents='';lb.firstChild.textContent=old}};
 $('#addRow').onclick=()=>{items.push({id:uid(),raw:'',pid:null,name:'',qty:1,unit:'ลัง',price:'',sure:0});renderItems();const ins=document.querySelectorAll('.f-name');ins[ins.length-1]?.focus()};
 $('#clearTxt').onclick=()=>{$('#txt').value='';txtSug()};
 /* Typing in the order box: the closest products to the word being typed show up as buttons; a tap finishes the word. */
@@ -559,68 +510,97 @@ $('#newBill').onclick=()=>{if(items.length&&!editingBill&&!$('#newBill').dataset
 $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(receiptText(current()));toast('คัดลอกแล้ว วางในไลน์ได้เลย')}catch{toast('คัดลอกไม่ได้ในเครื่องนี้')}};
 if($('#dockPrint'))$('#dockPrint').onclick=()=>$('#print').click();
 for(const id of ['#dockNext','#nextOrd'])if($(id))$(id).onclick=openNext;
-if($('#dockNew'))$('#dockNew').onclick=()=>{setSource(null);justPrinted=false;$('#paid').checked=false;items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;renderItems();quick();window.scrollTo(0,0)};
+if($('#dockNew'))$('#dockNew').onclick=()=>{clearBill();renderItems();window.scrollTo(0,0)};
 
 /* พักบิล: an unfinished bill (waiting for a price, a call back…) set aside so the next order can be keyed; tap it to come back. */
 const PARK_KEY='parkedBills';
 function parkedList(){try{const a=JSON.parse(localStorage.getItem(PARK_KEY)||'[]');return a.filter(x=>x&&x.items&&x.items.length&&Date.now()-x.at<3*864e5)}catch{return []}}
-function parkedSave(a){try{a.length?localStorage.setItem(PARK_KEY,JSON.stringify(a)):localStorage.removeItem(PARK_KEY)}catch{}renderParked()}
-function clearBill(){setSource(null);justPrinted=false;$('#paid').checked=false;items=[];editingBill=null;fromInbox=null;fromInboxDraft=null;$('#cust').value='';$('#docno').value=settings.nextDoc;$('#custHint')&&($('#custHint').innerHTML='')}
+function parkedSave(a){try{a.length?localStorage.setItem(PARK_KEY,JSON.stringify(a)):localStorage.removeItem(PARK_KEY)}catch{toast('ที่เก็บในเครื่องเต็ม พักบิลไม่สำเร็จ',5000);return false}renderParked();return true}
+/* Which bill is on screen: changes every time another bill (or a blank one) takes its place. An AI answer that arrives late checks it,
+   so lines never land in a different customer's bill. */
+let screenId=uid(),reading=0;
+/* Has anyone changed the bill since it was opened? An untouched LINE draft or old bill can simply be closed (it is still in its list). */
+let openedAs='';
+const billSig=()=>JSON.stringify([$('#cust').value.trim(),$('#paid').checked,items.map(i=>[i.pid,i.name,+i.qty,i.unit,i.price===''?'':+i.price])]);
+const markOpened=()=>{openedAs=billSig()};
+const touched=()=>items.length>0&&!justPrinted&&(reading>0||(!editingBill&&!fromInbox)||billSig()!==openedAs);
+/* Call before opening another bill: work not printed yet goes to พักบิล by itself, nothing is overwritten. */
+function leaveBill(){if(!touched())return '';const c=$('#cust').value.trim()||'ไม่มีชื่อ';return parkCurrent()?c:''}
+function clearBill(){screenId=uid();openedAs='';setUpd(null);setSource(null);justPrinted=false;$('#paid').checked=false;items=[];editingBill=null;fromInbox=null;fromInboxDraft=null;$('#cust').value='';$('#docno').value=settings.nextDoc;$('#custHint')&&($('#custHint').innerHTML='')}
 function parkCurrent(){if(!items.length||justPrinted)return false;const a=parkedList();
-  a.push({id:uid(),items,cust:$('#cust').value.trim(),paid:$('#paid').checked,edit:editingBill?editingBill.id:null,doc:editingBill?$('#docno').value:'',fromInbox,draft:fromInboxDraft&&fromInbox===fromInboxDraft.id?fromInboxDraft:null,at:Date.now()});
-  parkedSave(a);clearBill();return true}
+  a.push({id:uid(),sid:screenId,items,cust:$('#cust').value.trim(),paid:$('#paid').checked,edit:editingBill?editingBill.id:null,bill:editingBill||null,opened:openedAs,doc:editingBill?$('#docno').value:'',fromInbox,draft:fromInboxDraft&&fromInbox===fromInboxDraft.id?fromInboxDraft:null,at:Date.now()});
+  if(!parkedSave(a))return false;clearBill();return true}
 function unpark(id){const a=parkedList();const x=a.find(y=>y.id===id);if(!x)return;const rest=a.filter(y=>y.id!==id);parkedSave(rest);
-  parkCurrent();clearBill();items=x.items;$('#cust').value=x.cust||'';$('#paid').checked=!!x.paid;
-  if(x.edit){const b=bills.find(y=>y.id===x.edit);if(b){editingBill=b;$('#docno').value=x.doc||b.doc||''}}
+  leaveBill();clearBill();if(x.sid)screenId=x.sid;items=x.items;$('#cust').value=x.cust||'';$('#paid').checked=!!x.paid;
+  if(x.edit){const b=bills.find(y=>y.id===x.edit)||x.bill;if(b){editingBill=b;$('#docno').value=x.doc||b.doc||'';if(b.imgId||b.orig||b.src)setSource(inboxSource(b))}}
+  openedAs=x.opened||'';
   if(x.fromInbox){fromInbox=x.fromInbox;fromInboxDraft=x.draft||null;if(x.draft)setSource(inboxSource(x.draft))}
-  $('#cust').dispatchEvent(new Event('change'));renderItems();showItems();toast('เปิดบิลที่พักไว้ของ '+(x.cust||'ไม่มีชื่อ')+' แล้ว',3000);
+  $('#cust').dispatchEvent(new Event('change'));if(x.fromInbox)checkDraft();renderItems();showItems();toast('เปิดบิลที่พักไว้ของ '+(x.cust||'ไม่มีชื่อ')+' แล้ว',3000);
   if(matchMedia('(pointer:fine)').matches&&items[0])kbFocus(items[0].id)}
 function renderParked(){const box=$('#parkBox');if(!box)return;const a=parkedList();box.hidden=!a.length;
   box.innerHTML=a.length?'<span class="lbl">⏸️ บิลที่พักไว้ (ยังไม่พิมพ์) กดเพื่อกลับไปทำต่อ</span>'+a.map(x=>{const tot=x.items.reduce((t,i)=>t+(+i.price||0),0);return `<span class="pk"><button type="button" data-park="${esc(x.id)}"><b>${esc(x.cust||'ไม่มีชื่อ')}</b> · ${x.items.length} รายการ${tot?' · '+esc(money(tot)):''}</button>${items.length&&!justPrinted?`<button type="button" class="pk-merge" data-merge="${esc(x.id)}" title="เอารายการที่อยู่บนจอตอนนี้ ไปรวมในบิลนี้">＋ รวมรายการบนจอเข้าบิลนี้</button>`:''}</span>`}).join(''):''}
 $('#parkBox')&&$('#parkBox').addEventListener('click',e=>{const m=e.target.closest('[data-merge]');if(m){mergeInto(m.dataset.merge);return}const b=e.target.closest('[data-park]');if(b)unpark(b.dataset.park)});
 /* The lines on screen belong to a parked bill (e.g. a new bill was started by mistake): put them back into it, under its customer. */
 function mergeInto(id){const a=parkedList();const x=a.find(y=>y.id===id);if(!x||!items.length)return;const moved=items.map(i=>({...i}));const n=moved.length;
-  if(fromInbox&&store.deleteInbox&&fromInbox!==x.fromInbox){/* keep the LINE draft: it stays in ออเดอร์ */}
-  parkedSave(a.filter(y=>y.id!==id));clearBill();
+  parkedSave(a.filter(y=>y.id!==id));clearBill();if(x.sid)screenId=x.sid;
   items=[...x.items,...moved];$('#cust').value=x.cust||'';$('#paid').checked=!!x.paid;
-  if(x.edit){const b=bills.find(y=>y.id===x.edit);if(b){editingBill=b;$('#docno').value=x.doc||b.doc||''}}
+  if(x.edit){const b=bills.find(y=>y.id===x.edit)||x.bill;if(b){editingBill=b;$('#docno').value=x.doc||b.doc||'';if(b.imgId||b.orig||b.src)setSource(inboxSource(b))}}
+  openedAs=x.opened||'';
   if(x.fromInbox){fromInbox=x.fromInbox;fromInboxDraft=x.draft||null;if(x.draft)setSource(inboxSource(x.draft))}
   $('#cust').dispatchEvent(new Event('change'));renderItems();showItems();toast(`รวม ${n} รายการเข้าบิลของ ${x.cust||'ไม่มีชื่อ'} แล้ว`,3500)}
 function sameCust(a,b){const ka=custKey(a),kb=custKey(b);if(!ka||!kb)return true;if(ka===kb||(ka.length>=3&&kb.startsWith(ka))||(kb.length>=3&&ka.startsWith(kb)))return true;
   const fa=findCust(a,officialCust(),custAlias).name,fb=findCust(b,officialCust(),custAlias).name;return !!fa&&fa===(fb||b)}
-function freshIfPrinted(){if(!justPrinted)return false;$('#custHint')&&($('#custHint').innerHTML='');setSource(null);justPrinted=false;$('#paid').checked=false;items=[];editingBill=null;fromInbox=null;$('#cust').value='';$('#docno').value=settings.nextDoc;return true}
+function freshIfPrinted(){if(!justPrinted)return false;clearBill();return true}
 let printing=false,printForce=false;
-/* Before printing: lines the app couldn't match, lines with no price (price must be on the bill before it goes out), no customer. */
-function printIssues(){const noP=i=>i.price===''||i.price==null||!(+i.price>0);
-  const c=$('#cust').value.trim();
-  return {bad:items.filter(i=>!i.pid).length,nop:items.filter(noP).length,cust:!c,odd:items.filter(i=>!noP(i)&&oddPrice(i,c)).length}}
-function goToIssue(){const noP=i=>i.price===''||i.price==null||!(+i.price>0);
-  let i=items.findIndex(x=>!x.pid);let sel='.f-name';if(i<0){i=items.findIndex(noP);sel='.f-each'}
-  if(i<0&&$('#cust').value.trim()){i=items.findIndex(x=>!noP(x)&&oddPrice(x,$('#cust').value.trim()));sel='.f-each'}
-  if(i<0){$('#cust').focus();$('#cust').scrollIntoView({block:'center'});return}
-  const row=document.querySelector(`#items .it[data-i="${i}"]`);if(!row)return;row.scrollIntoView({block:'center'});const f=row.querySelector(sel)||row.querySelector('input');f&&f.focus()}
-function askPrint(x){$('#printAsk')?.remove();
-  const msg=[x.bad?`ยังไม่รู้จักสินค้า ${x.bad} รายการ (สีแดง)`:'',x.nop?`ยังไม่ใส่ราคา ${x.nop} รายการ`:'',x.cust?'ยังไม่ใส่ชื่อลูกค้า':'',x.odd?`ราคาต่างจากปกติมาก ${x.odd} รายการ (มี ⚠️)`:''].filter(Boolean);
-  const d=document.createElement('div');d.id='printAsk';d.className='printhelp printask';d.setAttribute('role','alertdialog');
-  d.innerHTML=`<div class="pa-t"><b>ตรวจก่อนพิมพ์</b>${msg.map(m=>`<span>• ${esc(m)}</span>`).join('')}</div><button type="button" class="pri pa-fix">กลับไปแก้</button><button type="button" class="pa-go">พิมพ์เลย</button>`;
-  d.querySelector('.pa-fix').onclick=()=>{d.remove();goToIssue()};
+/* Before printing, everything that is easy to miss, in the order it should be fixed: [message, where to go]. */
+const noP=i=>i.price===''||i.price==null||!(+i.price>0);
+/* An amount far above what this customer takes ("865 ลัง" = a price read as an amount). Returns a short reason or ''. */
+function oddQty(it,c){const q=+it.qty||0;if(q<=0)return 'จำนวนเป็น 0';if(!it.pid)return '';const t=custTop(c||undefined).get(it.pid);
+  if(t&&+t.q>0&&(!t.u||t.u===it.unit))return q>=20&&q>=8*t.q?`ปกติสั่งราว ${t.q} ${it.unit||''}`:'';
+  return q>=100&&['ลัง','กระสอบ','ลูก','มัด'].includes(it.unit)?'จำนวนเยอะมาก':''}
+const billKey=l=>(l||[]).map(i=>[i.pid||norm(i.name),+i.qty,i.unit].join('|')).sort().join(';');
+function printIssues(){const c=$('#cust').value.trim(),out=[];
+  const line=(f,sel)=>{const k=items.findIndex(f);return()=>goToLine(k,sel)},count=f=>items.filter(f).length;let n;
+  if(!editingBill&&fromInbox&&inboxReady&&!inbox.some(x=>x.id===fromInbox)){const b=bills.find(x=>x.id===fromInbox&&!x.void);
+    out.push([b?`ออเดอร์นี้ออกบิลเลขที่ ${b.doc} ไปแล้ว${b.by?' โดย '+b.by:''} พิมพ์อีกจะซ้ำ`:updDraft?'ออเดอร์นี้มีข้อความใหม่จาก LINE ยังไม่ได้เลือกว่าจะใช้อันไหน':'ออเดอร์นี้ถูกลบหรือออกบิลจากเครื่องอื่นแล้ว',()=>window.scrollTo({top:0,behavior:'smooth'})])}
+  if((n=count(i=>!i.pid)))out.push([`ยังไม่รู้จักสินค้า ${n} รายการ (สีแดง)`,line(i=>!i.pid,'.f-name')]);
+  if((n=count(noP)))out.push([`ยังไม่ใส่ราคา ${n} รายการ`,line(noP,'.f-each')]);
+  if(!c)out.push(['ยังไม่ใส่ชื่อลูกค้า',()=>{$('#cust').focus();$('#cust').scrollIntoView({block:'center'})}]);
+  if(!editingBill&&(n=srcLines())>items.length)out.push([`ต้นฉบับมี ${n} รายการ แต่ในบิลมี ${items.length} อาจลงไม่ครบ`,()=>{const s=$('#srcBox');s.open=true;s.scrollIntoView({block:'start'})}]);
+  if((n=count(i=>oddQty(i,c))))out.push([`จำนวนผิดปกติ ${n} รายการ`,line(i=>oddQty(i,c),'.f-qty')]);
+  if((n=count(i=>!noP(i)&&oddPrice(i,c))))out.push([`ราคาต่างจากปกติมาก ${n} รายการ`,line(i=>!noP(i)&&oddPrice(i,c),'.f-each')]);
+  const seen=new Set();const twin=items.find(i=>{const k=(i.pid||norm(i.name))+'|'+i.unit;if(seen.has(k))return true;seen.add(k)});
+  if(twin)out.push([`มี ${twin.name} ซ้ำ 2 บรรทัด`,line(i=>i===twin,'.f-qty')]);
+  if(!editingBill&&c&&items.length){const t0=dayKey(Date.now()),k=billKey(items);const b=bills.find(b=>!b.void&&b.id!==fromInbox&&(b.created||b.date)>=t0&&custKey(b.customer)===custKey(c)&&billKey(b.items)===k);
+    if(b)out.push([`วันนี้มีบิลเลขที่ ${b.doc} ของ ${c} รายการเหมือนกันทุกอย่างแล้ว`,()=>showItems()])}
+  return out}
+function goToLine(i,sel){const row=document.querySelector(`#items .it[data-i="${i}"]`);if(!row)return;row.scrollIntoView({block:'center'});const f=row.querySelector(sel)||row.querySelector('input');if(f){f.focus();try{f.select()}catch{}}}
+function goToIssue(){const x=printIssues()[0];if(x)x[1]()}
+function askPrint(list){$('#printAsk')?.remove();
+  const d=document.createElement('div');d.id='printAsk';d.className='printhelp printask';d.setAttribute('role','alertdialog');d.setAttribute('aria-label','ตรวจก่อนพิมพ์');
+  d.innerHTML=`<div class="pa-t"><b>ตรวจก่อนพิมพ์ ${list.length} เรื่อง</b>${list.map((x,i)=>`<button type="button" class="pa-i" data-i="${i}"><span>${esc(x[0])}</span><i aria-hidden="true">ไปดู ›</i></button>`).join('')}</div><button type="button" class="pri pa-fix">กลับไปแก้</button><button type="button" class="pa-go">พิมพ์เลย</button>`;
+  d.querySelector('.pa-fix').onclick=()=>{d.remove();list[0][1]()};
   d.querySelector('.pa-go').onclick=()=>{d.remove();printForce=true;$('#print').click()};
+  d.querySelectorAll('.pa-i').forEach(b=>{b.onclick=()=>{d.remove();list[+b.dataset.i][1]()}});
   d.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();d.remove();$('#print').focus()}else if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();(document.activeElement===d.querySelector('.pa-go')?d.querySelector('.pa-fix'):d.querySelector('.pa-go')).focus()}});
   document.body.appendChild(d);d.querySelector('.pa-fix').focus()}
 $('#print').onclick=async()=>{
   if(printing)return;if(!items.length){toast('ยังไม่มีรายการ');return}
-  if(!printForce){const x=printIssues();if(x.bad||x.nop||x.cust||x.odd){askPrint(x);return}}
+  if(reading){toast('AI ยังอ่านรายการไม่เสร็จ รอสักครู่แล้วกดพิมพ์อีกที',3000);return}
+  if(!printForce){const x=printIssues();if(x.length){askPrint(x);return}}
   printForce=false;$('#printAsk')?.remove();
   printing=true;
   const b=current();
-  if(!editingBill){$('#print').textContent='กำลังออกเลขบิล…';const sug=parseInt(b.doc,10);let n;try{n=await store.nextDocNo(isNaN(sug)?settings.nextDoc:sug)}finally{$('#print').textContent='พิมพ์บิล'}
+  if(!editingBill){$('#print').textContent='กำลังออกเลขบิล…';const sug=parseInt(b.doc,10);let n;const scr=screenId;
+    try{n=await store.nextDocNo(isNaN(sug)?settings.nextDoc:sug)}catch(e){printing=false;console.error(e);toast('ออกเลขบิลไม่ได้ ลองกดพิมพ์อีกครั้ง',4000);return}finally{$('#print').textContent='พิมพ์บิล'}
+    if(screenId!==scr){printing=false;toast('เปลี่ยนบิลระหว่างรอเลขบิล เลยยังไม่ได้พิมพ์ กดพิมพ์ใหม่อีกครั้ง',5000);return}
     b.doc=String(n);$('#docno').value=b.doc;if(n>=settings.nextDoc){settings.nextDoc=n+1}}
-  setTimeout(()=>{printing=false},2500);
+  setTimeout(()=>{printing=false},1200); // a double tap must not print the next order too
   b.by=store.user()?.name||'';if(!b.key)b.key=Math.random().toString(36).slice(2,10)+Math.random().toString(36).slice(2,10); // lets the LINE board reprint this bill too
   b.printedAt=(editingBill&&editingBill.printedAt)||Date.now();
   $('#printArea').innerHTML=receipt(b);
   saveBill(b);savePrices(b);editingBill=b;
-  if(fromInbox&&store.deleteInbox){store.deleteInbox(fromInbox).catch(()=>{});fromInbox=null;fromInboxDraft=null}
+  if(fromInbox&&store.deleteInbox){const id=fromInbox;inbox=inbox.filter(x=>x.id!==id);store.deleteInbox(id).catch(fail('ลบออเดอร์จากรายการรอไม่สำเร็จ'));fromInbox=null;fromInboxDraft=null;setUpd(null);renderInbox()}
   justPrinted=true;$("#repeatBox").hidden=true;renderDock();saveDraft();doPrint(b)};
 /* Print: normally opens the phone/PC print window. If no print window shows up (some phones, apps opened from the home-screen icon),
    offer a receipt page that opens in the browser, which can print from there. */
@@ -652,7 +632,7 @@ function renderJust(){const bar=$('#justBar');if(!bar)return;const b=lastPrinted
 $('#justBar')&&$('#justBar').addEventListener('click',e=>{const b=lastPrinted;if(!b)return;
   if(e.target.closest('.jb-x')){lastPrinted=null;renderJust();return}
   if(e.target.closest('.jb-re')){$('#printArea').innerHTML=receipt(b);setTimeout(()=>{try{window.print()}catch{}},50);return}
-  if(e.target.closest('.jb-open')){const nb=bills.find(y=>y.id===b.id)||b;if(items.length&&!(editingBill&&editingBill.id===nb.id))parkCurrent();openBill(nb);showItems();lastPrinted=null;renderJust();toast('เปิดบิลที่เพิ่งพิมพ์แล้ว แก้แล้วกดพิมพ์ใหม่ได้ (เลขบิลเดิม)',3500)}});
+  if(e.target.closest('.jb-open')){const nb=bills.find(y=>y.id===b.id)||b;openBill(nb);showItems();lastPrinted=null;renderJust();toast('เปิดบิลที่เพิ่งพิมพ์แล้ว แก้แล้วกดพิมพ์ใหม่ได้ (เลขบิลเดิม)',3500)}});
 function doPrint(b){
   printShown=false;toast('กำลังเปิดหน้าพิมพ์… เลือกเครื่องพิมพ์ใบเสร็จแล้วกดพิมพ์',4000);
   setTimeout(()=>{try{window.print()}catch(e){console.error(e)}
@@ -725,6 +705,7 @@ async function dualMic(){
 
 /* ---------- products view ---------- */
 function renderProducts(){
+  if(!isOn('prod')){stale.prod=1;return}stale.prod=0;
   const q=norm($('#pSearch').value);const list=q?products.filter(p=>norm(p.name+(p.aliases||[]).join('')+(p.group||'')).includes(q)):products;
   $('#pCount').textContent=`ทั้งหมด ${products.length} รายการ`+(q?` · พบ ${list.length}`:'');
   $('#pBody').innerHTML=list.slice(0,400).map(p=>`<tr data-id="${esc(p.id)}"><td><input class="e-name" value="${esc(p.name)}" aria-label="ชื่อสินค้า">${p.group?`<span class="uinfo">กลุ่ม ${esc(p.group)}</span>`:''}<span class="uinfo">${unitChain(p)||'ยังไม่ได้ใส่หน่วยย่อย'}${+p.rank?` · ขาย ${esc(p.rank)} ครั้ง/ปี`:''} <button type="button" class="e-units linkb">✏️ หน่วย/ราคา</button></span>${UE===p.id?unitEditor(p):''}</td><td><select class="e-unit" aria-label="หน่วย">${unitOpts(p.unit)}</select></td><td>${(p.aliases||[]).map((a,i)=>`<span class="tag">${esc(a)}<button class="e-ral" data-a="${i}" aria-label="ลบชื่อนี้">×</button></span>`).join('')}<input class="e-al" placeholder="+ ชื่อเรียกอื่น" aria-label="เพิ่มชื่อเรียกอื่น" style="margin-top:4px"></td><td><button class="e-del">ลบ</button></td></tr>`).join('')||'<tr><td colspan="4" class="small">ยังไม่มีสินค้า</td></tr>'}
@@ -839,7 +820,7 @@ function setVoid(b,on){const nb={...b,void:on||null,voidAt:on?Date.now():null,vo
   if(typeof payPut==='function')payPut(nb);if(editingBill&&editingBill.id===b.id){editingBill=null;justPrinted=true;renderDock()}
   store.patchBill(b.id,{void:nb.void,voidAt:nb.voidAt,voidBy:nb.voidBy,unpaid:nb.unpaid,wasUnpaid:on?nb.wasUnpaid:null}).catch(fail('บันทึกไม่สำเร็จ'));renderBills();renderOrd();quick();toast(on?`ยกเลิกบิล #${b.doc} แล้ว (ไม่นับในยอดขาย)`:`คืนบิล #${b.doc} แล้ว`)}
 function renderBills(){
-  refreshCust();const src=hist?hist.list:bills;const list=hFilter(src);
+  refreshCust();if(!isOn('hist')){stale.hist=1;return}stale.hist=0;const src=hist?hist.list:bills;const list=hFilter(src);
   const tot=live(list).reduce((a,b)=>a+billTotal(b),0);
   $('#hInfo').textContent=(hist?hist.label:'บิลล่าสุด')+` · ${list.length} บิล · ยอดรวม ${money(tot)} บาท`;
   const owe=$('#owe');if(owe){if(hist&&hist.unpaid){const g=new Map();for(const b of list){const k=b.customer||'(ไม่ระบุ)';const x=g.get(k)||{k,amt:0,n:0};x.amt+=billTotal(b);x.n++;g.set(k,x)}
@@ -875,7 +856,7 @@ $('#bills').addEventListener('click',e=>{
     const nb={...b,unpaid:false,paidAt:Date.now()};for(const L of [bills,hist?hist.list:[]]){const i=L.findIndex(x=>x.id===id);if(i>=0)L[i]=nb}
     if(hist&&hist.unpaid)hist.list=hist.list.filter(x=>x.id!==id);if(editingBill&&editingBill.id===id){editingBill=nb;$('#paid').checked=true;renderPaper()}store.patchBill(id,{unpaid:false,paidAt:nb.paidAt}).catch(fail('บันทึกไม่สำเร็จ'));renderBills();toast('บันทึกว่าจ่ายแล้ว: #'+b.doc);return}
   if(!e.target.classList.contains('h-open'))return;const id=e.target.closest('.b').dataset.id;const b=(hist?hist.list:[]).concat(bills).find(x=>x.id===id);if(!b)return;
-  editingBill=b;justPrinted=false;$('#paid').checked=!b.unpaid;$('#cust').value=b.customer||'';$('#docno').value=b.doc||'';items=(b.items||[]).map(i=>({...i,id:uid(),raw:i.name,sure:1}));renderItems();show('bill')});
+  openBill(b)});
 function billRows(list){const rows=[['เลขที่บิล','วันที่','เวลา','ลูกค้า','สินค้า','จำนวน','หน่วย','ราคาต่อหน่วย','ราคารวม','สถานะ','จ่ายเงิน']];
   for(const b of [...list].sort((x,y)=>(x.created||x.date)-(y.created||y.date))){const d=new Date(b.date);const st=b.void?'ยกเลิก':'ปกติ';const pd=b.void?'':b.unpaid?'ยังไม่จ่าย':'จ่ายแล้ว';
     for(const i of b.items||[])rows.push([b.doc,thDay(d),d.toTimeString().slice(0,5),b.customer,i.name,i.qty,i.unit,eachOf(i),i.price,st,pd])}
@@ -1083,7 +1064,7 @@ async function setPaid(id,paid){const b=[...PAY.un,...PAY.paid].find(x=>x.id===i
   if(editingBill&&editingBill.id===id){editingBill=nb;$('#paid').checked=paid;renderPaper()}
   payPut(nb);renderBills();store.patchBill(id,{unpaid:!paid,paidAt:nb.paidAt}).catch(fail('บันทึกไม่สำเร็จ'));toast(paid?`รับเงินแล้ว: ${b.customer||''} #${b.doc}`:`ย้ายกลับไปยังไม่จ่าย: #${b.doc}`)}
 $('#payList').addEventListener('click',e=>{
-  if(e.target.classList.contains('p-open')||e.target.classList.contains('p-fixp')){const id=e.target.classList.contains('p-fixp')?e.target.closest('.prow').dataset.id:e.target.closest('.pdet').previousElementSibling.dataset.id;const b=[...PAY.un,...PAY.paid].find(x=>x.id===id);if(!b)return;editingBill=b;justPrinted=false;$('#paid').checked=!b.unpaid;$('#cust').value=b.customer||'';$('#docno').value=b.doc||'';items=(b.items||[]).map(i=>({...i,id:uid(),raw:i.name,sure:1}));renderItems();show('bill');if(e.target.classList.contains('p-fixp'))setTimeout(goToIssue,50);return}
+  if(e.target.classList.contains('p-open')||e.target.classList.contains('p-fixp')){const id=e.target.classList.contains('p-fixp')?e.target.closest('.prow').dataset.id:e.target.closest('.pdet').previousElementSibling.dataset.id;const b=[...PAY.un,...PAY.paid].find(x=>x.id===id);if(!b)return;openBill(b);if(e.target.classList.contains('p-fixp'))setTimeout(goToIssue,50);return}
   const r=e.target.closest('.prow');if(!r)return;
   if(e.target.closest('.p-tog,.p-tog2')){const id=r.dataset.id;if(PAY.open.has(id))PAY.open.delete(id);else PAY.open.add(id);renderPay();return}if(e.target.classList.contains('p-yes'))setPaid(r.dataset.id,true);else if(e.target.classList.contains('p-no'))setPaid(r.dataset.id,false)});
 $('#paySum').addEventListener('click',e=>{if(e.target.closest('.p-np')){PAY.np=!PAY.np;renderPay();return}const b=e.target.closest('.p-cust');if(!b)return;$('#payQ').value=b.dataset.c;renderPay()});
@@ -1095,9 +1076,10 @@ function fillSettings(){applyPrintCss();$('#sPw')&&($('#sPw').value=printGeo().w
 $('#sSave').onclick=async()=>{const pw=+$('#sPw').value,px=$('#sPx').value.trim();Object.assign(settings,{pw:pw>=48&&pw<=80?pw:72,px:px===''?-1.5:(+px||0)});applyPrintCss();Object.assign(settings,{title:$('#sTitle').value,shop:$('#sShop').value,lines:$('#sLines').value,staff:$('#sStaff').value,foot:$('#sFoot').value});await saveSettings();renderPaper();toast('บันทึกแล้ว')};
 
 /* ---------- nav ---------- */
-const SEC=['hist','prod','stk','set','more','buy','use'];
-function show(v){setTimeout(renderDock);document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));document.querySelectorAll('nav button').forEach(x=>{if(x.dataset.v===v||(x.dataset.v==='more'&&SEC.includes(v)))x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});window.scrollTo(0,0)}
-function go(v){show(v);if(v==='sum'){runDash();runSum()}if(v==='stk'){fillStockNames();refreshSold()}if(v==='pay')loadPay();if(v==='ord')renderOrd();if(v==='buy'){if(BUY.tab==='pl')runPL();else loadBuy()}if(v==='more')renderMore();if(v==='use')loadUse()}
+const SEC=['hist','prod','stk','set','more','buy','use','day'];
+function show(v){setTimeout(renderDock);document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));document.querySelectorAll('nav button').forEach(x=>{if(x.dataset.v===v||(x.dataset.v==='more'&&SEC.includes(v)))x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});window.scrollTo(0,0);
+  if(v==='prod'&&stale.prod)renderProducts();if(v==='hist'&&stale.hist)renderBills();if(v==='buy'&&stale.buy)refreshDatalist()}
+function go(v){show(v);if(v==='sum'){runDash();runSum()}if(v==='stk'){fillStockNames();refreshSold()}if(v==='pay')loadPay();if(v==='ord')renderOrd();if(v==='buy'){if(BUY.tab==='pl')runPL();else loadBuy()}if(v==='more')renderMore();if(v==='use')loadUse();if(v==='day')loadDay()}
 function renderMore(){$('#mWho').textContent=($('#whoName').textContent||'').replace(/^ผู้ใช้:\s*/,'')||'ร้านโชคชู';$('#mStatus').textContent=$('#status').textContent;$('#mInstall').hidden=$('#install').hidden;$('#mLogout').hidden=$('#logout').hidden;
   $('#v-more [data-act=easy] small').textContent=document.body.classList.contains('easy')?'เปิดอยู่ · แตะเพื่อปิด':'ปุ่มใหญ่ ไมค์ใหญ่ สำหรับแม่'}
 document.querySelector('nav').addEventListener('click',e=>{const v=e.target.closest('[data-v]')?.dataset.v;if(v)go(v)});
@@ -1255,13 +1237,13 @@ function startData(){
   store.onSettings(s=>{if(s){const keep=settings.nextDoc;settings={...DEF_SET,...s};if(keep>settings.nextDoc)settings.nextDoc=keep}fillSettings();renderKb();renderPaper()});
   store.onCounter&&store.onCounter(n=>{if(n&&n>settings.nextDoc){settings.nextDoc=n;if(!editingBill&&!items.length)$('#docno').value=n}});
   if(store.onCustAlias)store.onCustAlias(o=>{custAlias=o||{}});
-  store.onPrices(o=>{prices=o||{};refreshCust();quick();syncCatalog();if(items.length)renderItems()});
+  store.onPrices(o=>{prices=o||{};refreshCust();quick();syncCatalog();if(items.length)renderFromElsewhere()});
   if(store.onLastPrices)store.onLastPrices(o=>{lastP=o||{}});
   if(store.onStock)store.onStock((s,ins)=>{const newBase=Object.keys(s).some(k=>!stockCfg[k]||stockCfg[k].baseAt!==s[k].baseAt);stockCfg=s||{};stockIns=ins||[];if(newBase&&$('#v-stk').classList.contains('on'))refreshSold();else setTimeout(renderStock)});
   let drafted=false;store.onRecentBills(list=>{bills=list;renderBills();setTimeout(renderOrd);quick();if(!drafted){drafted=true;restoreDraft();renderParked()}});setTimeout(loadRecent,1500);
   if(store.onMembers){$('#userBox').hidden=false;store.onMembers(list=>{members=list;renderMembers()})}
   openInboxFromLink();
-  if(store.onInbox){$('#lineBox').hidden=false;store.onInbox(list=>{inbox=list;renderInbox()});if(store.onDlvMiss)store.onDlvMiss(l=>{dlvMiss=l;renderDlvMiss()});store.onLine(o=>{const had=lineCfg.botUrl;lineCfg=o||{};renderLine();if(lineCfg.botUrl!==had){renderDlvMiss();renderBills()}})}
+  if(store.onInbox){$('#lineBox').hidden=false;store.onInbox(list=>{inbox=list;inboxReady=true;renderInbox();checkDraft()});if(store.onDlvMiss)store.onDlvMiss(l=>{dlvMiss=l;renderDlvMiss()});store.onLine(o=>{const had=lineCfg.botUrl;lineCfg=o||{};renderLine();if(lineCfg.botUrl!==had){renderDlvMiss();renderBills();const b=fromInboxDraft||editingBill;if(b&&b.imgId&&$('#srcBox').hidden){setSource(inboxSource(b));renderPaper()}}})}
 }
 /* ---------- LINE bot: bills sent from LINE wait here ---------- */
 let inbox=[],lineCfg={},fromInbox=null,fromInboxDraft=null,catTimer=null;
@@ -1273,23 +1255,56 @@ $('#custHint')&&$('#custHint').addEventListener('click',e=>{const b=e.target.clo
   else if(b.dataset.keep){$('#cust').value=b.dataset.keep;teachCust(b.dataset.keep,b.dataset.keep);toast(`ใช้ชื่อ "${b.dataset.keep}" ครั้งหน้าจะไม่เปลี่ยนให้`)}
   $('#custHint').innerHTML='';for(const i of items){if(i.auto){i.price='';i.each='';delete i.auto}}autoPrices(items);renderItems();quick()});
 /* "✏️ แก้หลายรายการในแอป" in LINE opens ?inbox=<draft id>: load that draft into the bill editor. */
-function openInbox(b){items=(b.items||[]).map(i=>({id:uid(),raw:i.raw||i.name,pid:i.pid||null,name:i.name,qty:i.qty,unit:i.unit||'ลัง',price:i.price===undefined?'':i.price,each:+i.each>0?+i.each:'',sure:i.pid?.9:0}));
-  justPrinted=false;editingBill=null;fromInbox=b.id;fromInboxDraft=b;setSource(inboxSource(b));$('#paid').checked=false;$('#cust').value=b.customer||'';$('#docno').value=settings.nextDoc;$('#cust').dispatchEvent(new Event('change'));renderItems();show('bill')}
+function openInbox(b){const kept=leaveBill();clearBill();items=(b.items||[]).map(i=>({id:uid(),raw:i.raw||i.name,pid:i.pid||null,name:i.name,qty:i.qty,unit:i.unit||'ลัง',price:i.price===undefined?'':i.price,each:+i.each>0?+i.each:'',sure:i.pid?.9:0}));
+  fromInbox=b.id;fromInboxDraft=b;setSource(inboxSource(b));$('#cust').value=b.customer||'';$('#cust').dispatchEvent(new Event('change'));markOpened();show('bill');saidParked(kept);return kept}
 async function openInboxFromLink(){const id=new URLSearchParams(location.search).get('inbox');if(!id)return;history.replaceState(null,'',location.pathname);
   if(!store.getInbox){toast('เปิดบิลจาก LINE ได้เมื่อเข้าสู่ระบบแล้ว');return}
-  try{const b=await store.getInbox(id);if(!b){toast('ไม่พบบิลร่างนี้แล้ว (อาจยืนยันหรือยกเลิกไปแล้ว)',5000);return}openInbox(b);toast('เปิดบิลร่างจาก LINE แล้ว แก้ได้เลย ▾ เลือกสินค้า แล้วกดพิมพ์บิล',5000)}catch(e){console.error(e);toast('เปิดบิลจาก LINE ไม่ได้ ('+(e.code||'')+')',5000)}}
+  try{const b=await store.getInbox(id);if(!b){toast('ไม่พบบิลร่างนี้แล้ว (อาจยืนยันหรือยกเลิกไปแล้ว)',5000);return}openDraft(b);toast('เปิดบิลร่างจาก LINE แล้ว แก้ได้เลย ▾ เลือกสินค้า แล้วกดพิมพ์บิล',5000)}catch(e){console.error(e);toast('เปิดบิลจาก LINE ไม่ได้ ('+(e.code||'')+')',5000)}}
+/* The LINE order on screen got new words (dad replied with prices, or someone fixed it in LINE). The bot then replaces the draft with a new
+   one that keeps the same first-seen time. Not edited here yet: show the new one. Edited here: ask which to keep. */
+let inboxReady=false,updDraft=null;
+const draftSig=b=>JSON.stringify([b.customer||'',(b.items||[]).map(i=>[i.pid,i.name,+i.qty,i.unit,i.price,i.each]),b.orig||'']);
+function newerDraft(){if(!fromInbox||!inboxReady||!fromInboxDraft)return null;const d=fromInboxDraft;const same=inbox.find(x=>x.id===fromInbox);
+  if(same)return draftSig(same)!==draftSig(d)?same:null;
+  return d.first?inbox.find(x=>x.first===d.first)||null:null}
+function setUpd(b){updDraft=b;const el=$('#updBar');if(!el)return;el.hidden=!b;if(b)el.innerHTML='<span>📩 ออเดอร์นี้มีข้อความใหม่จาก LINE (เช่น ส่งราคามาเพิ่ม)</span><button type="button" class="pri ub-new">ใช้ข้อมูลใหม่</button><button type="button" class="ub-keep">ใช้ที่แก้ไว้บนจอ</button>'}
+function checkDraft(){const nb=newerDraft();if(!nb){setUpd(null);return}
+  const a=document.activeElement,typing=a&&a.tagName==='INPUT'&&(a.id==='cust'||$('#items').contains(a));
+  if(!touched()&&!typing&&!justPrinted&&!$('#printAsk')){const on=isOn('bill');const v=document.querySelector('.view.on')?.id.slice(2);openInbox(nb);if(!on)show(v);toast('📩 อัปเดตบิลตามข้อความใหม่จาก LINE แล้ว ตรวจอีกที',5000)}
+  else setUpd(nb)}
+$('#updBar')&&$('#updBar').addEventListener('click',e=>{const nb=updDraft;if(!nb)return;
+  if(e.target.closest('.ub-new')){openedAs=billSig();openInbox(nb);toast('ใช้ข้อมูลใหม่จาก LINE แล้ว ตรวจอีกที',4000)}
+  else if(e.target.closest('.ub-keep')){fromInbox=nb.id;fromInboxDraft=nb;setSource(inboxSource(nb));setUpd(null);renderPaper()}});
 function renderInbox(){const box=$('#inbox');box.hidden=!inbox.length;
   renderNext();box.innerHTML=inbox.length?`<button type="button" class="golink" data-go2="ord">📋 บิลร่างจาก LINE รอตรวจ ${inbox.length} ใบ · ดูรายชื่อ ›</button>`:'';renderOrd()}
 $('#inbox').addEventListener('click',e=>{if(e.target.closest('[data-go2]'))go('ord')});
 /* Load a LINE draft into the bill editor (printing deletes the draft and saves the bill). */
-function openDraft(b){if(items.length&&!editingBill&&!justPrinted&&fromInbox!==b.id&&!confirm('มีบิลที่ยังไม่พิมพ์ค้างอยู่ เปิดบิลนี้แทน?'))return;openInbox(b);showItems();toast('เปิดบิลจาก LINE แล้ว ตรวจแล้วกดพิมพ์บิล',3500)}
-function openBill(b){editingBill=b;fromInbox=null;fromInboxDraft=null;justPrinted=false;setSource((b.imgId||b.orig||b.src)?inboxSource(b):null);$('#paid').checked=!b.unpaid;$('#cust').value=b.customer||'';$('#docno').value=b.doc||'';items=(b.items||[]).map(i=>({...i,id:uid(),raw:i.raw||i.name,sure:1}));renderItems();show('bill')}
+function openDraft(b){if(fromInbox===b.id&&items.length){show('bill');showItems();return} // already on screen, with the changes made so far
+  const pk=parkedList().find(x=>x.fromInbox===b.id);if(pk){show('bill');unpark(pk.id);return} // set aside earlier: carry on with that one
+  const kept=openInbox(b);showItems();if(!kept)toast('เปิดบิลจาก LINE แล้ว ตรวจแล้วกดพิมพ์บิล',3500)}
+function openBill(b){if(editingBill&&editingBill.id===b.id&&touched()){show('bill');return}const kept=leaveBill();clearBill();editingBill=b;setSource((b.imgId||b.orig||b.src)?inboxSource(b):null);$('#paid').checked=!b.unpaid;$('#cust').value=b.customer||'';$('#docno').value=b.doc||'';items=(b.items||[]).map(i=>({...i,id:uid(),raw:i.raw||i.name,sure:1}));markOpened();renderItems();show('bill');saidParked(kept)}
+const saidParked=c=>{if(c)toast(`⏸️ พักบิลของ ${c} ที่ยังไม่พิมพ์ไว้ให้แล้ว (แถบสีเหลืองด้านบน)`,4500)};
 /* ออเดอร์: today's orders as one list of names, like the LINE board. ต้องทำ = LINE drafts to check + LINE bills not printed yet. */
 let ORD={mode:'todo',open:new Set()};
 function ordRows(){const t0=dayKey(Date.now());
   const drafts=inbox.map(b=>({k:'d',b,at:b.okAt||b.first||b.at||0,st:'chk'}));
-  const today=bills.filter(b=>!b.void&&((b.created||b.date)>=t0||(b.deliveredAt||0)>=t0)).map(b=>({k:'b',b,at:b.got||b.created||b.date,st:b.from==='line'&&!b.printedAt?'prn':'ok'}));
-  return {drafts,today}}
+  const today=bills.filter(b=>!b.void&&((b.created||b.date)>=t0||(b.deliveredAt||0)>=t0)).map(b=>({k:'b',b,at:b.got||b.created||b.date,st:needPrint(b)?'prn':'ok'}));
+  // not printed yesterday = still to do today (it used to drop off the list at midnight)
+  const old=bills.filter(b=>!b.void&&(b.created||b.date)<t0&&(b.created||b.date)>=t0-3*864e5&&!(b.deliveredAt>=t0)&&needPrint(b)).map(b=>({k:'b',b,at:b.got||b.created||b.date,st:'prn'}));
+  return {drafts,today:[...old,...today]}}
+const needPrint=b=>b.from==='line'&&!b.printedAt&&!b.deliveredAt;
+/* Printed today or yesterday, not marked as delivered yet. */
+function toDeliver(){const t0=dayKey(Date.now())-864e5;return bills.filter(b=>!b.void&&!b.deliveredAt&&!needPrint(b)&&(b.printedAt||b.created||b.date)>=t0).map(b=>({k:'b',b,at:b.printedAt||b.created||b.date,st:'snd'}))}
+/* The day's work as four steps, always in the same order: ตรวจ › พิมพ์ › ส่งของ › เก็บเงิน. */
+function renderFlow(){const el=$('#flow');if(!el)return;const {drafts,today}=ordRows();const t0=dayKey(Date.now());
+  const st=[['chk','ตรวจ',drafts.length],['prn','พิมพ์',today.filter(x=>x.st==='prn').length],['dlv','ส่งของ',toDeliver().length],['pay','เก็บเงิน',bills.filter(b=>!b.void&&b.unpaid&&(b.created||b.date)>=t0).length]];
+  el.innerHTML=st.map(([k,t,n],i)=>`<button type="button" data-f="${k}" class="${n?'has':'ok'}" aria-pressed="${ORD.mode===k}"><small>${i+1}. ${t}</small><b>${n||'✓'}</b></button>`).join('')}
+$('#flow')&&$('#flow').addEventListener('click',e=>{const b=e.target.closest('[data-f]');if(!b)return;if(b.dataset.f==='pay'){go('pay');return}ordMode(ORD.mode===b.dataset.f?'todo':b.dataset.f)});
+function ordMode(v){ORD.mode=v;ORD.dlv=null;$('#ordTabs').querySelectorAll('[data-o]').forEach(x=>x.setAttribute('aria-selected',String(x.dataset.o===v)));renderOrd()}
+/* who delivers: the names used lately, most often first */
+function drivers(){const c=new Map();for(const b of recentBills())if(b.deliveredBy)c.set(b.deliveredBy,(c.get(b.deliveredBy)||0)+1);return [...c].sort((a,b)=>b[1]-a[1]).slice(0,6).map(x=>x[0])}
+function dlvPick(b){return `<div class="dlvpick" data-id="${esc(b.id)}"><span>ใครไปส่ง?</span>${drivers().map(n=>`<button type="button" class="dp-n" data-n="${esc(n)}">${esc(n)}</button>`).join('')}<input class="dp-in" placeholder="พิมพ์ชื่อคนส่ง" aria-label="ชื่อคนส่ง" enterkeyhint="done"><button type="button" class="pri dp-ok">บันทึก</button><button type="button" class="dp-n" data-n="">ไม่ใส่ชื่อ</button></div>`}
+function markSent(id,by){const b=bills.find(x=>x.id===id);if(!b)return;ORD.dlv=null;by=String(by||'').trim().slice(0,40);setDelivered(b,{deliveredAt:Date.now(),deliveredBy:by||null,deliveredFixBy:store.user()?.name||''});toast(`🚚 ${b.customer||''} #${b.doc} ส่งแล้ว${by?' โดย '+by:''}`)}
 /* ▾ on an order: the original (photo or text) beside what the bot read, to check without opening the bill.
    The photo is fetched only when a row is opened, so the list itself costs nothing extra. */
 const dlvText=b=>b.deliveredAt?`🚚 ส่งแล้ว ${new Date(b.deliveredAt).toTimeString().slice(0,5)}${dayKey(b.deliveredAt)!==dayKey(Date.now())?' '+thDay(new Date(b.deliveredAt)):''}${b.deliveredBy?' · '+b.deliveredBy:''}`:'';
@@ -1317,31 +1332,61 @@ $('#dlvMiss')&&$('#dlvMiss').addEventListener('click',e=>{
 function renderOrd(){const n=$('#ordN');const {drafts,today}=ordRows();const todo=drafts.length+today.filter(x=>x.st==='prn').length;
   if(n){n.hidden=!todo;n.textContent=todo}
   const uns=drafts.filter(x=>x.b.unsure);const ut=$('#ordUnsT');if(ut){ut.hidden=!uns.length&&ORD.mode!=='uns';ut.textContent='ไม่แน่ใจ'+(uns.length?' ('+uns.length+')':'')}
-  if(!$('#v-ord').classList.contains('on'))return;
+  if(isOn('day'))renderDay();if(!isOn('ord'))return;renderFlow();
   const q=norm($('#ordQ').value);
-  let rows=ORD.mode==='todo'?[...drafts,...today.filter(x=>x.st==='prn')]:ORD.mode==='done'?today.filter(x=>x.st==='ok'):ORD.mode==='uns'?uns:[...drafts,...today];
+  let rows=ORD.mode==='todo'?[...drafts,...today.filter(x=>x.st==='prn')]:ORD.mode==='done'?today.filter(x=>x.st==='ok'):ORD.mode==='uns'?uns:ORD.mode==='chk'?drafts:ORD.mode==='prn'?today.filter(x=>x.st==='prn'):ORD.mode==='dlv'?toDeliver():[...drafts,...today];const pk=new Set(parkedList().map(x=>x.fromInbox||x.edit).filter(Boolean));
   if(q)rows=rows.filter(x=>norm(x.b.customer).includes(q));
   rows.sort((a,b)=>a.at-b.at); // strictly in the order they came in (user); ⚡ is only a mark
-  const lbl={chk:'ต้องตรวจ',prn:'รอพิมพ์',ok:'พิมพ์แล้ว'};
+  const lbl={chk:'ต้องตรวจ',prn:'รอพิมพ์',ok:'พิมพ์แล้ว',snd:'รอส่ง'};
   const tot=rows.reduce((a,x)=>a+billTotal(x.b),0);
-  $('#ordList').innerHTML=(rows.length?`<p class="small" style="margin:0 0 6px">${rows.length} บิล${tot?` · ${esc(money(tot))} บาท`:''} · เรียงตามเวลาที่ส่งมา มาก่อนอยู่บน</p>`:'')+(rows.length?rows.map((x,qi)=>{const b=x.b;const its=b.items||[];const tm=new Date(x.at||Date.now()).toTimeString().slice(0,5);
-    return `<div class="orow" data-k="${x.k}" data-id="${esc(b.id)}" role="button" tabindex="0"><span class="qn">${qi+1}</span><div class="who"><b>${esc(b.customer||'(ไม่มีชื่อลูกค้า)')}</b>${b.urgent?'<span class="st un">⚡ ด่วน</span>':''}<span class="st ${x.st}">${lbl[x.st]}</span>${x.k==='d'&&b.unsure?`<span class="st uns" title="${esc(b.unsure)}">⚠️ ไม่แน่ใจว่าเป็นตั๋ว</span>`:''}${x.k==='d'&&+b.parts>1?`<span class="st src" title="บอทรวมข้อความที่ส่งทีละรายการไว้ในบิลเดียว">รวม ${+b.parts} ข้อความ</span>`:''}${x.k==='b'&&b.deliveredAt?`<span class="st dlv">${esc(dlvText(b))}</span>`:''}${x.k==='b'&&b.unpaid?'<span class="st un">ยังไม่จ่าย</span>':''}${b.from==='line'||x.k==='d'?'<span class="st src">LINE</span>':''}<span><b class="tm">มา ${tm} น.</b> · ${x.k==='b'?'#'+esc(b.doc)+' · ':''}${its.length} รายการ${x.k==='d'&&(b.okBy||b.by)?' · ส่งโดย '+esc(b.okBy||b.by):''}</span><span class="pit">${esc(x.k==='d'&&b.unsure&&!its.length?b.unsure+' · กดเปิดดูรูป/ข้อความแล้วลงเอง':payItems(b))}</span></div><em>${billTotal(b)?esc(money(billTotal(b))):'<span class="small">ไม่มีราคา</span>'}</em><button type="button" class="o-exp" aria-expanded="${ORD.open.has(b.id)}" aria-label="ดูต้นฉบับกับรายการที่บอทอ่าน" title="ดูต้นฉบับ">${ORD.open.has(b.id)?'▴':'▾'}</button><button type="button" class="o-del" aria-label="${x.k==='d'?'ลบบิลร่างนี้':'ยกเลิกบิลนี้'}">${x.k==='d'?'ลบ':'ยกเลิก'}</button></div>${ORD.open.has(b.id)?ordExp(x):''}`}).join('')
-    :`<p class="empty">${ORD.mode==='todo'?'ไม่มีงานค้าง 🎉':ORD.mode==='uns'?'ไม่มีรายการที่บอทไม่แน่ใจ':'ยังไม่มีบิลวันนี้'}</p>`)+(ORD.mode==='uns'&&rows.length?'<p class="small" style="margin-top:8px">ข้อความ/รูปจากกลุ่มที่บอทไม่แน่ใจว่าเป็นตั๋ว: ถ้าใช่ กดเปิดแล้วพิมพ์บิล ถ้าไม่ใช่ กด ลบ</p>':'')}
-$('#ordTabs').addEventListener('click',e=>{const b=e.target.closest('[data-o]');if(!b)return;ORD.mode=b.dataset.o;$('#ordTabs').querySelectorAll('[data-o]').forEach(x=>x.setAttribute('aria-selected',x===b?'true':'false'));renderOrd()});
+  $('#ordList').innerHTML=(ORD.mode==='dlv'&&rows.length>1&&!q?`<button type="button" class="sentall">🚚 ส่งครบทุกบิลแล้ว (${rows.length} บิล)</button>`:'')+(rows.length?`<p class="small" style="margin:0 0 6px">${rows.length} บิล${tot?` · ${esc(money(tot))} บาท`:''} · เรียงตามเวลาที่ส่งมา มาก่อนอยู่บน</p>`:'')+(rows.length?rows.map((x,qi)=>{const b=x.b;const its=b.items||[];const tm=new Date(x.at||Date.now()).toTimeString().slice(0,5);
+    return `<div class="orow" data-k="${x.k}" data-id="${esc(b.id)}" role="button" tabindex="0"><span class="qn">${qi+1}</span><div class="who"><b>${esc(b.customer||'(ไม่มีชื่อลูกค้า)')}</b>${b.urgent?'<span class="st un">⚡ ด่วน</span>':''}<span class="st ${x.st}">${lbl[x.st]}</span>${pk.has(b.id)?'<span class="st pkd">⏸️ พักไว้</span>':''}${x.k==='d'&&b.unsure?`<span class="st uns" title="${esc(b.unsure)}">⚠️ ไม่แน่ใจว่าเป็นตั๋ว</span>`:''}${x.k==='d'&&+b.parts>1?`<span class="st src" title="บอทรวมข้อความที่ส่งทีละรายการไว้ในบิลเดียว">รวม ${+b.parts} ข้อความ</span>`:''}${x.k==='b'&&b.deliveredAt?`<span class="st dlv">${esc(dlvText(b))}</span>`:''}${x.k==='b'&&b.unpaid?'<span class="st un">ยังไม่จ่าย</span>':''}${b.from==='line'||x.k==='d'?'<span class="st src">LINE</span>':''}<span><b class="tm">มา ${tm} น.</b> · ${x.k==='b'?'#'+esc(b.doc)+' · ':''}${its.length} รายการ${x.k==='d'&&(b.okBy||b.by)?' · ส่งโดย '+esc(b.okBy||b.by):''}</span><span class="pit">${esc(x.k==='d'&&b.unsure&&!its.length?b.unsure+' · กดเปิดดูรูป/ข้อความแล้วลงเอง':payItems(b))}</span></div><em>${billTotal(b)?esc(money(billTotal(b))):'<span class="small">ไม่มีราคา</span>'}</em><button type="button" class="o-exp" aria-expanded="${ORD.open.has(b.id)}" aria-label="ดูต้นฉบับกับรายการที่บอทอ่าน" title="ดูต้นฉบับ">${ORD.open.has(b.id)?'▴':'▾'}</button>${x.st==='snd'?'<button type="button" class="o-sent pri">🚚 ส่งแล้ว</button>':''}<button type="button" class="o-del" aria-label="${x.k==='d'?'ลบบิลร่างนี้':'ยกเลิกบิลนี้'}">${x.k==='d'?'ลบ':'ยกเลิก'}</button></div>${ORD.dlv===b.id?dlvPick(b):''}${ORD.open.has(b.id)?ordExp(x):''}`}).join('')
+    :`<p class="empty">${ORD.mode==='todo'?'ไม่มีงานค้าง 🎉':ORD.mode==='uns'?'ไม่มีรายการที่บอทไม่แน่ใจ':ORD.mode==='chk'?'ตรวจครบแล้ว 🎉':ORD.mode==='prn'?'พิมพ์ครบแล้ว 🎉':ORD.mode==='dlv'?'ส่งของครบแล้ว 🎉':'ยังไม่มีบิลวันนี้'}</p>`)+(ORD.mode==='uns'&&rows.length?'<p class="small" style="margin-top:8px">ข้อความ/รูปจากกลุ่มที่บอทไม่แน่ใจว่าเป็นตั๋ว: ถ้าใช่ กดเปิดแล้วพิมพ์บิล ถ้าไม่ใช่ กด ลบ</p>':'')}
+$('#ordTabs').addEventListener('click',e=>{const b=e.target.closest('[data-o]');if(b)ordMode(b.dataset.o)});
 $('#ordQ').addEventListener('input',renderOrd);
 $('#ordList').addEventListener('click',e=>{
   const ex=e.target.closest('.oexp');if(ex){if(e.target.tagName==='IMG')openViewer(e.target.src);else if(e.target.closest('.o-open')){const r=ex.previousElementSibling;r&&r.click()}return}
+  const all=e.target.closest('.sentall');if(all){const l=toDeliver();
+    if(!all.dataset.sure){all.dataset.sure=1;all.textContent=`กดอีกครั้งเพื่อบันทึกว่าส่งแล้วทั้ง ${l.length} บิล`;setTimeout(()=>{if(all.isConnected)renderOrd()},4000);return}
+    const f={deliveredAt:Date.now(),deliveredFixBy:store.user()?.name||''};for(const {b} of l){const i=bills.findIndex(x=>x.id===b.id);if(i>=0)bills[i]={...bills[i],...f};store.patchBill(b.id,f).catch(fail('บันทึกไม่สำเร็จ'))}
+    renderBills();renderOrd();toast(`🚚 บันทึกว่าส่งแล้ว ${l.length} บิล`);return}
+  const dp=e.target.closest('.dlvpick');if(dp){const n=e.target.closest('.dp-n');if(n)markSent(dp.dataset.id,n.dataset.n);else if(e.target.closest('.dp-ok'))markSent(dp.dataset.id,dp.querySelector('.dp-in').value);return}
   const r=e.target.closest('.orow');if(!r)return;
+  if(e.target.closest('.o-sent')){e.stopPropagation();ORD.dlv=ORD.dlv===r.dataset.id?null:r.dataset.id;renderOrd();return}
   if(e.target.closest('.o-exp')){e.stopPropagation();const id=r.dataset.id;ORD.open.has(id)?ORD.open.delete(id):ORD.open.add(id);renderOrd();return}
   // ลบ (LINE draft) / ยกเลิก (bill): tap twice, the first tap only arms the button
   const del=e.target.closest('.o-del');if(del){e.stopPropagation();
     if(!del.dataset.sure){del.dataset.sure=1;del.classList.add('sure');del.textContent=r.dataset.k==='d'?'กดอีกครั้งเพื่อลบ':'กดอีกครั้งเพื่อยกเลิก';setTimeout(()=>{if(del.isConnected){delete del.dataset.sure;del.classList.remove('sure');del.textContent=r.dataset.k==='d'?'ลบ':'ยกเลิก'}},4000);return}
-    if(r.dataset.k==='d'){const id=r.dataset.id;const b=inbox.find(x=>x.id===id);inbox=inbox.filter(x=>x.id!==id);if(fromInbox===id)fromInbox=null;renderInbox();
+    if(r.dataset.k==='d'){const id=r.dataset.id;const b=inbox.find(x=>x.id===id);inbox=inbox.filter(x=>x.id!==id);if(fromInbox===id){fromInbox=null;fromInboxDraft=null}renderInbox();
       store.deleteInbox(id).then(()=>toast(`ลบบิลร่าง ${b&&b.customer||''} แล้ว`)).catch(fail('ลบไม่สำเร็จ'))}
     else{const b=bills.find(x=>x.id===r.dataset.id);if(b)setVoid(b,true)}
     return}
   if(r.dataset.k==='d'){const b=inbox.find(x=>x.id===r.dataset.id);if(b)openDraft(b)}else{const b=bills.find(x=>x.id===r.dataset.id);if(b){openBill(b);showItems()}}});
-$('#ordList').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.closest('.orow'))e.target.click()});
+$('#ordList').addEventListener('keydown',e=>{if(e.key!=='Enter')return;if(e.target.classList.contains('dp-in')){markSent(e.target.closest('.dlvpick').dataset.id,e.target.value);return}if(e.target.classList.contains('orow'))e.target.click()});
+
+/* ---------- เช็กก่อนปิดร้าน: one page that says what is still open today, so nothing is forgotten ---------- */
+let DAY=null;
+async function loadDay(){DAY=null;renderDay();try{DAY=await loadRange(dayKey(Date.now()),Date.now()+864e5)}catch(e){console.warn(e)}renderDay()}
+function dayBills(){const t0=dayKey(Date.now());const m=new Map();for(const b of [...(DAY||[]),...bills])if((b.created||b.date)>=t0)m.set(b.id,b);return live([...m.values()])}
+function renderDay(){const el=$('#dayOut');if(!el||!isOn('day'))return;const l=dayBills(),{drafts,today}=ordRows();
+  const sum=f=>l.filter(f).reduce((a,b)=>a+billTotal(b),0),np=l.filter(b=>noPrice(b)),prn=today.filter(x=>x.st==='prn'),snd=toDeliver(),pk=parkedList(),un=l.filter(b=>b.unpaid);
+  const names=(a,f)=>{const n=a.map(f).map(x=>x||'ไม่มีชื่อ');return n.slice(0,4).join(', ')+(n.length>4?` และอีก ${n.length-4}`:'')};
+  const last=+STORE_CFG.lastBackupAt||+localStorage.getItem('fullBackupAt')||0,bk=!cloud||Date.now()-last<7*864e5;
+  const rows=[
+    ['ตรวจออเดอร์จาก LINE ครบ',drafts.length,'ยังไม่ได้ตรวจ',names(drafts,x=>x.b.customer),'chk'],
+    ['ไม่มีบิลพักค้างในเครื่องนี้',pk.length,'พักไว้ยังไม่พิมพ์',names(pk,x=>x.cust),'park'],
+    ['พิมพ์บิลครบ',prn.length,'ยังไม่พิมพ์',names(prn,x=>x.b.customer),'prn'],
+    ['ใส่ราคาครบทุกบิล',np.length,'ยังไม่ใส่ราคา',names(np,b=>b.customer),'np'],
+    ['ส่งของครบ',snd.length,'ยังไม่บันทึกว่าส่ง',names(snd,x=>x.b.customer),'dlv'],
+    ['เก็บเงินบิลวันนี้ครบ',un.length,`ยังไม่จ่าย รวม ${money(sum(b=>b.unpaid))} บาท`,names(un,b=>b.customer),'pay'],
+    ['สำรองข้อมูลใน 7 วันนี้แล้ว',bk?0:1,'',last?'สำรองล่าสุด '+thDay(new Date(last)):'ยังไม่เคยสำรอง','bk']];
+  const left=rows.filter(x=>x[1]).length;
+  el.innerHTML=`<div class="paybig"><div class="kpi"><span>บิลวันนี้</span><b>${l.length} ใบ</b><span>รวม ${esc(money(sum(()=>true)))} บาท</span></div><div class="kpi"><span>รับเงินแล้ว</span><b>${esc(money(sum(b=>!b.unpaid)))}</b><span>ยังไม่จ่าย ${esc(money(sum(b=>b.unpaid)))} บาท</span></div></div>
+   <p class="daysum ${left?'':'ok'}">${left?`เหลืออีก ${left} เรื่อง แตะเพื่อไปทำ`:'ครบทุกอย่างแล้ว ปิดร้านได้เลย 🎉'}</p>
+   <div class="mlist daylist">${rows.map(([ok,n,bad,who,k])=>n?`<button type="button" data-day="${k}"><span class="dck no" aria-hidden="true">!</span><span class="mt"><b>${k==='bk'?'ยังไม่ได้สำรองข้อมูลสัปดาห์นี้':`${n} ${k==='park'||k==='chk'?'ออเดอร์':'บิล'} ${esc(bad)}`}</b><small>${esc(who)}</small></span><span aria-hidden="true">›</span></button>`:`<div class="dayok"><span class="dck" aria-hidden="true">✓</span><span class="mt"><b>${esc(ok)}</b></span></div>`).join('')}</div>`}
+$('#dayOut')&&$('#dayOut').addEventListener('click',e=>{const b=e.target.closest('[data-day]');if(!b)return;const k=b.dataset.day;
+  if(k==='chk'||k==='prn'||k==='dlv'){go('ord');ordMode(k)}else if(k==='park')go('bill');else if(k==='np'){PAY.mode='un';PAY.np=true;go('pay')}else if(k==='pay')go('pay');
+  else{go('set');setTimeout(()=>$('#fullBox')?.scrollIntoView({block:'start',behavior:'smooth'}),150)}});
 function renderLine(){const u=lineCfg.users||{};const ids=Object.keys(u);
   const live=lineCfg.pairCode&&lineCfg.pairUntil>Date.now();
   $('#lineCode').innerHTML=live?`ส่งข้อความนี้ในแชท LINE ของบอท: <b style="font-size:22px">เชื่อม ${esc(lineCfg.pairCode)}</b> <span class="small">(ใช้ได้ 15 นาที)</span>`:'';
@@ -1506,7 +1551,7 @@ $('#install').onclick=async()=>{if(!deferred)return;deferred.prompt();await defe
 /* Updates show by themselves: check for a new version when the app opens or comes back to the front, and reload once when it takes over (not while a bill is being typed). */
 if('serviceWorker' in navigator&&location.protocol!=='file:'){const had=!!navigator.serviceWorker.controller;let reloaded=false;
   navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(reg=>{const chk=()=>reg.update().catch(()=>{});setInterval(chk,30*60e3);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')chk()})}).catch(()=>{});
-  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!had||reloaded)return;const go=()=>{if(reloaded)return;if(items.length){setTimeout(go,5000);return}reloaded=true;location.reload()};go()})}
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!had||reloaded)return;const go=()=>{if(reloaded)return;if(items.length||reading||recording||dual||BUY.form||$('#txt').value.trim()||/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName||'')&&document.activeElement.id!=='txt'){setTimeout(go,5000);return}reloaded=true;location.reload()};go()})}
 /* Link to send to another person (copy, or the phone's share sheet). */
 const APP_LINK=/github\.io$/.test(location.hostname)?location.origin+location.pathname.replace(/index\.html$/,''):'https://tawatta.github.io/voice-bill-app/';
 document.querySelectorAll('.shareUrl').forEach(i=>{i.value=APP_LINK;i.addEventListener('focus',()=>i.select())});

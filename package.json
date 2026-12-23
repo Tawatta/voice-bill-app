@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "description": "",
   "scripts": {
-    "build": "esbuild src/main.js --bundle --format=esm --minify --target=es2020 --outfile=public/app.js",
+    "build": "esbuild src/main.js --bundle --format=esm --minify --target=es2020 --outfile=public/app.js && node scripts/stamp.mjs",
+    "test": "node --test test/*.test.mjs",
     "dev": "npm run build && npx --yes serve public"
   },
   "keywords": [],
