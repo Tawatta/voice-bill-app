@@ -122,7 +122,9 @@ function localStore() {
     onInbox(cb) { (subs.inbox = subs.inbox || []).push(cb); cb(LS.get('inbox', [])); },
     async deleteInbox(id) { const a = LS.get('inbox', []).filter(x => x.id !== id); LS.set('inbox', a); (subs.inbox || []).forEach(f => f(a)); },
     async getInbox(id) { return LS.get('inbox', []).find(x => x.id === id) || null; },
-    onLine(cb) { cb({}); },
+    onLine(cb) { cb(LS.get('line', {})); },
+    onLineDay(from, to, cb) { cb(LS.get('lineDay', []).filter(n => n.at >= from && n.at < to).sort((a, b) => a.at - b.at), true); return () => {}; },
+    async patchLineDay(id, f) { LS.set('lineDay', LS.get('lineDay', []).map(n => n.id === id ? { ...n, ...f } : n)); },
     async nextDocNo(suggest) { const s = all('settings') || {}; const n = Math.max(+s.nextDoc || 1, +suggest || 0); LS.set('settings', { ...s, nextDoc: n + 1 }); return n; },
   };
 }
@@ -298,7 +300,7 @@ function firebaseStore() {
       return o;
     },
     async resetData(opt = {}, onProgress) {
-      const cols = ['bills', 'inbox', 'lineLast', 'lineFix', 'lineMsg', 'lineSrc', 'srcImg'];
+      const cols = ['bills', 'inbox', 'lineLast', 'lineFix', 'lineMsg', 'lineSrc', 'lineDay', 'srcImg'];
       if (opt.stock) cols.push('stock', 'stockIn');
       if (opt.prices) cols.push('prices');
       if (opt.clips) cols.push('voiceClips');
@@ -417,6 +419,18 @@ function firebaseStore() {
     // photos of delivered bills the bot couldn't match to a bill (last 7 days)
     onDlvMiss(cb) { watch(query(collection(db, 'dlvMiss'), where('at', '>', Date.now() - 7 * 864e5)), s => cb(s.docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => b.at - a.at))); },
     deleteDlvMiss(id) { return deleteDoc(doc(db, 'dlvMiss', id)); },
+    /* What the bot did with each message of the LINE group (page ไลน์วันนี้). Returns a function that stops listening: only read while the page is open.
+       cb(list, fresh): fresh = the list really came from the server, not just this device's saved copy. */
+    onLineDay(from, to, cb, onErr) {
+      let first = true;
+      const stop = onSnapshot(query(collection(db, 'lineDay'), where('at', '>=', from), where('at', '<', to), orderBy('at')), { includeMetadataChanges: true }, s => {
+        if (!s.metadata.fromCache) { cntSnap(s, first); first = false; }
+        cb(s.docs.map(d => ({ ...d.data(), id: d.id })), !s.metadata.fromCache);
+      }, e => { console.error(e); onErr && onErr(e); });
+      unsubs.push(stop);
+      return stop;
+    },
+    patchLineDay(id, f) { return updateDoc(doc(db, 'lineDay', id), f); },
     async getInbox(id) { const d = await getDoc(doc(db, 'inbox', id)); return d.exists() ? { ...d.data(), id: d.id } : null; },
     onLine(cb) { watch(doc(db, 'config', 'line'), s => cb(s.exists() ? s.data() : {})); },
     saveLine(o) { return setDoc(doc(db, 'config', 'line'), o, { merge: true }); },

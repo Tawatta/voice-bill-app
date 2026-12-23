@@ -5,7 +5,7 @@ import { store, cloud, quotaDay } from './store.js';
 import { firebaseConfig } from './config.js';
 
 // restore order matters a little: settings and products first, bills after, big photos last
-export const CORE = ['config', 'products', 'prices', 'members', 'bills', 'inbox', 'stock', 'stockIn', 'purchases', 'custTax', 'lineLast', 'lineFix', 'lineMsg', 'lineSrc', 'usage', 'dlvMiss'];
+export const CORE = ['config', 'products', 'prices', 'members', 'bills', 'inbox', 'stock', 'stockIn', 'purchases', 'custTax', 'lineLast', 'lineFix', 'lineMsg', 'lineSrc', 'lineDay', 'usage', 'dlvMiss'];
 export const MEDIA = ['purchaseImg', 'srcImg', 'voiceClips'];
 const FORMAT = 'chokchu-shop-backup';
 
@@ -13,7 +13,7 @@ const TH = {
   config: 'ตั้งค่าร้าน หัว/ท้ายบิล เลขบิล ชื่อลูกค้าที่สอน ราคาล่าสุด LINE', products: 'สินค้า + ชื่อเรียกที่สอน', prices: 'ลูกค้า + ราคาครั้งก่อน + ของที่สั่งประจำ',
   members: 'รายชื่อผู้ใช้แอป', bills: 'บิลขาย', inbox: 'ออเดอร์/บิลร่างจาก LINE', stock: 'สต็อกที่ตั้งไว้', stockIn: 'รับของเข้าสต็อก', purchases: 'บิลซื้อเข้า/ค่าใช้จ่าย',
   custTax: 'ข้อมูลภาษีลูกค้า', lineLast: 'บอท LINE: บิลร่างล่าสุดของแต่ละคน', lineFix: 'บอท LINE: งานแก้บรรทัด', lineMsg: 'บอท LINE: ข้อความที่บอทส่ง', lineSrc: 'บอท LINE: ข้อความต้นฉบับในกลุ่ม',
-  usage: 'ตัวนับโควตาฟรีรายวัน', purchaseImg: 'รูปบิลซื้อเข้า', srcImg: 'รูปตั๋ว/รูปส่งของจาก LINE', voiceClips: 'เสียงสั่งของ',
+  lineDay: 'บอท LINE: จดว่าแต่ละข้อความในกลุ่มลงบิลหรือไม่ (เก็บ 5 วัน)', usage: 'ตัวนับโควตาฟรีรายวัน', purchaseImg: 'รูปบิลซื้อเข้า', srcImg: 'รูปตั๋ว/รูปส่งของจาก LINE', voiceClips: 'เสียงสั่งของ',
 };
 
 const DESC = {
@@ -42,6 +42,7 @@ void/voidAt/voidBy/wasUnpaid (cancelled bill; not counted in sales), from ('line
   lineFix: 'LINE bot memory: pending "fix this line" choices.',
   lineMsg: 'LINE bot memory: message id the bot sent -> draft id (a quote-reply on it edits that draft).',
   lineSrc: 'LINE bot memory: group message id -> draft id (a reply on the original ticket edits that draft).',
+  lineDay: 'What the bot did with each message of the LINE group, id = LINE message id, removed after 5 days. {at, type, text, who, st: wait|bill|dlv|skip, draft (= tk of the draft/bill), ref (bill id it answers or proves), why, sus (1 = could be a ticket), heard, key, ok/okBy (checked in the app: not a ticket)}.',
   usage: 'Daily counters of Firestore reads/writes and AI calls, id = US Pacific day (quota resets at midnight Pacific = 15:00 Thai time in winter). Not restored by default.',
   purchaseImg: 'Photo of a purchase bill, id = purchase id. {img (base64 JPEG), bytes, at}.',
   srcImg: 'Photos from LINE (order tickets, delivered-bill proof), id = imgId used by inbox/bills. {b64 (base64 image) or msgId when too big, type, bytes, at}. Removed from the cloud after config/storage.photoDays.',
