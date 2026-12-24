@@ -1,7 +1,6 @@
 // Reading typed orders. Every rule here came from a real order of the shop: when one is read wrong, add it here first, then fix it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { parseLine, streamParse, prep, norm, score, findCust, custKey, hkey, unitOf } from '../src/text.js';
 
 const line = (t, want) => test(t, () => { const r = parseLine(prep(t)); assert.ok(r, 'not read as an item'); for (const k in want) assert.equal(r[k], want[k], k); });
@@ -40,10 +39,7 @@ test('customer names', () => {
 });
 
 /* Customer prices are stored under a key made from the name, by the app and by the LINE bot. If either one changes, old prices are lost. */
-test('price keys never change and match the LINE bot', () => {
-  const src = readFileSync(new URL('../line-bot/src/index.js', import.meta.url), 'utf8');
-  const get = n => src.split('\n').find(l => l.startsWith('function ' + n + '('));
-  const bot = new Function(get('appNorm') + '\n' + get('ckey') + '\nreturn ckey')();
-  for (const n of [...names, 'น้ำปลา 1 กก.', 'แม็กกี้', '1234 ซอยส้ม']) assert.equal('c' + hkey(n), bot(n), n);
-  assert.equal(hkey('ร้าน777'), '1wv8ljn');
+test('price keys never change (every saved price is filed under them; app and LINE bot share line-bot/src/names.js)', () => {
+  const saved = {"ร้าน777":"1wv8ljn","น้ำปลา 1 กก.":"od0bw7","แม็กกี้":"1dgg79g","1234 ซอยส้ม":"1c33a67","เจ๊ มะลิ":"1ijzxz1"};
+  for (const [n, k] of Object.entries(saved)) assert.equal(hkey(n), k, n);
 });

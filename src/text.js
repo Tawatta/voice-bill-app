@@ -1,10 +1,10 @@
 // Reading order text: cleaning names, Thai numbers, units, one-line items, customer names, and how alike two names are.
-// Nothing here touches the screen or the saved data, so it is covered by tests (npm test). keyNorm/hkey must match line-bot/src/index.js.
+// Nothing here touches the screen or the saved data, so it is covered by tests (npm test).
+// Customer names and price keys live with the LINE bot (line-bot/src/names.js), so the app and the bot can never disagree on them.
+export { custKey, findCust, keyNorm, hkey } from '../line-bot/src/names.js';
 export const UNITS=['ลัง','แพ็ค','โหล','กระสอบ','ห่อ','มัด','ถุง','ขวด','แกลลอน','ปี๊บ','กล่อง','ซอง','แผง','ถัง','กก.','โล','ลูก','หิ้ว','พับ','กระป๋อง','กระปุก','ม้วน','แผ่น','ถาด','ใบ','หลอด','ก้อน','ชุด','พวง','ชิ้น'];
 export const UNIT_ALIAS={'แพค':'แพ็ค','แพ็ก':'แพ็ค','แพก':'แพ็ค','แพ๊ค':'แพ็ค','pack':'แพ็ค','แกลอน':'แกลลอน','แกลลอน':'แกลลอน','กิโลฯ':'โล','ปิ๊บ':'ปี๊บ','ปี๊ป':'ปี๊บ','กิโล':'กก.','กิโลกรัม':'กก.','กก':'กก.','ลูก':'ลูก','กะสอบ':'กระสอบ','กสอบ':'กระสอบ'};
 export function norm(s){return String(s||'').toLowerCase().replace(/[๐-๙]/g,d=>'๐๑๒๓๔๕๖๗๘๙'.indexOf(d)).replace(/กรัม|กรัมม์/g,'g').replace(/มิลลิลิตร|มล\.?|ml/g,'ml').replace(/ลิตร/g,'l').replace(/(?<=[\d/]\s*)(?:กิโลกรัม|กิโล|กก\.?)/g,'kg').replace(/[\s\-_.,()\[\]\/'"]+/g,'')}
-// keyNorm = the old norm, frozen: price docs are keyed by its hash (app + LINE bot), so it must never change
-export function keyNorm(s){return String(s||'').toLowerCase().replace(/[๐-๙]/g,d=>'๐๑๒๓๔๕๖๗๘๙'.indexOf(d)).replace(/กรัม|กรัมม์/g,'g').replace(/มิลลิลิตร|มล\.?|ml/g,'ml').replace(/ลิตร/g,'l').replace(/กิโลกรัม|กิโล|กก\.?/g,'kg').replace(/[\s\-_.,()\[\]\/'"]+/g,'')}
 export function grams(s){const a=[];for(let i=0;i<s.length-1;i++)a.push(s.slice(i,i+2));return a.length?a:[s]}
 /* ---------- how alike two names are ----------
    Every keystroke compares the typed word with ~900 products and all their nicknames. The cleaned-up form of a name never changes,
@@ -27,26 +27,6 @@ export function score(q,p){
   one(p.name);if(p.aliases)for(const a of p.aliases)one(a);
   return best}
 export function headOf(s){return norm(s).replace(/[0-9].*$/,'')}
-/* One customer, many names: "เจ๊มะลิ" = "เจ้มะลิลูกชิ้น", "777" = "ร้าน777". Tone marks and spaces don't count, เจ๊/เจ้/เจ are the same.
-   Returns {name, list}: name set when exactly one known customer fits (or a taught nickname), list = the candidates. */
-const CK_HON = /^(เจ|เฮีย|ปา|พี|นา|ลุง|อา|ยาย|ตา|ราน|คุณ|นอง|ครู)/;
-export function custKey(s) { return String(s || '').toLowerCase().replace(/[\s.\-_,()'"]/g, '').replace(/[่-๋็์]/g, ''); }
-export function findCust(q, official, alias) {
-  const k = custKey(q); if (k.length < 2) return { name: '', list: [] };
-  if (alias && alias[k]) return { name: alias[k], list: [alias[k]], taught: true };
-  const offs = (official || []).filter(Boolean).map(o => [o, custKey(o)]);
-  const ex = offs.find(x => x[1] === k); if (ex) return { name: ex[0], list: [ex[0]] };
-  const hq = (k.match(CK_HON) || [''])[0], kb = k.slice(hq.length);
-  const dig = (k.match(/\d{2,}/) || [''])[0], onlyDig = dig && !kb.replace(/\d/g, '');
-  const list = offs.filter(([, ko]) => {
-    const ho = (ko.match(CK_HON) || [''])[0], kob = ko.slice(ho.length);
-    if (ko.startsWith(k) && k.length >= 3) return true;
-    if (kb.length >= 2 && kob.startsWith(kb) && (!hq || hq === ho)) return true;
-    if (onlyDig && ko.includes(dig)) return true;
-    return kob.length >= 4 && k.startsWith(ko);
-  }).map(x => x[0]).filter((n, i, a) => a.indexOf(n) === i);
-  return { name: list.length === 1 ? list[0] : '', list: list.slice(0, 8) };
-}
 /* Thai number words just before a unit or after "ราคา" */
 const NW='(?:หนึ่ง|นึง|เอ็ด|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|ศูนย์|สิบ|ยี่|ร้อย|พัน|ครึ่ง)';
 export function wordsToNum(w){const v={'ศูนย์':0,'หนึ่ง':1,'นึง':1,'เอ็ด':1,'สอง':2,'ยี่':2,'สาม':3,'สี่':4,'ห้า':5,'หก':6,'เจ็ด':7,'แปด':8,'เก้า':9};
@@ -102,4 +82,3 @@ export function streamParse(text){
     out.push(mm?{raw:cleanName(mm[1]),qty:+mm[2],unit:'',price:''}:{raw:seg,qty:1,unit:'',price:''})}
   return out}
 export const r2=n=>Math.round(n*100)/100;
-export function hkey(str){let h=2166136261;for(const ch of keyNorm(str)){h^=ch.codePointAt(0);h=Math.imul(h,16777619)>>>0}return h.toString(36)}

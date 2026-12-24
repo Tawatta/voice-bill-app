@@ -8,8 +8,7 @@ PROJECT_ID = "chokchu-bill"
 BOT_EMAIL = "linebot@shop.local"
 AI_MODEL = "gemini-3.5-flash-lite"
 IMAGE_MODEL = "gemini-3.5-flash"
-USE_TYPHOON = "0"
 # Secrets (set in Cloudflare dashboard > Worker > Settings > Variables and Secrets, type "Secret"):
-#   LINE_CHANNEL_SECRET, LINE_TOKEN, GEMINI_KEY, BOT_PASSWORD, TYPHOON_KEY (optional, opentyphoon.ai: free Thai OCR for photos)
+#   LINE_CHANNEL_SECRET, LINE_TOKEN, GEMINI_KEY, BOT_PASSWORD
 #   GEMINI_PAID_KEY (optional): key from a SECOND Google project that has billing + a budget cap; used only when every free model is used up.
 #   PAID_MODEL (optional var): model for that key, default AI_MODEL (Flash-Lite, cheapest).

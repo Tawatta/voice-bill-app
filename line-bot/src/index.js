@@ -7,6 +7,7 @@
 const UNITS = ['ลัง', 'แพ็ค', 'โหล', 'กระสอบ', 'ถุง', 'ขวด', 'กล่อง', 'ชิ้น', 'กก.', 'แกลลอน', 'ถัง', 'มัด', 'ห่อ', 'ซอง', 'กระป๋อง', 'ปี๊บ', 'แผง', 'ม้วน'];
 
 import MENU_PNG from './menu.js';
+import { CK_HON, custKey, findCust, hkey } from './names.js';
 import { readTotals, syncLine } from './price.js';
 let botUrlSaved = false, menuChecked = false;
 
@@ -987,31 +988,11 @@ async function habits(db, text, customers, draft, byId, cat) {
 }
 /* One customer, many names: "เจ๊ฝน" = "เจ้ฝนลูกชิ้น", "331" = "ร้าน331". Tone marks and spaces don't count, เจ๊/เจ้/เจ are the same.
    Returns {name, list}: name set when exactly one known customer fits (or a taught nickname), list = the candidates. */
-// keys have no tone marks (custKey), so the honorifics are written without them: ป้า=ปา พี่=พี น้อง=นอง ร้าน=ราน
-const CK_HON = /^(เจ|เฮีย|ปา|พี|นา|ลุง|อา|ยาย|ตา|ราน|คุณ|นอง|ครู)/;
 const EDIT_WORDS = /(^|\n)\s*(แก้|เพิ่ม|ลบ|เอาออก|ไม่เอา|เปลี่ยน)|ไม่ใช่|ผิด/; // a fix, not a new order ("โกดังเพิ่ม" in an order does not count)
 /* "น้องครีมมาเอาที่โกดัง" -> "น้องครีม": how the goods go out is not part of the name. */
 function cleanCust(s) { return String(s || '').replace(/\s*(?:มา)?(?:เอา|รับ)(?:ของ)?\s*(?:ที่|เอง)?\s*(?:โกดัง|หน้าร้าน|ร้าน|เอง)?\s*$/, '').replace(/\s*(?:ค่ะ|คะ|ครับ|นะ|จ้า)\s*$/, '').trim() || String(s || '').trim(); }
-function custKey(s) { return String(s || '').toLowerCase().replace(/[\s.\-_,()'"]/g, '').replace(/[่-๋็์]/g, ''); }
-function findCust(q, official, alias) {
-  const k = custKey(q); if (k.length < 2) return { name: '', list: [] };
-  if (alias && alias[k]) return { name: alias[k], list: [alias[k]], taught: true };
-  const offs = (official || []).filter(Boolean).map(o => [o, custKey(o)]);
-  const ex = offs.find(x => x[1] === k); if (ex) return { name: ex[0], list: [ex[0]] };
-  const hq = (k.match(CK_HON) || [''])[0], kb = k.slice(hq.length);
-  const dig = (k.match(/\d{2,}/) || [''])[0], onlyDig = dig && !kb.replace(/\d/g, '');
-  const list = offs.filter(([, ko]) => {
-    const ho = (ko.match(CK_HON) || [''])[0], kob = ko.slice(ho.length);
-    if (ko.startsWith(k) && k.length >= 3) return true;
-    if (kb.length >= 2 && kob.startsWith(kb) && (!hq || hq === ho)) return true;
-    if (onlyDig && ko.includes(dig)) return true;
-    return kob.length >= 4 && k.startsWith(ko);
-  }).map(x => x[0]).filter((n, i, a) => a.indexOf(n) === i);
-  return { name: list.length === 1 ? list[0] : '', list: list.slice(0, 8) };
-}
 /* Same customer key as the app (prices/{key}): FNV hash of the app's normalised name. */
-function appNorm(s) { return String(s || '').toLowerCase().replace(/[๐-๙]/g, d => '๐๑๒๓๔๕๖๗๘๙'.indexOf(d)).replace(/กรัม|กรัมม์/g, 'g').replace(/มิลลิลิตร|มล\.?|ml/g, 'ml').replace(/ลิตร/g, 'l').replace(/กิโลกรัม|กิโล|กก\.?/g, 'kg').replace(/[\s\-_.,()\[\]\/'"]+/g, ''); }
-function ckey(c) { let h = 2166136261; for (const ch of appNorm(c)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619) >>> 0; } return 'c' + h.toString(36); }
+const ckey = c => 'c' + hkey(c);
 const ikey = pid => 'p' + String(pid).replace(/[^A-Za-z0-9_-]/g, '');
 const ukey = (pid, u) => String(pid).replace(/^p/, '') + '|' + (u || '');
 /* No price written: use this customer's last price for the same product and unit, or the shop's latest price when that is old or missing. */
@@ -1286,7 +1267,7 @@ async function editSave(req, env, id, key) {
   const out = (x, s = 200) => new Response(JSON.stringify(x), { status: s, headers: { 'content-type': 'application/json' } });
   if (!key || key !== await editKey(env, id)) return out({ error: 'ลิงก์ไม่ถูกต้อง' }, 403);
   const db = fs(env);
-  const [b, cat, line] = await Promise.all([db.get('inbox/' + id), db.get('config/catalog'), db.get('config/line')]);
+  const [b, cat] = await Promise.all([db.get('inbox/' + id), db.get('config/catalog')]);
   if (!b || b.status !== 'draft') return out({ error: 'บิลร่างนี้ยืนยันหรือยกเลิกไปแล้ว' }, 409);
   const body = await req.json().catch(() => ({}));
   const products = parseCatalog(cat && cat.list);
@@ -1562,7 +1543,6 @@ async function billFlex(id, b, shop, edited, env) {
 // "(800.00/ลัง)" like the shop bill, or "(ลัง)" when there is no unit price
 // unit price shown on every line: the one written, or the line total divided by the quantity
 function uDesc(i) { const q = +i.qty || 0; const e = +i.each > 0 ? +i.each : (q > 0 && i.price !== '' && +i.price > 0 ? Math.round(+i.price / q * 100) / 100 : 0); return e ? `(${money(e)}/${i.unit || ''})` : (i.unit ? `(${i.unit})` : ''); }
-const APP_URL = 'https://tawatta.github.io/voice-bill-app/';
 function rnd(n) { const a = new Uint8Array(n); crypto.getRandomValues(a); return [...a].map(x => 'abcdefghijkmnpqrstuvwxyz23456789'[x % 32]).join(''); }
 const money = n => Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 function thDate(ms) {
@@ -1919,34 +1899,11 @@ async function geminiOnce(env, key, model, parts, cfg, wait, tag = '') {
 }
 
 // Step 1 for photos and voice: write down exactly what is there, as plain text.
-// Typhoon OCR (free Thai document reader, opentyphoon.ai). Used first for photos when TYPHOON_KEY is set.
 function b64(buf) {
   const u = new Uint8Array(buf); let s = '';
   for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
   return btoa(s);
 }
-async function typhoonOCR(env, media) {
-  const left = (env.deadline || Date.now() + 23000) - Date.now();
-  if (left < 12000) throw new Error('not enough time');
-  const url = `data:${media.type || 'image/jpeg'};base64,${b64(media.body)}`;
-  const prompt = 'Extract all text from the image. Return the text exactly as it appears, line by line, in its original language (Thai). Keep numbers, symbols like @ * = and line order. Return JSON with a single key "natural_text".';
-  for (const model of [env.TYPHOON_MODEL, 'typhoon-ocr', 'typhoon-ocr-preview'].filter(Boolean)) {
-    const res = await fetch('https://api.opentyphoon.ai/v1/chat/completions', {
-      method: 'POST', signal: AbortSignal.timeout(Math.min(12000, left - 8000)),
-      headers: { authorization: 'Bearer ' + env.TYPHOON_KEY, 'content-type': 'application/json' },
-      body: JSON.stringify({ model, max_tokens: 4096, temperature: 0.1, top_p: 0.6, repetition_penalty: 1.2,
-        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url } }] }] }),
-    });
-    const j = await res.json().catch(() => ({}));
-    if (res.status === 404 || (res.status === 400 && /model/i.test(JSON.stringify(j)))) continue;
-    if (!res.ok) throw new Error('Typhoon ' + res.status + ' ' + JSON.stringify(j.error || j).slice(0, 120));
-    let t = (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '';
-    try { const o = JSON.parse(t.replace(/^```(?:json)?\s*|\s*```$/g, '')); if (o && o.natural_text) t = o.natural_text; } catch (e) {}
-    return String(t).trim();
-  }
-  throw new Error('Typhoon: no OCR model');
-}
-
 /* Handwritten slips: lines marked with a ก are warehouse items; unmarked (or only ✓) lines are front-shop items and stay off the bill.
    Only when at least one line has the ก mark; otherwise every line is kept. */
 /* How many item lines the slip has, as written: the app compares it with the bill, so a line that was read but not entered is noticed. */
@@ -1986,12 +1943,6 @@ function perUnit(items, text) {
   return items;
 }
 async function transcribe(env, input) {
-  if (input.kind === 'image' && env.TYPHOON_KEY && env.USE_TYPHOON === '1') { // off: misread handwritten slips in the first real test (2026-12-16)
-    try {
-      const t = await typhoonOCR(env, input.media);
-      if (t.length > 5) { input.ocr = 'typhoon'; return t; }
-    } catch (e) { console.log('typhoon failed, using Gemini', String(e && e.message || e)); }
-  }
   const f = await geminiUpload(env, input.media);
   const groupHead = input.group && !input.force && input.kind === 'image' ? `รูปนี้ส่งมาในกลุ่ม LINE ของร้าน บรรทัดแรกสุดต้องตอบชนิดของรูปก่อนเสมอ อย่างใดอย่างหนึ่ง:
 "ชนิด: ตั๋ว" = รายการสินค้าที่ลูกค้าสั่ง (ใบสั่งลายมือ กระดาษจด ภาพแชทสั่งของ หรือรูปที่มีชื่อสินค้ากับจำนวน)
