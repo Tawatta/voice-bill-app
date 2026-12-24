@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="shop-v89">
+<meta name="app-version" content="shop-v90">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ลงบิลด้วยเสียง</title>
 <meta name="theme-color" content="#00a86b">
@@ -260,6 +260,14 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
 /* bill preview is paper: always white with black text, also in dark mode (iPhone) */
 .paper.paper{background:#fff;color:#111;color-scheme:light;border-color:#ddd}
 .paper.paper *{border-color:#111}
+/* preview only: the bill fills its column in large type and wraps like the paper (--pe = printable width in em, set in applyPrintCss). Printing uses #printArea and keeps its own size. */
+#v-bill .side{container-type:inline-size}
+#paper{box-sizing:border-box;width:calc(var(--pe,19.32)*1em + 28px);max-width:100%;padding:18px 14px 26px;font-size:clamp(14px,calc((100cqw - 28px)/var(--pe,19.32)),20px)}
+#paper .t{font-size:1.185em}#paper .big{font-size:1.148em}#paper .gtn{font-size:1.355em}#paper .ft{font-size:1.111em}
+#paper .l{gap:.593em}#paper .li{gap:.444em}#paper .kv{gap:1.037em}
+/* PC: the print buttons and the total stay in view when the bill is longer than the screen */
+#sideTot{display:none}
+@media(min-width:1000px){#v-bill .side>.acts{position:sticky;bottom:0;z-index:2;background:var(--page);padding:8px 0;margin-bottom:0}#sideTot{display:block;flex-basis:100%;text-align:center;font-size:18px}}
 /* v49: jump to the bill lines, next-order button, nav badge on PC */
 #itemsHead{scroll-margin-top:70px}
 #dockNext{white-space:nowrap}
@@ -379,6 +387,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
         <h2>ตัวอย่างบิล</h2>
         <div class="paper rc" id="paper"></div>
         <div class="acts" style="justify-content:center">
+          <b id="sideTot"></b>
           <button class="blk" id="print">พิมพ์บิล</button>
           <button id="copy">คัดลอกเป็นข้อความ</button>
           <button id="newBill" title="เก็บบิลนี้ไว้ในหน้าออเดอร์ แล้วเริ่มใบใหม่">บิลใหม่</button>

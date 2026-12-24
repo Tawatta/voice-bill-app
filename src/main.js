@@ -264,7 +264,7 @@ function saveDraft(){if(!draftReady)return;try{if(items.length&&!justPrinted)loc
 function restoreDraft(){draftReady=true;try{const d=JSON.parse(localStorage.getItem('draftBill')||'null');if(!d||items.length||!d.items?.length||Date.now()-d.at>3*864e5)return;
   items=d.items;$('#cust').value=d.cust||'';$('#paid').checked=!!d.paid;openedAs=d.opened||'';if(d.edit){const b=bills.find(x=>x.id===d.edit)||d.bill;if(b){editingBill=b;$('#docno').value=d.doc||b.doc;setSource((b.imgId||b.orig||b.src)?inboxSource(b):null)}}
   if(d.fromInbox){fromInbox=d.fromInbox;fromInboxDraft=d.draft||null;if(d.draft)setSource(inboxSource(d.draft));checkDraft()}renderItems();toast('เปิดบิลที่ลงค้างไว้ให้แล้ว ('+items.length+' รายการ)',4000)}catch{}}
-function renderPaper(){renderDock();renderSrcCount();saveDraft();$('#paper').innerHTML=receipt(current());$('#lastBox').style.display=items.some(i=>i.price===''&&lastFor(i))?'flex':'none'}
+function renderPaper(){renderDock();renderSrcCount();saveDraft();$('#paper').innerHTML=receipt(current());$('#sideTot').textContent=items.some(i=>i.price!=='')?'รวม '+$('#paper .gtn').textContent+' บาท':'';$('#lastBox').style.display=items.some(i=>i.price===''&&lastFor(i))?'flex':'none'}
 /* ---------- last price per customer ---------- */
 const ckey=c=>'c'+hkey(c);const ikey=i=>i.pid?('p'+String(i.pid).replace(/[^A-Za-z0-9_-]/g,'')):('n'+hkey(i.name));
 function lastFor(it){const c=$('#cust').value.trim();if(!c||!it.name)return null;const d=prices[ckey(c)];return d&&d.items?d.items[ikey(it)]||null:null}
@@ -651,7 +651,8 @@ let printShown=false;addEventListener('beforeprint',()=>{printShown=true});
 /* Where the bill sits on the 80mm roll: width and a left(-)/right(+) shift in mm, set in ตั้งค่า (the TM-T82X prints a little off centre). */
 function printGeo(){const w=Math.min(80,Math.max(48,+settings.pw||72)),x=Math.max(-10,Math.min(10,settings.px===''||settings.px==null?-1.5:+settings.px||0));return {w,x,ml:`calc(${((80-w)/2).toFixed(2)}mm + ${x}mm)`}}
 function applyPrintCss(){const g=printGeo();let st=document.getElementById('printGeo');if(!st){st=document.createElement('style');st.id='printGeo';document.head.appendChild(st)}
-  st.textContent=`@media print{#printArea{width:${g.w}mm!important;margin:0 0 0 ${g.ml}!important}}`}
+  st.textContent=`@media print{#printArea{width:${g.w}mm!important;margin:0 0 0 ${g.ml}!important}}`;
+  document.documentElement.style.setProperty('--pe',((g.w-3)*96/25.4/13.5).toFixed(3))} // preview wraps where the 13.5px print does
 function receiptPage(b){const g=printGeo();
   const css=[...document.querySelectorAll('style')].map(x=>x.textContent).join('\n').match(/\.rc[^{]*\{[^}]*\}/g)?.join('\n')||'';
   return `<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>บิล ${esc(b.doc)}</title>
