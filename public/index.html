@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="shop-v95">
+<meta name="app-version" content="shop-v96">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ลงบิลด้วยเสียง</title>
 <meta name="theme-color" content="#00a86b">
@@ -302,10 +302,19 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
 #buyForm .bf2{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
 #buyForm .brow{display:grid;grid-template-columns:minmax(0,1fr) 70px 90px 90px 100px 36px;gap:6px;align-items:center}
 #buyForm .brow.bad input.b-name{border-color:#e88aa4;background:var(--pk)}
-#buyForm .bhead{font-size:12px;color:var(--mute)}
-#buyForm .bimg{max-width:100%;max-height:360px;object-fit:contain;border-radius:10px;border:1px solid var(--line)}
+#buyForm .brow.off input.b-tot{border-color:#e88aa4;background:var(--pk)}
+#buyForm .bhead{font-size:12px;color:var(--mute)}#buyForm .bhead[hidden]{display:none}
+#buyForm .bag{border:1px solid var(--line);border-radius:12px;padding:10px;display:grid;gap:10px;background:var(--bg)}
+#buyForm .bagh{display:grid;grid-template-columns:minmax(0,1fr) 44px;gap:8px}#buyForm .bagh select{font-weight:700}
+#buyForm .bags{display:grid;grid-template-columns:repeat(auto-fill,minmax(68px,1fr));gap:8px}
+#buyForm .bags label{margin:0;text-align:center;font-size:15px;color:var(--mute)}#buyForm .bags label.on{color:var(--ink);font-weight:700}
+#buyForm .bags input{text-align:center;padding:8px 4px}#buyForm .bags .on input{border-color:var(--g);font-weight:700}#buyForm .bags .un input{border-color:#e88aa4;background:var(--pk)}
+#buyForm .bagn{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}#buyForm .bagn label{margin:0;font-size:13px}
+#buyForm .bagst,#buyForm .bagq,#bSumChk{margin:0;font-size:15px}#buyForm .bagq{color:light-dark(#9a5b00,#f1c27a)}
+#buyForm .bagst.ok,#bSumChk.ok{color:var(--gd);font-weight:600}#buyForm .bagst.no,#bSumChk.no{color:var(--pkink);background:var(--pk);border-radius:8px;padding:6px 10px;font-weight:600}
+#buyForm .bimg{cursor:zoom-in;max-width:100%;max-height:360px;object-fit:contain;border-radius:10px;border:1px solid var(--line)}
 #buyForm .bnote{font-size:13px;color:var(--mute)}
-@media(max-width:600px){#buyForm .brow{grid-template-columns:repeat(4,minmax(0,1fr)) 36px}#buyForm .brow .b-name{grid-column:1/-1}#buyForm .bhead{display:none}}
+@media(max-width:600px){#buyForm .brow{grid-template-columns:repeat(4,minmax(0,1fr)) 36px}#buyForm .brow .b-name{grid-column:1/-1}#buyForm .bhead{display:none}#buyForm .brow input,#buyForm .brow select{padding-left:8px;padding-right:4px}#buyForm .brow input[type=number]{-moz-appearance:textfield}#buyForm .bag{padding:8px}}
 .buyrow{display:flex;gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);background:var(--surf);cursor:pointer}
 .buyrow .who{flex:1;min-width:0}.buyrow .who span{display:block;font-size:13px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .buyrow em{font-style:normal;font-weight:700}
