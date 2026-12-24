@@ -7,6 +7,7 @@
 const UNITS = ['ลัง', 'แพ็ค', 'โหล', 'กระสอบ', 'ถุง', 'ขวด', 'กล่อง', 'ชิ้น', 'กก.', 'แกลลอน', 'ถัง', 'มัด', 'ห่อ', 'ซอง', 'กระป๋อง', 'ปี๊บ', 'แผง', 'ม้วน'];
 
 import MENU_PNG from './menu.js';
+import { readTotals, syncLine } from './price.js';
 let botUrlSaved = false, menuChecked = false;
 
 export default {
@@ -216,7 +217,7 @@ function priceOnly(text, draft) {
   const idx = nums.length === open.length ? open : nums.length === its.length ? its.map((_, k) => k) : null;
   if (!idx) return null;
   const items = its.map(i => ({ ...i }));
-  idx.forEach((k, j) => { const i = items[k]; i.each = nums[j]; i.price = Math.round(nums[j] * (+i.qty || 1) * 100) / 100; });
+  idx.forEach((k, j) => { const i = items[k]; delete i.sum; i.each = nums[j]; i.price = Math.round(nums[j] * (+i.qty || 1) * 100) / 100; });
   return items;
 }
 async function memberName(env, gid, uid, room) {
@@ -621,14 +622,17 @@ async function order(env, db, ev, who, input) {
       nou: !String(x.unit || '').trim(),
       each: calcOf(x) ? calcOf(x) : +x.each > 0 ? +x.each : '',
       price: calcOf(x) ? Math.round(calcOf(x) * (+x.qty || 1) * 100) / 100 : +x.total > 0 ? +x.total : (+x.each > 0 ? Math.round(+x.each * (+x.qty || 1) * 100) / 100 : ''),
+      calc: calcOf(x) ? String(x.calc) : '',
     };
   });
+  readTotals(items0, text);
   let items = pf ? pf : perUnit(fixItems(items0, text, draft, isEdit), text);
   await bagPick(db, items, products).catch(e => console.log('bags', e));
   try { fixUnits(items, products, text, hab); } catch (e) { console.log('units', e); }
   await unitByPrice(db, items, products, hab).catch(e => console.log('unitprice', e));
-  for (const i of items) delete i.nou;
+  for (const i of items) { delete i.nou; delete i.calc; delete i.grp; }
   await fillPrices(db, items, hab, draft).catch(e => console.log('prices', e));
+  items.forEach(syncLine);
   const short = s => (s.length > 200 ? s.slice(0, 200) + '…' : s);
   // the AI says it is just talk and the words don't look like the shop's items: stay quiet, no draft
   if (G && !isEdit && !joinTo && !input.force && r.chat && input.kind !== 'image' && (input.maybe || (!items.some(i => i.pid) && !ORDER_UNIT.test(text)))) return left('บอทอ่านแล้วคิดว่าเป็นข้อความคุยกัน');
@@ -749,7 +753,7 @@ function fixItems(items, text, draft, isEdit) {
     const o = old.find(b => norm(b.raw) === norm(it.raw) || (b.pid && b.pid === it.pid));
     // an edit only changes the lines it talks about
     if (o && !about(o, text)) return { ...o };
-    const f = formulas.find(f => about(it, f.line) || (isEdit && o && about(o, f.line)));
+    const f = !it.grp && formulas.find(f => about(it, f.line) || (isEdit && o && about(o, f.line)));
     const n = { ...it };
     if (f) { if (n.qty === f.a || n.qty === f.b || n.qty > 200) n.qty = o ? o.qty : 1; n.each = f.total; n.price = Math.round(f.total * (+n.qty || 1) * 100) / 100; } // A*B = ONE unit's price
     if (n.qty >= 100 && !n.price && !n.each && !o) { n.each = n.qty; n.qty = 1; n.price = n.each; } // a price read as the quantity
@@ -1177,7 +1181,7 @@ async function confirmDraft(env, db, id, b, who) {
   const settings = (await db.get('config/settings')) || {};
   const n = await nextDocNo(env, db, +settings.nextDoc || 1);
   const now = Date.now();
-  const items = (b.items || []).map(i => ({ name: i.name, qty: i.qty, unit: i.unit, each: i.each || '', price: i.price === undefined ? '' : i.price, pid: i.pid || null, ...(i.raw && i.raw !== i.name ? { raw: String(i.raw).slice(0, 80) } : {}) }));
+  const items = (b.items || []).map(i => syncLine({ ...i })).map(i => ({ name: i.name, qty: i.qty, unit: i.unit, each: i.each || '', price: i.price === undefined ? '' : i.price, pid: i.pid || null, ...(i.raw && i.raw !== i.name ? { raw: String(i.raw).slice(0, 80) } : {}) }));
   const bill = { doc: String(n), customer: b.customer || '', date: now, created: now, items, total: items.reduce((a, i) => a + (+i.price || 0), 0), by: who, from: 'line', key: rnd(16), unpaid: !b.paid, ...(b.paid ? { paidAt: now } : {}), got: b.first || b.at || now, urgent: !!b.urgent };
   // keep the original order (photo / typed text / replies) with the bill, so it can still be checked after the draft is gone
   for (const k of ['imgId', 'imgKey', 'orig', 'origKind', 'src', 'parts', 'group', 'readN', 'skipped', 'tk']) if (b[k] !== undefined && b[k] !== null && b[k] !== '') bill[k] = b[k];
@@ -1519,7 +1523,7 @@ async function billFlex(id, b, shop, edited, env) {
   const row = (i, n) => ({
     type: 'box', layout: 'horizontal', spacing: 'sm', action: { type: 'postback', label: 'แก้', data: `fx:${id}:${n}`, displayText: `แก้ ${i.raw || i.name}`.slice(0, 300) }, contents: [
       { type: 'text', text: String(i.qty), flex: 1, size: 'sm' },
-      { type: 'text', text: `${i.name} ${uDesc(i)}${i.auto ? (i.auto === 'c' ? ' · ราคาครั้งก่อน' : ' · ราคาล่าสุดร้าน') : ''}${i.warn ? ` ⚠️ ราคาปกติ ${money(i.warn)} ตรวจด้วย` : ''}`, flex: 7, size: 'sm', wrap: true, color: !i.pid ? '#C0392B' : i.warn ? '#B9770E' : '#111111' },
+      { type: 'text', text: `${i.name} ${uDesc(i)}${i.auto ? (i.auto === 'c' ? ' · ราคาครั้งก่อน' : ' · ราคาล่าสุดร้าน') : ''}${i.warn ? ` ⚠️ ราคาปกติ ${money(i.warn)} ตรวจด้วย` : ''}${i.sum ? ` ⚠️ ในตั๋วเขียนยอด ${money(i.sum)} ตรวจราคา` : ''}`, flex: 7, size: 'sm', wrap: true, color: !i.pid ? '#C0392B' : i.warn || i.sum ? '#B9770E' : '#111111' },
       { type: 'text', text: i.price === '' ? '-' : Number(i.price).toLocaleString('en-US'), flex: 3, size: 'sm', align: 'end' },
     ],
   });
@@ -1787,9 +1791,12 @@ async function readOnly(env, db, input) {
     let p = exactPick(products, String(x.said || '')) || (x.id && byId.get(String(x.id)));
     if (p && !sizeOk(String(x.said || ''), p)) p = null;
     return { pid: p ? p.id : null, name: p ? p.name : cleanName(String(x.said || '?')), raw: String(x.said || ''), qty: +x.qty || 1, unit: String(x.unit || (p && hab && (hab.list.find(h => h.p.id === p.id) || {}).unit) || (p && p.unit) || 'ลัง'),
-      each: calcOf(x) ? calcOf(x) : +x.each > 0 ? +x.each : '', price: calcOf(x) ? Math.round(calcOf(x) * (+x.qty || 1) * 100) / 100 : +x.total > 0 ? +x.total : (+x.each > 0 ? Math.round(+x.each * (+x.qty || 1) * 100) / 100 : '') };
+      each: calcOf(x) ? calcOf(x) : +x.each > 0 ? +x.each : '', price: calcOf(x) ? Math.round(calcOf(x) * (+x.qty || 1) * 100) / 100 : +x.total > 0 ? +x.total : (+x.each > 0 ? Math.round(+x.each * (+x.qty || 1) * 100) / 100 : ''),
+      calc: calcOf(x) ? String(x.calc) : '' };
   });
+  readTotals(items0, text);
   const items = perUnit(fixItems(items0, text, null, false), text);
+  for (const i of items) { delete i.calc; delete i.grp; syncLine(i); }
   let customer = String(r.customer || '').trim();
   if (customer && !mentioned(customer, text)) customer = '';
   customer = cleanCust(customer);
@@ -1964,7 +1971,7 @@ function warehouseOnly(text) {
 function perUnit(items, text) {
   const lines = String(text || '').split('\n');
   for (const i of items) {
-    const q = +i.qty || 0; if (q <= 1 || !i.raw || i.calc) continue;
+    const q = +i.qty || 0; if (q <= 1 || !i.raw || i.calc || i.grp) continue;
     const r = norm(i.raw); if (r.length < 2) continue;
     const l = lines.find(x => norm(x).includes(r)) || lines.find(x => mentioned(i.raw, x));
     if (!l || /รวม|=|ทั้งหมด|\*|x\s*\d|×/.test(l)) continue;
@@ -2006,9 +2013,11 @@ async function transcribe(env, input) {
 - บิลที่พิมพ์: แต่ละบรรทัดเป็น "จำนวน ชื่อสินค้า (ราคาต่อหน่วย/หน่วย) ยอดรวม" เช่น "3 อร่อยดีเล็ก (800.00/ลัง) 2,400.00" → "อร่อยดีเล็ก | 3 | ลัง | @800 | =2400" ถ้าบรรทัดยาวจนชื่อหรือราคาต่อหน่วยตกไปบรรทัดถัดไป ให้รวมเป็นรายการเดียว
 - ลายมือ: มักเขียน "ชื่อสินค้า จำนวน หน่วย @ราคา" ตัว @ เขียนด้วยมือมักดูคล้ายเลข 8 หรือ ช/ง ที่อยู่หน้าราคา เช่น "ลัง 8865" คือ ลัง @865, "ลัง81005" คือ ลัง @1005 ตัวเลขที่อยู่หลังหน่วยคือราคาต่อหน่วย หน่วยมักเขียนย่อ เช่น "ล" "ลง" = ลัง, "กล" = กล่อง ตัวเลขไทย ๑๒๓ ให้แปลงเป็นเลขอารบิก
 - ถ้าราคาเขียนเป็นสูตร เช่น "20*76" ให้คัดลอกตามที่เขียน ขนาดแบบ "6/11" ในชื่อสินค้าคือ 6*11 ไม่ใช่วันที่
+- ปีกกา } วงเล็บ หรือเส้นที่ลากรวมหลายบรรทัด แล้วเขียนราคาไว้ครั้งเดียว เช่น "ถุงมือ L 3 แพ็ค" กับ "ถุงมือ M 2 แพ็ค" มีปีกการวมและเขียน 155x5 ช่องยอด 775: 155 คือราคาต่อหน่วยของทุกบรรทัดในปีกกา 5 คือจำนวนรวม และ 775 คือยอดรวมของทั้งกลุ่ม ให้เขียน @155 ทุกบรรทัดในกลุ่ม เว้นช่องยอดรวมว่าง ไม่ต้องคัดลอก "155x5" และห้ามเอา 775 ไปใส่เป็นยอดของบรรทัดใดบรรทัดหนึ่ง
+- ตัวเลขคอลัมน์ขวาสุดของใบสั่ง (มักเขียนแยกบนกระดาษอีกแถบ) ที่เท่ากับ ราคาต่อหน่วย x จำนวน คือยอดรวมบรรทัด ให้ใส่ช่อง =ยอดรวม ไม่ใช่ราคาต่อหน่วย
 - ขนาดถุงพลาสติกเขียนเป็น ความกว้างxความยาว เช่น "8x16" "6x14" "9x18" ตัว x มักเขียนเล็กจนดูเหมือนเลข 8 หรือวงกลม ("8816" "6814" คือ 8*16 6*14) ให้คัดลอกเป็น "8*16" ถุงขายเป็น ลูก มัด พับ โล
 - บางใบเขียนราคาก่อนจำนวน เช่น "คนอร์ 120g 840 1 ห" = คนอร์ 120g | 1 | ห่อ | @840 (ตัวเลขหลักร้อยขึ้นไปมักเป็นราคา ตัวเลขน้อยๆ 1-20 มักเป็นจำนวน) "ห" มักย่อจาก ห่อ "ลก" = ลูก
-- ตัวเลขที่พิมพ์แปะไว้ข้างบรรทัดสินค้า (เช่น 800, 820) คือราคาต่อหน่วยของบรรทัดนั้น ถ้าตัวเลขแปะอยู่คร่อมระหว่างสองบรรทัด ให้เป็นของบรรทัดที่อยู่ระดับเดียวกับตัวเลขมากที่สุด ห้ามใช้ราคาเดียวซ้ำสองบรรทัด และต้องคัดลอกทุกบรรทัดสินค้าในรูปให้ครบ แม้บรรทัดนั้นไม่มีราคา
+- ตัวเลขที่พิมพ์แปะไว้ข้างบรรทัดสินค้า (เช่น 800, 820) คือราคาต่อหน่วยของบรรทัดนั้น ถ้าตัวเลขแปะอยู่คร่อมระหว่างสองบรรทัด ให้เป็นของบรรทัดที่อยู่ระดับเดียวกับตัวเลขมากที่สุด ห้ามใช้ราคาเดียวซ้ำสองบรรทัด (ยกเว้นมีปีกการวม) และต้องคัดลอกทุกบรรทัดสินค้าในรูปให้ครบ แม้บรรทัดนั้นไม่มีราคา
 - ไม้เสียบ (ไม้ลูกชิ้น): มักเขียนเป็นแถวตัวเลข "ขนาด - จำนวน" เช่น "6 - 2" "7 - 2" "- 8 - 2" (อาจมีคำว่า ไม้ เขียนหน้าแถวแรก) ให้คัดลอกตามที่เขียนทีละบรรทัดเป็น "6 - 2" ห้ามเดาเป็นสินค้าอื่น (เช่น ถุง 6*14) และห้ามข้ามแถว ถ้ามีราคาเขียนข้างกลุ่ม (เช่น 230) ให้เขียนเป็นบรรทัดแยกหลังกลุ่มนั้น
 - เส้นขีดหรือ "—" หรือ "—〃" / "〃" / ″ แทนชื่อ (เขียนสีอะไรก็ได้ รวมถึงสีแดง) แปลว่าชื่อเดียวกับบรรทัดบน ให้เขียนชื่อสินค้าเต็มซ้ำ (เช่น บรรทัดบน "รสดีหมูโล" บรรทัดนี้ "〃 13บ." = "รสดีหมู 13บ.") ขีดซ้ำชื่อไม่ใช่เครื่องหมาย ก ถ้ามีขีดฆ่าแก้ตัวเลข ให้ใช้ตัวเลขใหม่ เครื่องหมายถูก ✓ ไม่ต้องคัดลอก
 - ไม่ต้องคัดลอก ชื่อร้าน ที่อยู่ เบอร์โทร เลขที่บิล วันที่ หัวตาราง Total Unit ยอดรวมทั้งบิล ข้อความท้ายบิล หรือคำสั่งอื่นๆ เช่น "รอ" "รอโทรศัพท์" "โอน"
@@ -2044,7 +2053,7 @@ ${input.text}
 - items: เฉพาะสินค้าที่สั่ง (ไม่เอาชื่อร้าน ที่อยู่ ยอดรวมท้ายบิล) แต่ละรายการมี
   said (เฉพาะชื่อสินค้าที่เขียน ไม่รวมจำนวน หน่วย ราคา เช่น "ช้อนไก่คู่สีขาวสามหิ้ว380" → said "ช้อนไก่คู่สีขาว" qty 3 unit "หิ้ว" each 380), id (id สินค้าที่ตรงที่สุดจากรายการ ถ้าไม่มั่นใจให้เป็น ""), qty (จำนวน), unit (หน่วย ถ้าไม่ได้บอกให้เป็น ""),
   each (ราคาต่อหน่วย เช่น "@800" "ลังละ 800" หรือตัวเลขเดี่ยวๆ ท้ายบรรทัดที่ไม่ได้บอกว่าเป็นยอดรวม ถ้าไม่มีให้เป็น 0),
-  total (ยอดรวมของบรรทัด เฉพาะที่เขียนไว้ชัดว่าเป็นยอดรวม เช่น "=2400" หรือคอลัมน์ขวาของบิลที่พิมพ์ ถ้าไม่มีให้เป็น 0),
+  total (ยอดรวมของบรรทัด เฉพาะที่เขียนไว้ชัดว่าเป็นยอดรวม เช่น "=2400" หรือคอลัมน์ขวาของบิลที่พิมพ์ ถ้าไม่มีให้เป็น 0 ถ้าเป็นยอดที่รวมหลายบรรทัดให้เป็น 0),
   calc (ถ้าท้ายบรรทัดเขียนเป็นสูตรคูณ เช่น "20*76" "97x30" ให้ใส่สูตรตามที่เขียน เช่น "20*76" ไม่งั้นเป็น "") สูตรนี้คูณแล้วได้ยอดรวมของบรรทัด เช่น น้ำหนัก×ราคาต่อโล หรือ ราคาต่อแพ็ค×จำนวนแพ็คในลัง ("เห็ดหอม 1 ลัง 225*12" = qty 1 ลัง calc "225*12") ตัวเลขในสูตรไม่ใช่จำนวน เช่น "6/11 เด็ก 1 ลูก 20*76" = said "6/11 เด็ก" qty 1 unit "ลูก" calc "20*76" (1 ลูกหนัก 20 โล โลละ 76 รวม 1520) และ each เป็น 0
 จำนวน: ตัวเลขไทยหรือคำ เช่น หนึ่ง สอง สาม ห้า สิบ = 1 2 3 5 10 ตัวเลขที่อยู่หลังหน่วยคือราคา ไม่ใช่จำนวน ("สามหิ้ว380" = 3 หิ้ว ราคา 380) จำนวนไม่ควรเกิน 100 ถ้าเกินน่าจะเป็นราคา บางบรรทัดเขียนราคาก่อนจำนวน ("840 1 ห่อ" = 1 ห่อ @840)
 ขนาดแบบ "6/11" "3/5" ในชื่อสินค้า = "6*11" "3*5" (ไม่ใช่วันที่)
