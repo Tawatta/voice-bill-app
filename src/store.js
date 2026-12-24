@@ -9,6 +9,10 @@ import {
   getDocsFromServer, documentId, Timestamp, GeoPoint, Bytes, DocumentReference,
 } from 'firebase/firestore';
 import { firebaseConfig, LOGIN_DOMAIN } from './config.js';
+import { allPages } from './pages.js';
+
+/* The newest bills every page works from (ออเดอร์ goes back 3 days): enough for about 50 bills a day. */
+const RECENT = 150;
 
 export const cloud = !!(firebaseConfig && firebaseConfig.apiKey);
 
@@ -70,9 +74,9 @@ function localStore() {
     async deleteProduct(id) { const a = all('products').filter(x => x.id !== id); LS.set('products', a); emit('products', a); },
     onSettings(cb) { subs.settings.push(cb); cb(all('settings')); },
     async saveSettings(s) { LS.set('settings', s); emit('settings', s); },
-    onRecentBills(cb) { subs.bills.push(cb); cb(all('bills').slice(0, 60)); },
-    async saveBill(b) { const a = all('bills').filter(x => x.id !== b.id); a.push(b); a.sort((x, y) => y.created - x.created); LS.set('bills', a.slice(0, 3000)); emit('bills', a.slice(0, 60)); },
-    async patchBill(id, f) { const a = all('bills'); const i = a.findIndex(x => x.id === id); if (i >= 0) { a[i] = { ...a[i], ...f }; LS.set('bills', a); emit('bills', a.slice(0, 60)); } },
+    onRecentBills(cb) { subs.bills.push(cb); cb(all('bills').slice(0, RECENT)); },
+    async saveBill(b) { const a = all('bills').filter(x => x.id !== b.id); a.push(b); a.sort((x, y) => y.created - x.created); LS.set('bills', a.slice(0, 3000)); emit('bills', a.slice(0, RECENT)); },
+    async patchBill(id, f) { const a = all('bills'); const i = a.findIndex(x => x.id === id); if (i >= 0) { a[i] = { ...a[i], ...f }; LS.set('bills', a); emit('bills', a.slice(0, RECENT)); } },
     async loadRange(from, to) { return all('bills').filter(b => b.created >= from && b.created < to); },
     async loadUnpaid() { return all('bills').filter(b => b.unpaid); },
     async loadPaid(from) { return all('bills').filter(b => b.paidAt >= from); },
@@ -155,6 +159,8 @@ function firebaseStore() {
   let syncEpoch = null;
   const epoch = () => syncEpoch || (syncEpoch = getDoc(doc(db, 'config', 'sync')).then(s => (s.exists() && +s.data().epoch) || 0).catch(() => 0));
   const bumpEpoch = () => setDoc(doc(db, 'config', 'sync'), { epoch: Date.now() }, { merge: true }).catch(() => {});
+  // every bill that fits, however many there are
+  const billsWhere = async (...parts) => (await allPages(async (after, n) => (await getDocs(query(collection(db, 'bills'), ...parts, ...(after ? [startAfter(after)] : []), limit(n)))).docs)).map(d => ({ ...d.data(), id: d.id }));
   const synced = {};
   function syncColl(name, cb) {
     const K = 'sync:' + (firebaseConfig.projectId || '') + ':' + name;
@@ -228,18 +234,15 @@ function firebaseStore() {
     },
     onSettings(cb) { watch(doc(db, 'config', 'settings'), s => cb(s.exists() ? s.data() : null)); },
     saveSettings(s) { return setDoc(doc(db, 'config', 'settings'), s); },
-    onRecentBills(cb) { watch(query(collection(db, 'bills'), orderBy('created', 'desc'), limit(60)), s => cb(s.docs.map(d => ({ ...d.data(), id: d.id })))); },
+    onRecentBills(cb) { watch(query(collection(db, 'bills'), orderBy('created', 'desc'), limit(RECENT)), s => cb(s.docs.map(d => ({ ...d.data(), id: d.id })))); },
     // merge: fields this device doesn't know about (delivered photo set by the LINE bot, etc.) are never wiped by an edit
     saveBill(b) { const { id, ...rest } = b; return setDoc(doc(db, 'bills', id), rest, { merge: true }); },
     // change only a few fields (paid / cancelled) so an older copy of the bill on this device can't undo someone else's change
     patchBill(id, f) { return setDoc(doc(db, 'bills', id), f, { merge: true }); },
     saveClip(id, c) { return setDoc(doc(db, 'voiceClips', id), { ...c, bytes: String(c.audio || '').length }); },
-    async loadPaid(from) { const s = await getDocs(query(collection(db, 'bills'), where('paidAt', '>=', from), limit(1000))); return s.docs.map(d => ({ ...d.data(), id: d.id })); },
-    async loadUnpaid() { const s = await getDocs(query(collection(db, 'bills'), where('unpaid', '==', true), limit(1000))); return s.docs.map(d => ({ ...d.data(), id: d.id })); },
-    async loadRange(from, to) {
-      const s = await getDocs(query(collection(db, 'bills'), where('created', '>=', from), where('created', '<', to), orderBy('created', 'desc'), limit(2000)));
-      return s.docs.map(d => ({ ...d.data(), id: d.id }));
-    },
+    loadPaid(from) { return billsWhere(where('paidAt', '>=', from)); },
+    loadUnpaid() { return billsWhere(where('unpaid', '==', true)); },
+    loadRange(from, to) { return billsWhere(where('created', '>=', from), where('created', '<', to), orderBy('created', 'desc')); },
     onStock(cb) {
       let st = {}, ins = [], a = false, b = false;
       const go = () => { if (a && b) cb(st, ins); };
