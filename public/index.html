@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="shop-v96">
+<meta name="app-version" content="shop-v97">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ลงบิลด้วยเสียง</title>
 <meta name="theme-color" content="#00a86b">
@@ -203,6 +203,7 @@ h2{font-size:20px}
 .srcbox .srcbtns{display:flex;align-items:center;gap:4px}#srcTools{display:inline-flex;gap:4px}#srcTools[hidden]{display:none}#srcTog{font-size:13px;margin-left:2px}@media(max-width:760px){#srcTog{display:none}.srcbox summary{padding:4px 6px 4px 10px}.srcbox summary button{min-width:34px;padding:0 7px}#srcHead{white-space:nowrap}}
 .srcbox summary button{font-size:13px;font-weight:600}
 #srcBody{overflow:auto;padding:0 10px 10px;font-size:15px}
+.srcpg{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}.srcpg button{min-height:38px;padding:4px 12px;border-radius:999px;font-size:15px}.srcpg button[aria-pressed=true]{border-color:var(--pri,#0b7a55);box-shadow:inset 0 0 0 1px var(--pri,#0b7a55);font-weight:700}.srcpg .pgcut{margin-left:auto}.srcsum,#srcSum{margin:0 0 6px}.srcsum{padding:6px 8px;border-radius:8px;background:light-dark(#e3f6ec,#12382a);font-size:14px}.oexp .oorig img+img{margin-top:8px}
 .srcimg{display:flex;justify-content:center;align-items:center;height:34vh;background:light-dark(#f4efd9,#1c180a);border-radius:8px;overflow:hidden}
 .srcbox[data-size=s] .srcimg{height:20vh}.srcbox[data-size=l] .srcimg{height:58vh}
 .srcimg img{max-width:100%;max-height:100%;object-fit:contain;display:block;cursor:zoom-in;transition:transform .15s}
@@ -286,6 +287,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
   .srccol .srcimg,.srccol .srcbox[data-size] .srcimg{height:calc(100vh - var(--pinTop,0px) - 90px)}
   .srccol .srcbox[data-size] .srcimg.side img{max-width:calc(100vh - var(--pinTop,0px) - 90px)}
   .srccol .srcbox:has(.srctx:not(.only)) .srcimg{height:calc(100vh - var(--pinTop,0px) - 90px - 14vh)}
+  .srccol .srcbox[data-size]:has(.srcpg) .srcimg{height:calc(100vh - var(--pinTop,0px) - 180px)}
   .srccol .srctx{max-height:12vh}.srccol .srcbox[data-size] .srctx.only{max-height:calc(100vh - var(--pinTop,0px) - 90px)}
 }
 @media(min-width:1000px) and (max-width:1399px){

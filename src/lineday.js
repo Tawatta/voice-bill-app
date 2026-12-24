@@ -31,7 +31,7 @@ export function initLineDay(d) {
   // the draft or bill of a ticket: what the app already has first, then the bills loaded for this page
   function find(id) {
     if (!id) return null;
-    const is = b => b.tk === id || b.id === id;
+    const is = b => b.tk === id || b.id === id || (b.tks || []).includes(id);
     const dr = d.inbox().find(is); if (dr) return { k: 'd', b: dr };
     const b = d.bills().find(is) || S.extra.get(id); if (b) return { k: 'b', b };
     return S.looked.has(id) ? null : undefined;
@@ -46,7 +46,7 @@ export function initLineDay(d) {
     looking = true;
     try {
       const l = await store.loadRange(S.from, Date.now() + DAY_MS);
-      for (const b of l) { S.extra.set(b.id, b); if (b.tk) S.extra.set(b.tk, b); }
+      for (const b of l) { S.extra.set(b.id, b); for (const t of [b.tk, ...(b.tks || [])]) if (t) S.extra.set(t, b); }
       miss.forEach(id => S.looked.add(id));
     } catch (e) { console.warn('line bills', e); }
     looking = false; changed();
