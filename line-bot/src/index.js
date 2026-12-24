@@ -8,6 +8,7 @@ const UNITS = ['ลัง', 'แพ็ค', 'โหล', 'กระสอบ', '
 
 import MENU_PNG from './menu.js';
 import { readTotals, syncLine } from './price.js';
+import { norm, grams, slipLines, warehouseOnly, sizeWord, sizeWords, trust } from './slip.js';
 let botUrlSaved = false, menuChecked = false;
 
 export default {
@@ -54,7 +55,7 @@ async function route(req, env, ctx, hold) {
     if (!menuChecked) { menuChecked = true; ctx.waitUntil(ensureMenu(env).catch(e => { menuChecked = false; console.log('menu', e); })); }
     if (!botUrlSaved) { botUrlSaved = true; ctx.waitUntil(fs(env).patch('config/line', { botUrl: url.origin }, ['botUrl']).catch(e => { botUrlSaved = false; console.log('botUrl', e); })); }
     // LINE work must finish within ~30s, so each event gets a deadline and answers before it.
-    ctx.waitUntil(hold.work = Promise.all((data.events || []).map(ev => handle(ev, { ...env, deadline: Date.now() + 23000 }).catch(async e => {
+    ctx.waitUntil(hold.work = Promise.all((data.events || []).map(ev => handle(ev, { ...env, deadline: Date.now() + 26000 }).catch(async e => {
       console.error('event failed', e && e.stack || e);
       if (ev.replyToken && !(ev.source && (ev.source.groupId || ev.source.roomId))) await reply(env, ev.replyToken, [{ type: 'text', text: 'ขอโทษครับ อ่านไม่สำเร็จ (' + String(e && e.message || e).slice(0, 120) + ') ลองส่งใหม่อีกครั้ง' }]).catch(() => {});
     }))));
@@ -542,7 +543,7 @@ async function order(env, db, ev, who, input) {
     }
     if (input.kind === 'audio') L.heard = text;
     if (G && input.kind === 'audio' && !input.force && !looksOrder(text)) return left(text ? 'บอทฟังแล้วคิดว่าไม่ใช่การสั่งของ' : 'บอทฟังเสียงนี้ไม่ออก', text ? null : 1); // a voice note that is just talk
-    if (input.kind === 'image') { const w = warehouseOnly(text); heard = text = w.text; input.skipped = w.skipped; }
+    if (input.kind === 'image') { const w = warehouseOnly(text); heard = text = sizeWords(w.text); input.skipped = w.skipped; }
     if (!text && G && (input.kind === 'image' || input.force)) return groupHold(env, db, input, who, 'อ่านตัวหนังสือในรูปไม่ออก');
     if (!text) return say([{ type: 'text', text: input.kind === 'image' ? 'อ่านตัวหนังสือในรูปไม่ออก ลองถ่ายใหม่ให้ชัด ตรง ไม่เอียง หรือพิมพ์/พูดมาแทนได้' : 'ฟังเสียงไม่ออก ลองพูดใหม่ใกล้ๆ ไมค์ หรือพิมพ์มาแทนได้' }]);
   }
@@ -607,15 +608,14 @@ async function order(env, db, ev, who, input) {
   if (hab) { const have = new Set(list.map(p => p.id)); hab.list.forEach(h => { if (!have.has(h.p.id)) list.push(h.p); }); }
   // prices only ("550 1060 1000") answering a ticket: put them on its lines in order, no AI
   const pf = quotedDraft && input.kind === undefined ? priceOnly(text, draft) : null;
-  const r = pf ? { mode: 'edit', customer: draft.customer || '', items: [] } : await gemini(env, { text, kind: input.kind, ocr: input.ocr, habits: hab, replied: quotedDraft, group: !!G && !input.force }, list, customers, draft);
+  const r = pf ? { mode: 'edit', customer: draft.customer || '', items: [] } : await gemini(env, { text, kind: input.kind, file: input.file, inline: input.inline, ocr: input.ocr, habits: hab, replied: quotedDraft, group: !!G && !input.force }, list, customers, draft);
   // a Reply to a ticket (or the same items re-sent with prices) is always a change of that ticket
   const isEdit = !!draft && (r.mode === 'edit' || (quotedDraft && !!G));
   const items0 = (r.items || []).filter(x => x && (x.id || x.said)).map(x => {
-    let p = exactPick(products, String(x.said || '')) || (x.id && byId.get(String(x.id)));
-    if (p && !sizeOk(String(x.said || ''), p)) p = null; // wrong size: leave it red rather than guess
+    const { p, see } = pickFor(products, byId, x, input, hab);
     return {
       pid: p ? p.id : null,
-      name: p ? p.name : cleanName(String(x.said || '?')),
+      see, name: p ? p.name : cleanName(see || '?'),
       raw: String(x.said || ''),
       qty: +x.qty || 1,
       unit: String(x.unit || (p && hab && (hab.list.find(h => h.p.id === p.id) || {}).unit) || (p && p.unit) || 'ลัง'),
@@ -627,6 +627,7 @@ async function order(env, db, ev, who, input) {
   });
   readTotals(items0, text);
   let items = pf ? pf : perUnit(fixItems(items0, text, draft, isEdit), text);
+  for (const i of items) { if (i.see) i.raw = i.see; delete i.see; } // the corrected word is what the person sees and what gets learned
   await bagPick(db, items, products).catch(e => console.log('bags', e));
   try { fixUnits(items, products, text, hab); } catch (e) { console.log('units', e); }
   await unitByPrice(db, items, products, hab).catch(e => console.log('unitprice', e));
@@ -668,6 +669,8 @@ async function order(env, db, ev, who, input) {
     orig: isEdit && draft && input.kind !== 'image' ? addOrig(draft.orig, who, input.kind === 'audio' ? '🎤 ' + heard : rawText) : input.kind === 'image' ? '' : String(input.kind === 'audio' ? heard : rawText).slice(0, 2000),
     origKind: isEdit && draft && draft.origKind && input.kind !== 'image' ? draft.origKind : (input.kind || 'text') };
   if (input.skipped && input.skipped.length) bill.skipped = input.skipped.slice(0, 40); // shown in the app: lines left off as front-shop (no ก)
+  if (input.weak || (isEdit && draft && draft.weak)) bill.weak = 1; // read by the small backup model: the app asks to check every line
+  if (input.readBy) bill.readBy = input.readBy;
   if (readN) bill.readN = readN; else if (isEdit && draft && draft.readN && items.length >= draft.items.length) bill.readN = draft.readN;
   if (isEdit && draft && draft.imgId) { bill.imgId = draft.imgId; bill.imgKey = draft.imgKey; }
   if (joinTo) {
@@ -955,6 +958,17 @@ async function unitByPrice(db, items, products, hab) {
   }
 }
 /* A name or nickname written exactly as one product (or a taught alias) wins over the AI's guess. */
+/* The product for one line the AI returned, and the word it stands for. Photos have a second word (see) read while looking at the
+   picture again, and must pass trust(); typed and spoken orders keep the AI's pick as before. */
+function pickFor(products, byId, x, input, hab) {
+  const said = String(x.said || ''), photo = input.kind === 'image' && !!input.file;
+  const see = photo ? sizeWord(String(x.see || '').trim()) || said : said;
+  const exact = exactPick(products, see);
+  let p = exact || (x.id && byId.get(String(x.id))) || null;
+  if (p && !sizeOk(see, p)) p = null; // wrong size: leave it red rather than guess
+  if (p && photo && !exact && !trust(p, { see, said, sure: x.sure, usual: !!(hab && hab.list.some(h => h.p.id === p.id)) })) p = null;
+  return { p, see };
+}
 function exactPick(products, said) {
   const n = norm(said); if (n.length < 2) return null;
   const hit = products.filter(p => norm(p.name) === n || p.aliases.some(a => norm(a) === n));
@@ -1184,7 +1198,7 @@ async function confirmDraft(env, db, id, b, who) {
   const items = (b.items || []).map(i => syncLine({ ...i })).map(i => ({ name: i.name, qty: i.qty, unit: i.unit, each: i.each || '', price: i.price === undefined ? '' : i.price, pid: i.pid || null, ...(i.raw && i.raw !== i.name ? { raw: String(i.raw).slice(0, 80) } : {}) }));
   const bill = { doc: String(n), customer: b.customer || '', date: now, created: now, items, total: items.reduce((a, i) => a + (+i.price || 0), 0), by: who, from: 'line', key: rnd(16), unpaid: !b.paid, ...(b.paid ? { paidAt: now } : {}), got: b.first || b.at || now, urgent: !!b.urgent };
   // keep the original order (photo / typed text / replies) with the bill, so it can still be checked after the draft is gone
-  for (const k of ['imgId', 'imgKey', 'orig', 'origKind', 'src', 'parts', 'group', 'readN', 'skipped', 'tk']) if (b[k] !== undefined && b[k] !== null && b[k] !== '') bill[k] = b[k];
+  for (const k of ['imgId', 'imgKey', 'orig', 'origKind', 'src', 'parts', 'group', 'readN', 'weak', 'skipped', 'tk']) if (b[k] !== undefined && b[k] !== null && b[k] !== '') bill[k] = b[k];
   if (b.by && b.by !== who) bill.sender = b.by;
   await db.set('bills/' + id, bill);
   await rememberPrices(db, bill).catch(e => console.log('remember', e));
@@ -1779,7 +1793,7 @@ async function readOnly(env, db, input) {
     input.vocab = products.map(p => [p.name, ...p.aliases].join(' / ')).join('\n');
     input.people = customers.slice(0, 300).join(', ');
     heard = text = (await transcribe(env, input)).trim();
-    if (input.kind === 'image') { const w = warehouseOnly(text); heard = text = w.text; input.skipped = w.skipped; }
+    if (input.kind === 'image') { const w = warehouseOnly(text); heard = text = sizeWords(w.text); input.skipped = w.skipped; }
     if (!text) return { customer: '', items: [], heard: '' };
   }
   text = maiLines(text);
@@ -1787,22 +1801,21 @@ async function readOnly(env, db, input) {
   const list = products.length <= 1200 ? products : shortlist(products, text);
   const hab = await habits(db, text, customers, null, byId).catch(() => null);
   if (hab) { const have = new Set(list.map(p => p.id)); hab.list.forEach(h => { if (!have.has(h.p.id)) list.push(h.p); }); }
-  const r = await gemini(env, { text, kind: input.kind, habits: hab }, list, customers, null);
+  const r = await gemini(env, { text, kind: input.kind, file: input.file, inline: input.inline, habits: hab }, list, customers, null);
   const items0 = (r.items || []).filter(x => x && (x.id || x.said)).map(x => {
-    let p = exactPick(products, String(x.said || '')) || (x.id && byId.get(String(x.id)));
-    if (p && !sizeOk(String(x.said || ''), p)) p = null;
-    return { pid: p ? p.id : null, name: p ? p.name : cleanName(String(x.said || '?')), raw: String(x.said || ''), qty: +x.qty || 1, unit: String(x.unit || (p && hab && (hab.list.find(h => h.p.id === p.id) || {}).unit) || (p && p.unit) || 'ลัง'),
+    const { p, see } = pickFor(products, byId, x, input, hab);
+    return { pid: p ? p.id : null, see, name: p ? p.name : cleanName(see || '?'), raw: String(x.said || ''), qty: +x.qty || 1, unit: String(x.unit || (p && hab && (hab.list.find(h => h.p.id === p.id) || {}).unit) || (p && p.unit) || 'ลัง'),
       each: calcOf(x) ? calcOf(x) : +x.each > 0 ? +x.each : '', price: calcOf(x) ? Math.round(calcOf(x) * (+x.qty || 1) * 100) / 100 : +x.total > 0 ? +x.total : (+x.each > 0 ? Math.round(+x.each * (+x.qty || 1) * 100) / 100 : ''),
       calc: calcOf(x) ? String(x.calc) : '' };
   });
   readTotals(items0, text);
   const items = perUnit(fixItems(items0, text, null, false), text);
-  for (const i of items) { delete i.calc; delete i.grp; syncLine(i); }
+  for (const i of items) { if (i.see) i.raw = i.see; delete i.see; delete i.calc; delete i.grp; syncLine(i); }
   let customer = String(r.customer || '').trim();
   if (customer && !mentioned(customer, text)) customer = '';
   customer = cleanCust(customer);
   if (customer && cat) customer = findCust(customer, cat.official, cat.alias).name || customer;
-  return { customer, items, heard, readN, skipped: (input.skipped || []).slice(0, 40) };
+  return { customer, items, heard, readN, weak: input.weak ? 1 : 0, skipped: (input.skipped || []).slice(0, 40) };
 }
 
 /* ---------------- product list ---------------- */
@@ -1812,11 +1825,6 @@ function parseCatalog(s) {
     return { id, name, unit: unit || '', aliases: aliases ? aliases.split('/').filter(Boolean) : [], units: units || '', rank: +rank || 0 };
   });
 }
-function norm(s) {
-  return String(s || '').toLowerCase().replace(/(\d)\s*[x×*\/]\s*(\d)/g, '$1$2').replace(/[๐-๙]/g, d => '๐๑๒๓๔๕๖๗๘๙'.indexOf(d)).replace(/กรัม/g, 'g')
-    .replace(/มิลลิลิตร|มล\.?|ml/g, 'ml').replace(/ลิตร/g, 'l').replace(/(?<=[\d/]\s*)(?:กิโลกรัม|กิโล|กก\.?)/g, 'kg').replace(/[\s\-_.,()\[\]\/'"]+/g, '');
-}
-function grams(s) { const a = []; for (let i = 0; i < s.length - 1; i++) a.push(s.slice(i, i + 2)); return a.length ? a : [s]; }
 function shortlist(products, text, max = 150) {
   if (products.length <= max) return products;
   const T = new Set(grams(norm(text)));
@@ -1865,8 +1873,9 @@ async function callGemini(env, parts, cfg, opt = {}) {
       if (left < 2500) throw last || new Error('AI ตอบช้าเกินไป');
       const wait = isFirst ? Math.min(left - 1500, opt.firstMs || 14000) : left - 1500;
       const r = await geminiOnce(env, env.GEMINI_KEY, models[i], parts, cfg, wait);
-      if (r.txt) { if (i) console.log('used backup model', models[i]); return r.txt; }
+      if (r.txt) { if (i) console.log('used backup model', models[i]); opt.used = models[i]; opt.better = isFirst; return r.txt; }
       last = r.err;
+      if (r.status === 400 && cfg.thinkingConfig && /think/i.test(r.msg)) { cfg = { ...cfg }; delete cfg.thinkingConfig; attempt--; continue; } // a model without this setting
       if (r.slow) { if (isFirst) { skipFirsts = true; break; } throw last; } // the better model was too slow: use the fast one
       if (r.status === 429) { quota = true; tired[models[i]] = Date.now() + (/PerDay/i.test(r.msg) ? 60 * 60e3 : 60e3); break; } // used up: try the next model
       if (r.status === 404 || isFirst) break;
@@ -1881,7 +1890,7 @@ async function callGemini(env, parts, cfg, opt = {}) {
     if (pparts && left > 3000) {
       const model = env.PAID_MODEL || env.AI_MODEL;
       const r = await geminiOnce(env, env.GEMINI_PAID_KEY, model, pparts, cfg, left - 1500, 'paid_');
-      if (r.txt) { console.log('used paid key', model); return r.txt; }
+      if (r.txt) { console.log('used paid key', model); opt.used = 'paid_' + model; return r.txt; }
       console.log('paid key failed', r.status, r.msg);
     }
   }
@@ -1947,26 +1956,6 @@ async function typhoonOCR(env, media) {
   throw new Error('Typhoon: no OCR model');
 }
 
-/* Handwritten slips: lines marked with a ก are warehouse items; unmarked (or only ✓) lines are front-shop items and stay off the bill.
-   Only when at least one line has the ก mark; otherwise every line is kept. */
-/* How many item lines the slip has, as written: the app compares it with the bill, so a line that was read but not entered is noticed. */
-function slipLines(text) { return String(text || '').split('\n').filter(l => /\|/.test(l) && /\d/.test(l) && !/^\s*ลูกค้า\s*:/.test(l)).length; }
-function warehouseOnly(text) {
-  const ls = String(text || '').split('\n');
-  const mark = l => (l.match(/^\s*\[(ก|✓|✔)\]\s*/) || [])[1] || '';
-  const isItem = l => /\|/.test(l) || /\d/.test(l);
-  const strip = l => l.replace(/^\s*\[(ก|✓|✔)\]\s*/, '');
-  const nK = ls.filter(l => mark(l) === 'ก').length, nT = ls.filter(l => /^\s*\[(✓|✔)\]/.test(l)).length, nI = ls.filter(l => !/^\s*ลูกค้า\s*:/.test(l) && isItem(l)).length;
-  // one "ก" on a long slip with no ✓ ticks at all is almost always a misread (a red ditto dash "—〃" before a line, 2026-12-23 รถ8119):
-  // a real mixed slip ticks the front-shop lines. Keep every line then.
-  if (!nK || (nK === 1 && nT === 0 && nI >= 5)) return { text: ls.map(strip).join('\n'), skipped: [] };
-  const keep = [], skipped = [];
-  for (const l of ls) {
-    if (mark(l) === 'ก' || /^\s*ลูกค้า\s*:/.test(l) || !isItem(l)) keep.push(strip(l));
-    else skipped.push(strip(l).split('|')[0].trim());
-  }
-  return { text: keep.join('\n'), skipped: skipped.filter(Boolean) };
-}
 /* The shop writes prices PER UNIT ("ทิชชู่ สองลัง 610" = 610 a ลัง, 1,220 in all). A lone number at the end of the
    item's line is the unit price unless the line says รวม / = / ทั้งหมด. */
 function perUnit(items, text) {
@@ -2012,7 +2001,7 @@ async function transcribe(env, input) {
 - คำว่า "สั่ง<ชื่อ>" เช่น "สั่งวินวิน" คือร้านที่ไปสั่งของมา ไม่ใช่ลูกค้า (ถ้าไม่มีชื่อลูกค้าอื่นเลยค่อยเว้นว่าง)
 จากนั้นรายการสินค้าบรรทัดละรายการ ในรูปแบบ "ชื่อสินค้า | จำนวน | หน่วย | @ราคาต่อหน่วย | =ยอดรวมบรรทัด" (ช่องที่ไม่มีให้เว้นว่าง)
 - บิลที่พิมพ์: แต่ละบรรทัดเป็น "จำนวน ชื่อสินค้า (ราคาต่อหน่วย/หน่วย) ยอดรวม" เช่น "3 อร่อยดีเล็ก (800.00/ลัง) 2,400.00" → "อร่อยดีเล็ก | 3 | ลัง | @800 | =2400" ถ้าบรรทัดยาวจนชื่อหรือราคาต่อหน่วยตกไปบรรทัดถัดไป ให้รวมเป็นรายการเดียว
-- ลายมือ: มักเขียน "ชื่อสินค้า จำนวน หน่วย @ราคา" ตัว @ เขียนด้วยมือมักดูคล้ายเลข 8 หรือ ช/ง ที่อยู่หน้าราคา เช่น "ลัง 8865" คือ ลัง @865, "ลัง81005" คือ ลัง @1005 ตัวเลขที่อยู่หลังหน่วยคือราคาต่อหน่วย หน่วยมักเขียนย่อ เช่น "ล" "ลง" = ลัง, "กล" = กล่อง ตัวเลขไทย ๑๒๓ ให้แปลงเป็นเลขอารบิก
+- ลายมือ: มักเขียน "ชื่อสินค้า จำนวน หน่วย @ราคา" ตัว @ เขียนด้วยมือมักดูคล้ายเลข 8 หรือ ช/ง ที่อยู่หน้าราคา เช่น "ลัง 8865" คือ ลัง @865, "ลัง81005" คือ ลัง @1005 ตัวเลขที่อยู่หลังหน่วยคือราคาต่อหน่วย หน่วยมักเขียนย่อ เช่น "ล" "ลง" = ลัง, "กล" = กล่อง ส่วน "ล" หรือ "ญ" ตัวเดียวที่อยู่ต่อท้ายชื่อสินค้า (ก่อนจำนวน) คือขนาด ล = เล็ก, ญ = ใหญ่ เช่น "อร่อย ล  1 ลัง" → "อร่อย ล | 1 | ลัง" ต้องคัดลอกไว้กับชื่อ หน่วย "โล" เขียนหวัดมักดูเหมือน "ใบ" หรือ "ใจ" ตัวเลขที่วงกลมไว้หรือเลขไทยที่ดูเหมือนวงกลม เช่น ๕ คือจำนวน ตัวเลขไทย ๑๒๓ ให้แปลงเป็นเลขอารบิก
 - ถ้าราคาเขียนเป็นสูตร เช่น "20*76" ให้คัดลอกตามที่เขียน ขนาดแบบ "6/11" ในชื่อสินค้าคือ 6*11 ไม่ใช่วันที่
 - ปีกกา } วงเล็บ หรือเส้นที่ลากรวมหลายบรรทัด แล้วเขียนราคาไว้ครั้งเดียว เช่น "ถุงมือ L 3 แพ็ค" กับ "ถุงมือ M 2 แพ็ค" มีปีกการวมและเขียน 155x5 ช่องยอด 775: 155 คือราคาต่อหน่วยของทุกบรรทัดในปีกกา 5 คือจำนวนรวม และ 775 คือยอดรวมของทั้งกลุ่ม ให้เขียน @155 ทุกบรรทัดในกลุ่ม เว้นช่องยอดรวมว่าง ไม่ต้องคัดลอก "155x5" และห้ามเอา 775 ไปใส่เป็นยอดของบรรทัดใดบรรทัดหนึ่ง
 - ตัวเลขคอลัมน์ขวาสุดของใบสั่ง (มักเขียนแยกบนกระดาษอีกแถบ) ที่เท่ากับ ราคาต่อหน่วย x จำนวน คือยอดรวมบรรทัด ให้ใส่ช่อง =ยอดรวม ไม่ใช่ราคาต่อหน่วย
@@ -2023,13 +2012,20 @@ async function transcribe(env, input) {
 - เส้นขีดหรือ "—" หรือ "—〃" / "〃" / ″ แทนชื่อ (เขียนสีอะไรก็ได้ รวมถึงสีแดง) แปลว่าชื่อเดียวกับบรรทัดบน ให้เขียนชื่อสินค้าเต็มซ้ำ (เช่น บรรทัดบน "รสดีหมูโล" บรรทัดนี้ "〃 13บ." = "รสดีหมู 13บ.") ขีดซ้ำชื่อไม่ใช่เครื่องหมาย ก ถ้ามีขีดฆ่าแก้ตัวเลข ให้ใช้ตัวเลขใหม่ เครื่องหมายถูก ✓ ไม่ต้องคัดลอก
 - ไม่ต้องคัดลอก ชื่อร้าน ที่อยู่ เบอร์โทร เลขที่บิล วันที่ หัวตาราง Total Unit ยอดรวมทั้งบิล ข้อความท้ายบิล หรือคำสั่งอื่นๆ เช่น "รอ" "รอโทรศัพท์" "โอน"
 - หัวข้อแบ่งส่วน เช่น "โกดังเพิ่ม" ไม่ใช่สินค้า ไม่ต้องคัดลอก แต่ให้คัดลอกรายการสินค้าทุกส่วนให้ครบ
-- เครื่องหมายหน้าบรรทัดสินค้า (ใบสั่งลายมือ): ถ้าหน้าบรรทัดมีเครื่องหมายรูปตัว "ก" หรือตะขอโค้งคล้าย ก / ∩ (มักสีแดงหรือสีน้ำเงิน) ให้ขึ้นต้นบรรทัดนั้นด้วย "[ก] " (ต้องเห็นรูปตัว ก หรือตะขอจริงๆ เส้นตรง ขีดซ้ำชื่อ หรือบรรทัดที่เขียนด้วยหมึกสีแดงเฉยๆ ไม่นับเป็น ก) ถ้ามีแค่เครื่องหมายถูก ✓ ให้ขึ้นต้นด้วย "[✓] " ถ้าไม่มีเครื่องหมายอะไรเลย ไม่ต้องใส่อะไร ดูทีละบรรทัดให้ดี (ก = ของโกดัง ส่วนบรรทัดอื่นเป็นของหน้าร้าน)
+- เครื่องหมาย ก ของบรรทัดสินค้า (ใบสั่งลายมือ): ดูทั้งหน้าบรรทัดและท้ายบรรทัด (หลังหน่วย) ถ้าบรรทัดไหนมีเครื่องหมายรูปตัว "ก" หรือตะขอโค้งคล้าย ก / ∩ / ᴖ (มักสีแดงหรือสีน้ำเงิน จะเขียนไว้ซ้ายหรือขวาก็ได้) ให้ขึ้นต้นบรรทัดนั้นด้วย "[ก] " เสมอ (ต้องเห็นรูปตัว ก หรือตะขอจริงๆ เส้นตรง ขีดซ้ำชื่อ หรือบรรทัดที่เขียนด้วยหมึกสีแดงเฉยๆ ไม่นับเป็น ก) ถ้ามีแค่เครื่องหมายถูก ✓ ให้ขึ้นต้นด้วย "[✓] " ถ้าไม่มีเครื่องหมายอะไรเลย ไม่ต้องใส่อะไร ดูทีละบรรทัดให้ดีว่าเครื่องหมายอยู่ระดับเดียวกับบรรทัดไหน (ก = ของโกดัง ส่วนบรรทัดอื่นเป็นของหน้าร้าน)
+- นับบรรทัดสินค้าในรูปก่อน แล้วคัดลอกให้ครบเท่าจำนวนนั้น เรียงจากบนลงล่าง ห้ามข้ามบรรทัดที่อ่านยาก
 - ห้ามเดา ห้ามแต่งเพิ่ม ถ้าในรูปไม่มีตัวหนังสือเลยให้ตอบว่างเปล่า`
     : 'ฟังเสียงนี้ ซึ่งเป็นคนสั่งของร้านขายส่งของชำ (ภาษาไทย) แล้วเขียนสิ่งที่พูดออกมาเป็นข้อความ ไม่ต้องอธิบายอื่น ถ้าไม่มีเสียงพูดให้ตอบว่างเปล่า\nคนพูดมักพูดเร็วและย่อชื่อสินค้า ให้เขียนชื่อสินค้าตามรายการสินค้าของร้านด้านล่างเมื่อเสียงใกล้เคียง (เช่น ได้ยิน "รอเรือ" แต่ในรายการมี "รสดี" ให้เขียน รสดี) และชื่อลูกค้าตามรายชื่อลูกค้า';
-  const hints = (input.heardHint ? `\n\nโทรศัพท์ฟังได้ว่า (อาจผิด ให้เชื่อเสียงมากกว่า): ${input.heardHint}` : '') + (input.vocab ? `\n\nรายการสินค้าของร้าน (ชื่อ / ชื่อเรียกอื่น):\n${input.vocab}\n\nลูกค้าที่เคยมี: ${input.people || '-'}${input.kind === 'image' ? '\n(ใช้รายการนี้ช่วยอ่านลายมือที่ไม่ชัด แต่ถ้าที่เขียนไม่ใช่สินค้าในรายการ ให้เขียนตามที่เห็น)' : ''}` : '');
+  const hints = (input.heardHint ? `\n\nโทรศัพท์ฟังได้ว่า (อาจผิด ให้เชื่อเสียงมากกว่า): ${input.heardHint}` : '') + (input.vocab ? `\n\nรายการสินค้าของร้าน (ชื่อ / ชื่อเรียกอื่น):\n${input.vocab}\n\nลูกค้าที่เคยมี: ${input.people || '-'}${input.kind === 'image' ? '\n(ใช้รายการนี้ช่วยอ่านลายมือที่ไม่ชัดเท่านั้น ให้เขียนคำตามตัวอักษรที่เห็นบนกระดาษ ไม่ต้องเติมให้เป็นชื่อเต็ม เช่น เขียนว่า "องุ่น" ให้ตอบ "องุ่น" ห้ามเปลี่ยนเป็นสินค้าอื่นที่ตัวอักษรไม่เหมือน ถ้าไม่แน่ใจให้เขียนเท่าที่อ่านได้)' : ''}` : '');
   // photos: a stronger model reads handwriting better; falls back to the fast one if it is slow or busy
   const inline = () => ({ mimeType: input.media.type || f.mimeType, data: b64(input.media.body) }); // the paid key's project can't see files uploaded with the free key
-  return callGemini(env, [{ text: prompt + hints }, { fileData: { mimeType: f.mimeType, fileUri: f.uri } }], {}, input.kind === 'image' ? { first: env.IMAGE_MODEL || 'gemini-3.5-flash', firstMs: 11000, inline } : { inline });
+  if (input.kind !== 'image') return callGemini(env, [{ text: prompt + hints }, { fileData: { mimeType: f.mimeType, fileUri: f.uri } }], {}, { inline });
+  input.file = f; input.inline = inline; // step 2 looks at the picture again
+  // Flash thinks at "medium" unless told otherwise and then often missed the time cap, which left the slip to the small model.
+  const opt = { first: env.IMAGE_MODEL || 'gemini-3.5-flash', firstMs: 13000, inline };
+  const out = await callGemini(env, [{ text: prompt + hints }, { fileData: { mimeType: f.mimeType, fileUri: f.uri } }], { thinkingConfig: { thinkingLevel: 'low' } }, opt);
+  input.readBy = opt.used || ''; input.weak = !!opt.used && !opt.better;
+  return out;
 }
 
 // Step 2: turn the order text into {customer, items} using the shop's product list.
@@ -2083,6 +2079,16 @@ ${input.replied ? 'ข้อความนี้กด "ตอบกลับ" 
   if (input.group && !draft) prompt += `
 
 ข้อความนี้มาจากกลุ่ม LINE ของครอบครัวที่คุยเรื่องอื่นปนกันด้วย ถ้าข้อความเป็นการคุยกันทั่วไป (นัดเวลา เรื่องเงิน/โอน ถามตอบ เล่าเรื่อง เบอร์โทร) ไม่ใช่การสั่งของ ให้ chat เป็น true และ items เป็น [] ถ้ามีรายการสินค้าที่สั่งให้ chat เป็น false`;
+  const photo = input.kind === 'image' && input.file;
+  if (photo) prompt += `
+
+แนบรูปใบสั่งจริงมาด้วย ข้อความออเดอร์ข้างบนเป็นการคัดลอกรอบแรก อาจอ่านลายมือผิด ให้ดูรูปซ้ำทีละบรรทัด:
+- items ต้องมีเท่ากับบรรทัดสินค้าในข้อความออเดอร์ เรียงลำดับเดิม ห้ามเพิ่มบรรทัดที่มีในรูปแต่ไม่มีในข้อความ (บรรทัดนั้นเป็นของหน้าร้าน ตั้งใจตัดออกแล้ว)
+- said: ชื่อตามข้อความออเดอร์ (คำเดิม ไม่แก้)
+- see: ชื่อสินค้าที่อ่านได้จากรูปตามตัวอักษรที่เขียนจริง ถ้ารอบแรกอ่านผิดให้ใส่คำที่ถูก (เช่น รอบแรกได้ "อายิ1000g" แต่ในรูปเขียน "องุ่น" → see "องุ่น") ไม่ต้องเติมเป็นชื่อเต็มของสินค้า
+- id: สินค้าที่ตรงกับ see ลายมือไม่ชัดให้เทียบกับสินค้าที่ลูกค้าคนนี้สั่งประจำก่อน (ถ้ามี) คำท้ายชื่อ ล = เล็ก, ญ = ใหญ่
+- qty และ unit ให้ตรวจกับรูปด้วย
+- sure: true เมื่ออ่านคำออกชัดและมั่นใจว่าเป็นสินค้าตัวนั้น ถ้าเดาให้เป็น false ถ้าอ่านไม่ออกให้ id เป็น "" (เว้นไว้ให้คนเลือกเอง ดีกว่าลงสินค้าผิด)`;
   const schema = {
     type: 'OBJECT',
     properties: {
@@ -2094,7 +2100,15 @@ ${input.replied ? 'ข้อความนี้กด "ตอบกลับ" 
     },
     required: ['customer', 'items'],
   };
-  const txt = await callGemini(env, [{ text: prompt }], { responseMimeType: 'application/json', responseSchema: schema });
+  const cfg = { responseMimeType: 'application/json', responseSchema: schema };
+  const parts = [{ text: prompt }];
+  if (photo) {
+    const it = schema.properties.items.items;
+    Object.assign(it.properties, { see: { type: 'STRING' }, sure: { type: 'BOOLEAN' } }); it.required.push('see', 'sure');
+    parts.push({ fileData: { mimeType: input.file.mimeType, fileUri: input.file.uri } });
+    cfg.thinkingConfig = { thinkingLevel: 'low' };
+  }
+  const txt = await callGemini(env, parts, cfg, photo ? { inline: input.inline } : {});
   return JSON.parse(txt || '{}');
 }
 
