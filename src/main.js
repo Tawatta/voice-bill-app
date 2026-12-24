@@ -262,10 +262,10 @@ $('#topChips').addEventListener('click',e=>{const b=e.target.closest('[data-p]')
   renderItems();quick();const n=items.find(i=>i.pid===p.id);toast((fresh?'เริ่มบิลใหม่ · ':'')+`${p.name} = ${n.qty} ${n.unit}`,1800)});
 /* The bill being typed is kept on this device, so a refresh, an update or a closed tab never loses it. */
 let draftReady=false;
-function saveDraft(){if(!draftReady)return;try{if(items.length&&!justPrinted)localStorage.setItem('draftBill',JSON.stringify({items,cust:$('#cust').value,doc:$('#docno').value,paid:$('#paid').checked,edit:editingBill?editingBill.id:null,bill:editingBill||null,fromInbox,draft:fromInboxDraft&&fromInboxDraft.id===fromInbox?fromInboxDraft:null,opened:openedAs,at:Date.now()}));else localStorage.removeItem('draftBill')}catch{}}
-function restoreDraft(){draftReady=true;try{const d=JSON.parse(localStorage.getItem('draftBill')||'null');if(!d||items.length||!d.items?.length||Date.now()-d.at>3*864e5)return;
+function saveDraft(){if(!draftReady)return;try{if(items.length&&!justPrinted)localStorage.setItem('draftBill',JSON.stringify({items,cust:$('#cust').value,doc:$('#docno').value,paid:$('#paid').checked,edit:editingBill?editingBill.id:null,bill:editingBill||null,fromInbox,draft:fromInboxDraft&&fromInboxDraft.id===fromInbox?fromInboxDraft:null,opened:openedAs,src:srcCur&&/^data:/.test(srcCur.img||'')?{n:srcCur.n,skipped:srcCur.skipped,weak:srcCur.weak}:null,at:Date.now()}));else localStorage.removeItem('draftBill')}catch{}}
+function restoreDraft(){const pic=localStorage.getItem('draftImg');draftReady=true;try{const d=JSON.parse(localStorage.getItem('draftBill')||'null');if(!d||items.length||!d.items?.length||Date.now()-d.at>3*864e5)return;
   items=d.items;$('#cust').value=d.cust||'';$('#paid').checked=!!d.paid;openedAs=d.opened||'';if(d.edit){const b=bills.find(x=>x.id===d.edit)||d.bill;if(b){editingBill=b;$('#docno').value=d.doc||b.doc;setSource((b.imgId||b.orig||b.src)?inboxSource(b):null)}}
-  if(d.fromInbox){fromInbox=d.fromInbox;fromInboxDraft=d.draft||null;if(d.draft)setSource(inboxSource(d.draft));checkDraft()}renderItems();toast('เปิดบิลที่ลงค้างไว้ให้แล้ว ('+items.length+' รายการ)',4000)}catch{}}
+  if(d.fromInbox){fromInbox=d.fromInbox;fromInboxDraft=d.draft||null;if(d.draft)setSource(inboxSource(d.draft));checkDraft()}if(d.src&&pic)setSource({...d.src,img:pic});renderItems();toast('เปิดบิลที่ลงค้างไว้ให้แล้ว ('+items.length+' รายการ)',4000)}catch{}}
 function renderPaper(){renderDock();renderSrcCount();saveDraft();$('#paper').innerHTML=receipt(current());$('#sideTot').textContent=items.some(i=>i.price!=='')?'รวม '+$('#paper .gtn').textContent+' บาท':'';$('#lastBox').style.display=items.some(i=>i.price===''&&lastFor(i))?'flex':'none'}
 /* ---------- last price per customer ---------- */
 const ckey=c=>'c'+hkey(c);const ikey=i=>i.pid?('p'+String(i.pid).replace(/[^A-Za-z0-9_-]/g,'')):('n'+hkey(i.name));
@@ -358,16 +358,21 @@ $('#go').onclick=()=>parseNow(null);
 let srcRot=0,srcCur=null;
 const SRC_SIZES=['s','m','l'];
 function srcSize(v){if(v)localStorage.setItem('srcSize',v);const z=localStorage.getItem('srcSize')||(innerWidth<=760?'s':'m');$('#srcBox').dataset.size=z;$('#srcSz').textContent={s:'เล็ก',m:'กลาง',l:'ใหญ่'}[z];return z}
-function setSource(o){const box=$('#srcBox');srcCur=o;if(!o||(!o.img&&!o.text)){box.hidden=true;$('#srcBody').innerHTML='';document.body.classList.remove('hasSrc');placeSrc();return}
-  srcRot=0;$('#srcHead').textContent=o.img?'📷 รูปตั๋ว':o.kind==='audio'?'🎤 เสียงที่ได้ยิน':'📄 ข้อความต้นฉบับ';
+/* A photo taken in the app lives only on this screen (LINE photos are kept by the bot): keep it with the unfinished bill, so closing the app doesn't lose it. */
+function keepDraftImg(o){if(!draftReady)return;try{if(o&&/^data:/.test(o.img||''))localStorage.setItem('draftImg',o.img);else localStorage.removeItem('draftImg')}catch{try{localStorage.removeItem('draftImg')}catch{}}}
+function setSource(o){const box=$('#srcBox');srcCur=o;keepDraftImg(o);$('#srcRead').hidden=!(o&&o.img)||!!editingBill;if(!o||(!o.img&&!o.text&&!o.pend)){box.hidden=true;$('#srcBody').innerHTML='';document.body.classList.remove('hasSrc');placeSrc();return}
+  srcRot=0;$('#srcHead').textContent=o.img||o.pend?'📷 รูปตั๋ว':o.kind==='image'?'📷 ที่บอทอ่านได้จากรูป':o.kind==='audio'?'🎤 เสียงที่ได้ยิน':'📄 ข้อความต้นฉบับ';
   $('#srcBody').innerHTML=o.img?`<div class="srcimg"><img src="${esc(o.img)}" alt="รูปใบสั่ง" title="แตะเพื่อดูเต็มจอ"></div>${o.text?`<div class="srctx">${esc(o.text)}</div>`:''}`:`<div class="srctx only">${esc(o.text)}</div>`;
+  if(o.pend)$('#srcBody').innerHTML='<div class="srctx only">กำลังโหลดรูปตั๋ว…</div>';
+  const im=$('#srcBody img');if(im)im.onerror=()=>{const d=im.closest('.srcimg');if(d)d.innerHTML='<div class="srctx only">โหลดรูปไม่ได้ (เน็ตหลุดหรือรูปหมดอายุ) ลองเปิดบิลนี้ใหม่</div>'};
   if(o.skipped)$('#srcBody').insertAdjacentHTML('beforeend',`<div class="srcskip">⚠️ ไม่ได้ลง ${o.skipped.length} บรรทัด (บอทคิดว่าเป็นของหน้าร้าน เพราะไม่มีเครื่องหมาย ก): ${esc(o.skipped.join(', '))} · ถ้าต้องลง พิมพ์หรือพูดเพิ่มได้เลย</div>`);
   if(o.weak)$('#srcBody').insertAdjacentHTML('beforeend','<div class="srcskip">⚠️ รูปนี้อ่านด้วย AI ตัวสำรอง (ตัวหลักไม่ว่างหรือโควตาฟรีหมด) มักอ่านลายมือผิด ตรวจเทียบกับรูปทุกบรรทัด</div>');
   $('#srcTools').hidden=!o.img;srcSize();box.open=true;box.hidden=false;document.body.classList.add('hasSrc');pinTop();placeSrc()}
 $('#srcBox').addEventListener('toggle',()=>{$('#srcTog').textContent=$('#srcBox').open?'ซ่อน ▴':'ดู ▾'});
 $('#srcX').onclick=e=>{e.preventDefault();setSource(null)};
 $('#srcTools').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;e.preventDefault();e.stopPropagation();
-  if(b.id==='srcFull')openViewer(srcCur&&srcCur.img,srcRot);
+  if(b.id==='srcRead')reread();
+  else if(b.id==='srcFull')openViewer(srcCur&&srcCur.img,srcRot);
   else if(b.id==='srcRotB'){srcRot=(srcRot+90)%360;const im=$('#srcBody img');if(im)im.style.transform=srcRot?`rotate(${srcRot}deg)`:'';$('#srcBody .srcimg')?.classList.toggle('side',srcRot%180!==0)}
   else if(b.id==='srcSz'){const z=srcSize();srcSize(SRC_SIZES[(SRC_SIZES.indexOf(z)+1)%3])}});
 $('#srcBody').addEventListener('click',e=>{if(e.target.tagName==='IMG')openViewer(e.target.src,srcRot)});
@@ -405,7 +410,8 @@ function openViewer(src,rot=0){if(!src)return;let v=$('#viewer');
     addEventListener('keydown',e=>{if(e.key==='Escape'&&!v.hidden)closeViewer()})}
   const S=v._s;S.z=1;S.x=0;S.y=0;S.r=rot||0;v.querySelector('img').src=src;v._draw();v.hidden=false;document.body.classList.add('noscroll')}
 function closeViewer(){const v=$('#viewer');if(v)v.hidden=true;document.body.classList.remove('noscroll')}
-function inboxSource(b){const o=b.imgId&&b.imgKey&&lineCfg.botUrl?{img:lineCfg.botUrl+'/img/'+b.imgId+'?k='+b.imgKey,text:b.orig||''}:(b.orig||b.src)?{text:b.orig||String(b.src).replace(/^[📷🎤] ?/u,''),kind:b.origKind}:null;
+/* The photo wins over the words the AI read from it; until the bot's address is known the box waits for the photo. */
+function inboxSource(b){const pic=b.imgId&&b.imgKey,o=pic?(lineCfg.botUrl?{img:lineCfg.botUrl+'/img/'+b.imgId+'?k='+b.imgKey,text:b.orig||''}:{pend:true,text:b.orig||''}):(b.orig||b.src)?{text:b.orig||String(b.src).replace(/^[📷🎤] ?/u,''),kind:b.origKind}:null;
   if(o&&Array.isArray(b.skipped)&&b.skipped.length)o.skipped=b.skipped;if(o){o.weak=!!b.weak;o.n=+b.readN||0;o.parts=+b.parts||1}return o}
 /* How many items the original order has, to compare with the bill (0 = can't tell). Photos: counted by the bot when it read the slip.
    Text: lines with an amount; lines added later as a Reply (↩) count only when the bill was joined from several messages. */
@@ -415,19 +421,41 @@ function orderLines(text,parts){let n=0;const known=knownCustTest();
   return n}
 function srcLines(){const o=srcCur;if(!o||$('#srcBox').hidden)return 0;if(+o.n>0)return +o.n;return o.img||o.kind==='audio'?0:(o.cnt??(o.cnt=orderLines(o.text,o.parts)))}
 function renderSrcCount(){const el=$('#srcCnt');if(!el)return;const n=srcLines(),have=items.length;el.hidden=!n;if(!n)return;
-  el.textContent=have<n?`ต้นฉบับ ${n} · ในบิล ${have} ขาด ${n-have}`:`ครบ ${n} รายการ ✓`;el.className='srccnt'+(have<n?' low':'')}
+  const sk=srcCur.skipped?srcCur.skipped.length:0;
+  el.textContent=have<n?`ต้นฉบับ ${n} · ในบิล ${have} ขาด ${n-have}`:sk?`ลง ${n} จาก ${n+sk} บรรทัด`:srcCur.img?`จำนวนครบ ${n} บรรทัด`:`ครบ ${n} รายการ ✓`;el.className='srccnt'+(have<n?' low':'')}
 /* Photo of a slip or bill: shrink it on the phone, the bot's server reads it like a LINE photo. */
 function shrinkImage(file,max=1600){return new Promise((ok,bad)=>{const img=new Image();img.onload=()=>{const s=Math.min(1,max/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(img.src);ok(c.toDataURL('image/jpeg',.85).split(',')[1])};img.onerror=()=>bad(new Error('เปิดรูปไม่ได้'));img.src=URL.createObjectURL(file)})}
+async function readPhoto(img){const tok=await store.idToken();
+  const res=await fetch(lineCfg.botUrl+'/api/read',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+tok},body:JSON.stringify({image:img}),signal:AbortSignal.timeout(35000)});
+  const j=await res.json().catch(()=>({}));if(!res.ok)throw new Error(j.error||('bot '+res.status));return j}
+function photoItems(j,cust){ctxCust=cust;try{return aiItems({items:(j.items||[]).map(i=>({id:i.pid||'',said:i.pid?i.raw||i.name:i.name,qty:i.qty,unit:i.unit,price:i.price,each:i.each,sum:i.sum}))})}finally{ctxCust=''}}
+const readInfo=j=>({n:+j.readN||0,weak:!!j.weak,skipped:Array.isArray(j.skipped)&&j.skipped.length?j.skipped:null});
+/* 🔄 on the ticket photo: read it again and put the new lines in place of the ones on screen. ↩ brings the old lines back. */
+let beforeRead=null;
+function renderReread(){const b=$('#srcRead');b.textContent=beforeRead&&beforeRead.scr===screenId?'↩ ใช้รายการเดิม':'🔄 อ่านใหม่'}
+async function reread(){const btn=$('#srcRead'),src=srcCur,scr=screenId;if(!src||!src.img||btn.disabled)return;
+  const put=(list,info)=>{items=list;setSource({...src,...info});if(fromInboxDraft)fromInboxDraft={...fromInboxDraft,readN:info.n,skipped:info.skipped||[],weak:info.weak?1:0};renderItems();renderReread()};
+  if(beforeRead&&beforeRead.scr===scr){const o=beforeRead;beforeRead=null;put(o.items,o.info);toast('กลับไปใช้รายการเดิมแล้ว');return}
+  if(!botReady()){toast('ยังต่อกับบอทไม่ได้ ลองอีกครั้งเมื่อมีเน็ต',5000);return}
+  btn.disabled=true;btn.textContent='กำลังอ่าน…';reading++;
+  try{const r=await fetch(src.img);if(!r.ok)throw new Error('โหลดรูปไม่ได้');
+    const j=await readPhoto(await shrinkImage(await r.blob()));
+    if(screenId!==scr)return; // another bill was opened meanwhile: leave both as they are
+    const cust=String(j.customer||'').trim(),got=photoItems(j,$('#cust').value.trim()||cust);
+    if(!got.length){toast('อ่านรายการในรูปไม่ออก รายการเดิมยังอยู่',5000);return}
+    if(cust&&!$('#cust').value.trim()){$('#cust').value=cust;$('#cust').dispatchEvent(new Event('change'))}
+    autoPrices(got,$('#cust').value.trim()||null);beforeRead={scr,items,info:{n:src.n||0,weak:!!src.weak,skipped:src.skipped||null}};put(got,readInfo(j));
+    const bad=got.filter(i=>!i.pid).length;toast(`อ่านรูปใหม่ได้ ${got.length} รายการ`+(bad?` (ไม่แน่ใจ ${bad} รายการ สีแดง ช่วยเลือกให้หน่อย)`:'')+' ตรวจก่อนพิมพ์นะ',6000)}
+  catch(err){console.error(err);toast('อ่านรูปใหม่ไม่สำเร็จ รายการเดิมยังอยู่ ('+String(err&&err.message||err).slice(0,80)+')',6000)}
+  finally{reading--;btn.disabled=false;renderReread()}}
 $('#photoIn').onchange=async e=>{const f=e.target.files&&e.target.files[0];e.target.value='';if(!f)return;
   if(!botReady()){toast('อ่านรูปต้องใช้บอท LINE: ส่งข้อความหาบอทหนึ่งครั้ง แล้วเปิดแอปใหม่',6000);return}
   const lb=$('#photoBtn');lb.style.opacity=.5;lb.style.pointerEvents='none';const old=lb.firstChild.textContent;lb.firstChild.textContent='AI กำลังอ่านรูป… ';
   const fresh=freshIfPrinted(),scr=screenId,startCust=$('#cust').value.trim();reading++;let done=false;const free=()=>{if(!done){done=true;reading--}};
-  try{const img=await shrinkImage(f);const src={img:'data:image/jpeg;base64,'+img};if(screenId===scr)setSource(src);const tok=await store.idToken();
-    const res=await fetch(lineCfg.botUrl+'/api/read',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+tok},body:JSON.stringify({image:img}),signal:AbortSignal.timeout(35000)});
-    const j=await res.json().catch(()=>({}));if(!res.ok)throw new Error(j.error||('bot '+res.status));
-    const cust=String(j.customer||'').trim();ctxCust=cust||startCust;let got;try{got=aiItems({items:(j.items||[]).map(i=>({id:i.pid||'',said:i.pid?i.raw||i.name:i.name,qty:i.qty,unit:i.unit,price:i.price,each:i.each,sum:i.sum}))})}finally{ctxCust=''}
+  try{const img=await shrinkImage(f);const src={img:'data:image/jpeg;base64,'+img};if(screenId===scr)setSource(src);const j=await readPhoto(img);
+    const cust=String(j.customer||'').trim();const got=photoItems(j,cust||startCust);
     free();if(!got.length){toast('อ่านรายการในรูปไม่ออก ลองถ่ายใหม่ให้ชัดและตรง',5000);return}
-    if(+j.readN>0)src.n=+j.readN;if(j.weak)src.weak=true;if(Array.isArray(j.skipped)&&j.skipped.length)src.skipped=j.skipped;
+    Object.assign(src,readInfo(j));
     if(addLines(got,cust,{scr,startCust,fresh,said:'อ่านรูปได้'})){setSource(src);renderPaper()}}
   catch(err){console.error(err);toast('อ่านรูปไม่สำเร็จ ('+String(err&&err.message||err).slice(0,80)+')',6000)}
   finally{free();lb.style.opacity='';lb.style.pointerEvents='';lb.firstChild.textContent=old}};
@@ -542,7 +570,7 @@ const markOpened=()=>{openedAs=billSig()};
 const touched=()=>items.length>0&&!justPrinted&&(reading>0||(!editingBill&&!fromInbox)||billSig()!==openedAs);
 /* Call before opening another bill: work not printed yet is saved to ออเดอร์ by itself, nothing is overwritten. Returns the customer, or ''. */
 function leaveBill(){if(!touched())return '';const c=$('#cust').value.trim()||'ไม่มีชื่อ';return keepBill()?c:''}
-function clearBill(){screenId=uid();openedAs='';setUpd(null);setSource(null);justPrinted=false;$('#paid').checked=false;items=[];editingBill=null;fromInbox=null;fromInboxDraft=null;$('#cust').value='';$('#docno').value=settings.nextDoc;$('#custHint')&&($('#custHint').innerHTML='')}
+function clearBill(){screenId=uid();beforeRead=null;renderReread();openedAs='';setUpd(null);setSource(null);justPrinted=false;$('#paid').checked=false;items=[];editingBill=null;fromInbox=null;fromInboxDraft=null;$('#cust').value='';$('#docno').value=settings.nextDoc;$('#custHint')&&($('#custHint').innerHTML='')}
 const draftItem=i=>({name:i.name||'',raw:i.raw||i.name||'',pid:i.pid||null,qty:i.qty??'',unit:i.unit||'',price:i.price??'',each:+i.each>0?+i.each:'',...(i.sure>=1?{ok:1}:{}),...(i.sum?{sum:i.sum}:{}),...(i.auto?{auto:{from:i.auto.from||'',at:+i.auto.at||0}}:{})});
 /* Save lines as an order in ออเดอร์: over the order `id`, or as a new one. held = left on purpose, so it is not the "next order" after printing. */
 function saveOrder(id,list,cust,paid){const now=Date.now(),old=id?inbox.find(x=>x.id===id):null,by=store.user()?.name||'';
@@ -1127,10 +1155,10 @@ function startData(){
   let drafted=false;store.onRecentBills(list=>{bills=list;if($('#v-stk').classList.contains('on')&&stockReady)setTimeout(sumSold);renderBills();setTimeout(renderOrd);quick();if(!drafted){drafted=true;restoreDraft()}});setTimeout(loadRecent,1500);
   if(store.onMembers){$('#userBox').hidden=false;store.onMembers(list=>{members=list;renderMembers()})}
   openInboxFromLink();
-  if(store.onInbox){$('#lineBox').hidden=false;store.onInbox(list=>{inbox=list;inboxReady=true;renderInbox();checkDraft();moveParked()});if(store.onDlvMiss)store.onDlvMiss(l=>{dlvMiss=l;renderDlvMiss()});store.onLine(o=>{const had=lineCfg.botUrl;lineCfg=o||{};renderLine();if(lineCfg.botUrl!==had){renderDlvMiss();renderBills();const b=fromInboxDraft||editingBill;if(b&&b.imgId&&$('#srcBox').hidden){setSource(inboxSource(b));renderPaper()}}})}
+  if(store.onInbox){$('#lineBox').hidden=false;store.onInbox(list=>{inbox=list;inboxReady=true;renderInbox();checkDraft();moveParked()});if(store.onDlvMiss)store.onDlvMiss(l=>{dlvMiss=l;renderDlvMiss()});store.onLine(o=>{const had=lineCfg.botUrl;lineCfg=o||{};try{lineCfg.botUrl?localStorage.setItem('botUrl',lineCfg.botUrl):localStorage.removeItem('botUrl')}catch{}renderLine();if(lineCfg.botUrl!==had){renderDlvMiss();renderBills();const b=fromInboxDraft||editingBill;if(b&&b.imgId&&($('#srcBox').hidden||(srcCur&&srcCur.pend))){setSource(inboxSource(b));renderPaper()}}})}
 }
 /* ---------- LINE bot: bills sent from LINE wait here ---------- */
-let inbox=[],lineCfg={},fromInbox=null,fromInboxDraft=null,catTimer=null;
+let inbox=[],lineCfg={botUrl:localStorage.getItem('botUrl')||''},fromInbox=null,fromInboxDraft=null,catTimer=null;
 function syncCatalog(){if(!store.syncCatalog)return;clearTimeout(catTimer);catTimer=setTimeout(()=>{
   const list=byRank(products).map(p=>[p.id,p.name,p.unit||'',(p.aliases||[]).join('/'),(p.units||[]).filter(u=>u&&u.u&&+u.n>=1).map(u=>u.u+'='+u.n+(+u.p>0?'@'+u.p:'')).join('/'),+p.rank||0].map(x=>String(x).replace(/[|\n]/g,' ')).join('|')).join('\n');
   store.syncCatalog(list,knownCustomers().slice(0,500),{official:officialCust(),alias:custAlias}).catch(e=>console.warn('catalog',e))},4000)}
