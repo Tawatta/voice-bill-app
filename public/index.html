@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="shop-v90">
+<meta name="app-version" content="shop-v91">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ลงบิลด้วยเสียง</title>
 <meta name="theme-color" content="#00a86b">
@@ -51,6 +51,7 @@ main.wrap{padding-top:20px;padding-bottom:60px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}.chips:empty{display:none}.chips button{min-height:40px;padding:6px 12px;border-radius:999px;font-weight:500;font-size:15px}.chips .lbl{font-size:13px;color:var(--mute);width:100%}
 #repeatBox[hidden],#topBox[hidden],#rcPlan[hidden],#rcMediaRow[hidden]{display:none}
 .custhint:empty{display:none}.custhint{margin-top:6px;font-size:.9em}.custhint .lbl{display:block;margin-bottom:4px}
+.ckb{border:1px solid light-dark(#d9e2dc,#2c3a33);border-radius:12px;padding:12px;margin:10px 0}.ckb .ckh{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.ckb .amt{font-weight:800;text-align:right;white-space:nowrap;flex:0 0 auto;width:auto;min-width:0}.ckb .amt small{display:block;color:light-dark(#9a5b00,#f1c27a)}.ckb .note.odd{margin:8px 0 0;font-size:1em;padding:6px 8px}.ckb .acts{margin-top:10px}.ckb .l{display:flex;justify-content:space-between;gap:10px;padding:4px 0}
 .note.odd{color:#9a5b00;background:#fff1e0;border-radius:6px;padding:2px 6px;font-size:.85em;font-weight:600}
 .note.auto{color:#8a6d00;background:#fff8e1;border-radius:6px;padding:2px 6px;font-size:.85em}
 .kb{display:grid;gap:4px;border:1px solid var(--line,#e3e3e3);border-radius:12px;padding:10px 12px;margin:0 0 12px;background:#f7fbff}.kb .acts{margin:4px 0}
@@ -402,7 +403,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
   <section class="view" id="v-more">
     <div class="mprof"><div class="av" aria-hidden="true">🧾</div><div><b id="mWho">ร้านโชคชู</b><span id="mStatus"></span></div></div><div class="sharebox"><b>🔗 ลิงก์แอปสำหรับส่งให้คนอื่น</b><div class="shrow"><input class="shareUrl" readonly aria-label="ลิงก์แอป" value="https://tawatta.github.io/voice-bill-app/"><button type="button" class="pri shareCopy">คัดลอก</button><button type="button" class="shareSend">ส่ง…</button></div><p class="small">คนที่ได้ลิงก์ต้องมีชื่อผู้ใช้กับรหัสผ่านก่อน สร้างให้ได้ที่ ตั้งค่า &gt; ผู้ใช้ แล้วบอกชื่อกับรหัสให้เขา เปิดลิงก์แล้วกด "ติดตั้งแอป" (หรือ เพิ่มไปยังหน้าจอโฮม) ได้</p></div>
     <h3 class="mh">บิล</h3>
-    <div class="mlist"><button data-go="line"><span class="mi">💬</span><span class="mt"><b>ไลน์วันนี้</b><small>ข้อความในกลุ่ม อันไหนลงบิลแล้ว อันไหนบอทไม่ได้ลง</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="day"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v16H5z M8.5 12l2.5 2.5 4.5-5"/></svg></span><span class="mt"><b>เช็กก่อนปิดร้าน</b><small>วันนี้ยังเหลืออะไร ลืมบิลไหนไหม</small></span></button><button data-go="hist"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M12 7v5l3 2"/></svg></span><span class="mt"><b>ประวัติบิล</b><small>ค้นหา เปิดดู พิมพ์ซ้ำ ส่งออก Excel</small></span><span class="chev" aria-hidden="true">›</span></button></div>
+    <div class="mlist"><button data-go="line"><span class="mi">💬</span><span class="mt"><b>ไลน์วันนี้</b><small>ข้อความในกลุ่ม อันไหนลงบิลแล้ว อันไหนบอทไม่ได้ลง</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="chk"><span class="mi">🔎</span><span class="mt"><b>ตรวจยอดบิล</b><small>หาใบที่คูณเงินผิดให้ ไม่ต้องไล่ดูเอง</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="day"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v16H5z M8.5 12l2.5 2.5 4.5-5"/></svg></span><span class="mt"><b>เช็กก่อนปิดร้าน</b><small>วันนี้ยังเหลืออะไร ลืมบิลไหนไหม</small></span></button><button data-go="hist"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M12 7v5l3 2"/></svg></span><span class="mt"><b>ประวัติบิล</b><small>ค้นหา เปิดดู พิมพ์ซ้ำ ส่งออก Excel</small></span><span class="chev" aria-hidden="true">›</span></button></div>
     <h3 class="mh">ร้าน</h3>
     <div class="mlist"><button data-go="buy"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 11h11.2L21 8H7 M10 20a1 1 0 1 0 0-.01 M18 20a1 1 0 1 0 0-.01"/></svg></span><span class="mt"><b>ซื้อเข้า / กำไรขาดทุน</b><small>ถ่ายรูปบิลซื้อ ของเข้าสต็อก กำไรรายเดือน</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="prod"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4z M3 7v10l9 4 9-4V7 M12 11v10"/></svg></span><span class="mt"><b>สินค้า</b><small>รายการสินค้า ชื่อเรียก นำเข้าจาก Excel</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="stk"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6v3H9z M7 5H5v16h14V5h-2 M9 11h6 M9 15h6"/></svg></span><span class="mt"><b>สต็อก</b><small id="mStk">ของเหลือ ของเข้า หลายหน่วย</small></span><span class="chev" aria-hidden="true">›</span></button></div>
     <h3 class="mh">ระบบ</h3>
@@ -435,6 +436,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
   <section class="view" id="v-hist">
     <button class="backbtn" data-go="more">‹ เมนู</button>
     <h2 style="margin-top:0">ประวัติบิล</h2>
+    <button type="button" class="golink" data-go="chk">🔎 ตรวจยอดบิลวันนี้ให้อัตโนมัติ ›</button>
     <input id="hQ" class="search" type="search" placeholder="🔍 ค้นหาลูกค้า เลขบิล หรือสินค้า" autocomplete="off" aria-label="ค้นหาบิล">
     <div class="seg" style="margin-top:10px"><button id="hRecent" aria-selected="true">ล่าสุด</button><button id="hToday">วันนี้</button><button id="hMonth">เดือนนี้</button><button id="hUnpaid">ค้างจ่าย</button></div>
     <details class="hmore"><summary>เลือกช่วงวันที่ / ส่งออก Excel</summary>
@@ -486,6 +488,14 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
     <button class="backbtn" data-go="more">‹ เมนู</button>
     <h2 style="margin-top:0">เช็กก่อนปิดร้าน</h2>
     <div id="dayOut"></div>
+  </section>
+
+  <section class="view" id="v-chk">
+    <button class="backbtn" data-go="more">‹ เมนู</button>
+    <h2 style="margin-top:0">ตรวจยอดบิล</h2>
+    <p class="small">แอปคูณ ราคา × จำนวน ใหม่ทุกใบให้เอง แล้วโชว์เฉพาะใบที่ต้องดู</p>
+    <div class="seg" id="chkTabs"><button data-c="1" aria-selected="true">วันนี้</button><button data-c="7" aria-selected="false">7 วัน</button></div>
+    <div id="chkOut"></div>
   </section>
 
   <section class="view" id="v-pay">
