@@ -9,6 +9,7 @@ const UNITS = ['ลัง', 'แพ็ค', 'โหล', 'กระสอบ', '
 import MENU_PNG from './menu.js';
 import { CK_HON, custKey, findCust, hkey } from './names.js';
 import { readTotals, syncLine } from './price.js';
+import { joinPages, keepPages, planPages, sumPage } from './slip-pages.js';
 import { norm, grams, slipLines, warehouseOnly, sizeWord, sizeWords, trust } from './slip.js';
 let botUrlSaved = false, menuChecked = false;
 
@@ -262,6 +263,32 @@ function logResult(L, note) {
   }
   return o;
 }
+const groupKey = (gid, uid) => 'g' + gid.slice(-10) + '_' + (uid || 'x').slice(-12);
+/* One ticket on several photos (rules in slip-pages.js). Runs after a photo has been read and noted; while another photo of the same sender is
+   still being read it leaves the joining to that one, so the last one always sees them all. The write only goes through when none of the drafts
+   changed meanwhile (someone editing in the app, another photo finishing at the same moment). */
+async function joinPhotos(db, gid, u, L) {
+  for (let n = 0; n < 3; n++) {
+    const now = Date.now();
+    const notes = await db.query('lineDay', 'at', 'GREATER_THAN_OR_EQUAL', now - 60e3);
+    if (notes.some(x => x.u === u && x.type === 'image' && x.st === 'wait' && now - x.at < 45e3)) return;
+    const drafts = (await db.query('inbox', 'at', 'GREATER_THAN_OR_EQUAL', now - 15 * 60e3)).filter(d => d.group === gid && Array.isArray(d.pgs) && d.pgs.length && d.pgs[0].u === u);
+    const plans = drafts.length > 1 ? planPages(drafts, samePhotoCust(L.cat)) : [];
+    if (!plans.length) return;
+    let again = false;
+    for (const list of plans) {
+      const b = joinPages(list), { id, ...data } = b;
+      const base = list.find(d => d.id === id), rest = list.filter(d => d !== base);
+      if (!(await db.swap('inbox/' + id, { ...data, at: now }, base._ut, rest.map(d => ['inbox/' + d.id, d._ut])))) { again = true; continue; }
+      // a Reply to any of the photos, or a name typed right after, finds the joined bill
+      for (const m of b.srcMsgs.slice(-10)) await db.set('lineSrc/' + m, { draft: id, at: now }).catch(() => {});
+      const last = await db.get('lineLast/' + u).catch(() => null);
+      if (!last || rest.some(d => d.id === last.id)) await db.set('lineLast/' + u, { id, at: now }).catch(() => {});
+    }
+    if (!again) return;
+  }
+}
+const samePhotoCust = cat => (a, b) => sameCust(a, b, cat);
 async function handleGroup(ev, env, gid) {
   const db = fs(env);
   const room = !ev.source.groupId;
@@ -293,7 +320,7 @@ async function handleGroup(ev, env, gid) {
   }
   if (!(line.groups || {})[gid]) return; // not paired: say nothing
   const uid = ev.source.userId || '';
-  const note = { at: +ev.timestamp || Date.now(), type: String(msg.type || ''), gid, text: msg.type === 'text' ? String(msg.text || '').slice(0, 1000) : String(msg.fileName || '').slice(0, 200), st: 'wait' };
+  const note = { at: +ev.timestamp || Date.now(), type: String(msg.type || ''), gid, u: groupKey(gid, uid), ...(msg.imageSet ? { set: String(msg.imageSet.id || '') } : {}), text: msg.type === 'text' ? String(msg.text || '').slice(0, 1000) : String(msg.fileName || '').slice(0, 200), st: 'wait' };
   const path = 'lineDay/' + msg.id;
   const [name] = await Promise.all([memberName(env, gid, uid, room), db.set(path, note).catch(e => console.log('lineDay', e))]);
   const who = name || 'กลุ่ม';
@@ -302,13 +329,14 @@ async function handleGroup(ev, env, gid) {
   try { await groupMessage(ev, env, db, gid, uid, who, L); } catch (e) { err = e; L.st = 'skip'; L.sus = 1; L.why = 'บอทอ่านไม่สำเร็จ'; }
   const done = { ...note, who, ...logResult(L, note), key: msg.type === 'image' || msg.type === 'audio' ? await editKey(env, 'img:m' + msg.id) : '' };
   await db.patch(path, done, LOG_KEYS).catch(e => console.log('lineDay', e));
+  if (msg.type === 'image') await joinPhotos(db, gid, note.u, L).catch(e => console.log('join photos', e && e.stack || e));
   await pruneLog(db).catch(e => console.log('lineDay prune', e));
   if (err) throw err;
 }
 /* What the bot does with one message of the paired group. L (the note for ไลน์วันนี้) gets st/draft/ref/why whenever the message ends up somewhere. */
 async function groupMessage(ev, env, db, gid, uid, who, L) {
   const msg = ev.message;
-  const key = 'g' + gid.slice(-10) + '_' + (uid || 'x').slice(-12);
+  const key = groupKey(gid, uid);
   const G = { gid, key };
   const onTicket = (id, d) => { L.st = 'bill'; L.draft = d.tk || id; };
   if (msg.type === 'text') {
@@ -387,7 +415,8 @@ async function groupMessage(ev, env, db, gid, uid, who, L) {
     return; // chat
   }
   if (msg.type === 'image' || msg.type === 'audio') {
-    const inp = { kind: msg.type, msgId: msg.id, group: G, log: L };
+    const set = msg.imageSet || {};
+    const inp = { kind: msg.type, msgId: msg.id, group: G, log: L, page: msg.type === 'image' ? { t: +ev.timestamp || Date.now(), s: String(set.id || ''), x: +set.index || 0, u: key } : null };
     try {
       inp.media = await lineContent(env, msg.id);
       return await order(env, db, ev, who, inp);
@@ -406,13 +435,15 @@ async function groupHold(env, db, input, who, why) {
     src: (input.kind === 'image' ? '📷 รูปตั๋ว' : input.kind === 'audio' ? '🎤 เสียงสั่งของ' : String(input.text || '').slice(0, 160)), orig: String(input.text || '').slice(0, 2000), origKind: input.kind || 'text', srcMsgs: [String(input.msgId || '')].filter(Boolean) };
   if (input.kind === 'image' && input.media) {
     bill.imgId = id; bill.imgKey = await editKey(env, 'img:' + id);
+    if (input.page) bill.pgs = [{ i: id, k: bill.imgKey, n: 0, nm: '', ...input.page, ...(input.sum ? { sum: 1 } : {}) }];
+    if (input.sum) { bill.sumT = input.sum.total; bill.sumN = input.sum.pages; }
     const small = input.media.body.byteLength < 700000;
     await db.set('srcImg/' + id, { msgId: String(input.msgId || ''), type: input.media.type, b64: small ? b64(input.media.body) : '', bytes: small ? b64len(input.media.body) : 0, at: now }).catch(() => {});
     pruneImgs(db).catch(() => {});
   }
   await db.set('inbox/' + id, bill);
   for (const m of bill.srcMsgs) await db.set('lineSrc/' + m, { draft: id, at: now }).catch(() => {});
-  if (!input.force) await db.set('lineLast/' + input.group.key, { id, at: now }).catch(() => {});
+  if (!input.force && !input.sum) await db.set('lineLast/' + input.group.key, { id, at: now }).catch(() => {});
   if (input.log) { input.log.st = 'bill'; input.log.draft = id; }
   return null;
 }
@@ -425,6 +456,10 @@ function imageKind(text) {
   if (/บิลพิมพ์/.test(k)) {
     const get = n => ((rest.match(new RegExp(n + '\\s*[:：]\\s*([^\\n]*)')) || [])[1] || '').trim();
     return { kind: 'printed', doc: get('เลขที่บิล').replace(/[^\d]/g, ''), customer: get('ลูกค้า'), by: get('คนส่ง'), total: +get('ยอด').replace(/[^\d.]/g, '') || 0 };
+  }
+  if (/ยอดรวม/.test(k)) {
+    const s = sumPage(rest) || sumPage('ยอด ' + rest);
+    return s ? { kind: 'sum', ...s } : { kind: rest ? 'unknown' : 'other', text: rest };
   }
   if (/ตั๋ว/.test(k)) return { kind: rest ? 'order' : 'other', text: rest };
   return { kind: 'other', slip: /ใบส่งของ/.test(k) };
@@ -538,6 +573,8 @@ async function order(env, db, ev, who, input) {
       // group photos: only order slips become drafts; a photo of a printed bill marks it delivered; anything else is ignored
       const k = imageKind(text);
       if (k.kind === 'printed') return markDelivered(env, db, k, input, who);
+      const sum = k.kind === 'sum' ? k : k.kind === 'other' ? null : sumPage(k.text);
+      if (sum) { input.sum = sum; return groupHold(env, db, input, who, 'หน้ายอดรวม ' + sum.total.toLocaleString('en-US') + ' บาท ยังไม่รู้ว่าเป็นของตั๋วไหน'); }
       if (k.kind === 'other') return left(k.slip ? 'บอทดูแล้วคิดว่าเป็นใบส่งของจากบริษัทอื่น' : 'บอทดูแล้วคิดว่าไม่ใช่รูปตั๋ว');
       if (k.kind === 'unknown') input.unsure = 'ไม่แน่ใจว่ารูปนี้เป็นตั๋ว';
       heard = text = k.text;
@@ -674,6 +711,9 @@ async function order(env, db, ev, who, input) {
   if (input.readBy) bill.readBy = input.readBy;
   if (readN) bill.readN = readN; else if (isEdit && draft && draft.readN && items.length >= draft.items.length) bill.readN = draft.readN;
   if (isEdit && draft && draft.imgId) { bill.imgId = draft.imgId; bill.imgKey = draft.imgKey; }
+  // a ticket on several photos stays one through edits and added messages
+  const from = isEdit ? draft : joinTo;
+  if (from) { for (const k of ['pgs', 'tks', 'sumT', 'sumN']) if (from[k]) bill[k] = from[k]; if (from.pgs) bill.items = keepPages(bill.items, from.items || []); }
   if (joinTo) {
     // one bill from several messages: keep the first message's time, photo and text, add this message below it
     bill.first = joinTo.first || joinTo.at || bill.first; bill.urgent = !!joinTo.urgent; bill.src = joinTo.src || bill.src; bill.by = joinTo.by || who;
@@ -685,6 +725,7 @@ async function order(env, db, ev, who, input) {
   }
   if (input.kind === 'image' && input.media) {
     bill.imgId = id; bill.imgKey = await editKey(env, 'img:' + id);
+    if (input.page) { bill.pgs = [{ i: id, k: bill.imgKey, n: readN, nm: customer, ...input.page }]; bill.items = items.map(i => ({ ...i, pg: id })); }
     const small = input.media.body.byteLength < 700000;
     await db.set('srcImg/' + id, { msgId: String(input.msgId || ''), type: input.media.type, b64: small ? b64(input.media.body) : '', bytes: small ? b64len(input.media.body) : 0, at: Date.now() }).catch(e => console.log('srcImg', e));
     pruneImgs(db).catch(() => {});
@@ -1179,7 +1220,7 @@ async function confirmDraft(env, db, id, b, who) {
   const items = (b.items || []).map(i => syncLine({ ...i })).map(i => ({ name: i.name, qty: i.qty, unit: i.unit, each: i.each || '', price: i.price === undefined ? '' : i.price, pid: i.pid || null, ...(i.raw && i.raw !== i.name ? { raw: String(i.raw).slice(0, 80) } : {}) }));
   const bill = { doc: String(n), customer: b.customer || '', date: now, created: now, items, total: items.reduce((a, i) => a + (+i.price || 0), 0), by: who, from: 'line', key: rnd(16), unpaid: !b.paid, ...(b.paid ? { paidAt: now } : {}), got: b.first || b.at || now, urgent: !!b.urgent };
   // keep the original order (photo / typed text / replies) with the bill, so it can still be checked after the draft is gone
-  for (const k of ['imgId', 'imgKey', 'orig', 'origKind', 'src', 'parts', 'group', 'readN', 'weak', 'skipped', 'tk']) if (b[k] !== undefined && b[k] !== null && b[k] !== '') bill[k] = b[k];
+  for (const k of ['imgId', 'imgKey', 'orig', 'origKind', 'src', 'parts', 'group', 'readN', 'weak', 'skipped', 'tk', 'tks', 'pgs', 'sumT', 'sumN']) if (b[k] !== undefined && b[k] !== null && b[k] !== '') bill[k] = b[k];
   if (b.by && b.by !== who) bill.sender = b.by;
   await db.set('bills/' + id, bill);
   await rememberPrices(db, bill).catch(e => console.log('remember', e));
@@ -1203,7 +1244,7 @@ async function editPage(env, id, key, origin) {
   if (!b || b.status !== 'draft') return htmlRes('<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><p style="font:18px sans-serif;padding:20px">บิลร่างนี้ยืนยันหรือยกเลิกไปแล้ว<br><br><a href="/o?k=' + await boardKey(env) + '&t=todo">← ไปหน้าออเดอร์</a></p>');
   const products = parseCatalog(cat && cat.list).map(p => [p.id, p.name, p.unit, p.aliases.join('/')]);
   const people = ((cat && cat.customers) || []).slice(0, 400);
-  const data = { id, key, orig: b.orig || String(b.src || '').replace(/^[📷🎤] ?/u, ''), origKind: b.origKind || (/^📷/u.test(b.src || '') ? 'image' : /^🎤/u.test(b.src || '') ? 'audio' : ''), img: b.imgId && b.imgKey ? '/img/' + b.imgId + '?k=' + b.imgKey : '', customer: b.customer || '', items: (b.items || []).map(i => ({ pid: i.pid || '', name: i.name || '', raw: i.raw || '', qty: +i.qty || 1, unit: i.unit || 'ลัง', each: +i.each > 0 ? +i.each : '', price: i.price === undefined ? '' : i.price })) };
+  const data = { id, key, orig: b.orig || String(b.src || '').replace(/^[📷🎤] ?/u, ''), origKind: b.origKind || (/^📷/u.test(b.src || '') ? 'image' : /^🎤/u.test(b.src || '') ? 'audio' : ''), img: b.imgId && b.imgKey ? '/img/' + b.imgId + '?k=' + b.imgKey : '', more: (b.pgs || []).filter(p => p.i !== b.imgId).map(p => '/img/' + p.i + '?k=' + p.k), customer: b.customer || '', items: (b.items || []).map(i => ({ pid: i.pid || '', name: i.name || '', raw: i.raw || '', ...(i.pg ? { pg: i.pg } : {}), qty: +i.qty || 1, unit: i.unit || 'ลัง', each: +i.each > 0 ? +i.each : '', price: i.price === undefined ? '' : i.price })) };
   const j = x => JSON.stringify(x).replace(/</g, '\\u003c');
   const boardHref = '/o?k=' + await boardKey(env) + '&t=todo';
   return htmlRes(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><title>แก้บิล</title>
@@ -1245,7 +1286,7 @@ $('#cust').addEventListener('input',custSug);$('#cust').addEventListener('focus'
 $('#csug').addEventListener('click',e=>{const b=e.target.closest('.pc');if(!b)return;$('#cust').value=b.textContent;$('#csug').innerHTML=''});
 $('#cust').value=D.customer;let items=D.items;
 if(D.img||D.orig){const o=$('#orig');o.hidden=false;$('#oh').textContent=D.img?'📷 รูปต้นฉบับ':D.origKind==='image'?'📷 บอทอ่านจากรูป (บิลนี้ไม่ได้เก็บรูปไว้)':D.origKind==='audio'?'🎤 เสียงที่ได้ยิน':'📄 ข้อความต้นฉบับ';
- $('#ob').innerHTML=(D.img?'<a href="'+esc(D.img)+'" target="_blank"><img src="'+esc(D.img)+'" alt="รูปใบสั่ง"><span class="zm">แตะรูปเพื่อดูใหญ่/ซูม</span></a>':'')+(D.orig?(D.img?'<div style="margin-top:8px">':'')+esc(D.orig)+(D.img?'</div>':''):'');
+ $('#ob').innerHTML=(D.img?'<a href="'+esc(D.img)+'" target="_blank"><img src="'+esc(D.img)+'" alt="รูปใบสั่ง"><span class="zm">แตะรูปเพื่อดูใหญ่/ซูม</span></a>'+D.more.map(u=>'<a href="'+esc(u)+'" target="_blank"><img style="margin-top:8px" src="'+esc(u)+'" alt="รูปใบถัดไป"></a>').join(''):'')+(D.orig?(D.img?'<div style="margin-top:8px">':'')+esc(D.orig)+(D.img?'</div>':''):'');
  o.addEventListener('toggle',()=>{$('#ot').textContent=o.open?'ซ่อน ▴':'ดู ▾'})}
 const money=n=>Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 function each(i){return +i.each>0?i.each:(+i.qty>0&&+i.price>0?r2(i.price/i.qty):'')}
@@ -1291,7 +1332,7 @@ async function editSave(req, env, id, key) {
     const old = b.items[n];
     const qty = Math.max(0, +i.qty || 0), each = +i.each > 0 ? +i.each : '';
     const price = i.price === '' || i.price == null ? (each ? Math.round(each * qty * 100) / 100 : '') : +i.price;
-    return { pid: p ? p.id : null, name: p ? p.name : String(i.name || '').slice(0, 120), raw: String(i.raw || (old && old.raw) || '').slice(0, 120), qty, unit: String(i.unit || (p && p.unit) || 'ลัง').slice(0, 20), each, price };
+    return { pid: p ? p.id : null, name: p ? p.name : String(i.name || '').slice(0, 120), raw: String(i.raw || (old && old.raw) || '').slice(0, 120), qty, unit: String(i.unit || (p && p.unit) || 'ลัง').slice(0, 20), each, price, ...(i.pg ? { pg: String(i.pg).slice(0, 40) } : {}) };
   });
   const bill = { ...b, customer: String(body.customer || '').slice(0, 80), items, at: Date.now() };
   await learnAliases(db, cat, products, b.items, items).catch(e => console.log('learn', e));
@@ -1708,7 +1749,7 @@ async function lineMake(req, env) {
     if (!['text', 'image', 'audio'].includes(e.type)) return out({ error: 'บอทอ่านไฟล์แบบนี้ไม่ได้ เปิดดูในไลน์แล้วพิมพ์เอง' }, 400);
     // pressed on two devices, or twice: one bill only
     if (+e.mk && Date.now() - e.mk < 60e3) return out({ error: 'กำลังลงให้อยู่ รอสักครู่' }, 409);
-    if (e.st === 'bill' && e.draft && ((await db.query('inbox', 'tk', 'EQUAL', e.draft)).length || (await db.query('bills', 'tk', 'EQUAL', e.draft)).length)) return out({ ok: true, draft: e.draft });
+    if (e.st === 'bill' && e.draft && ((await db.query('inbox', 'tk', 'EQUAL', e.draft)).length || (await db.query('bills', 'tk', 'EQUAL', e.draft)).length || (await db.query('inbox', 'tks', 'ARRAY_CONTAINS', e.draft)).length || (await db.query('bills', 'tks', 'ARRAY_CONTAINS', e.draft)).length)) return out({ ok: true, draft: e.draft });
     await db.patch(path, { mk: Date.now() }, ['mk']);
     const L = {};
     const input = { force: true, msgId: String(id), sentAt: +e.at || Date.now(), group: { gid: e.gid || '', key: 'x' + id }, log: L };
@@ -1965,10 +2006,12 @@ async function transcribe(env, input) {
   const f = await geminiUpload(env, input.media);
   const groupHead = input.group && !input.force && input.kind === 'image' ? `รูปนี้ส่งมาในกลุ่ม LINE ของร้าน บรรทัดแรกสุดต้องตอบชนิดของรูปก่อนเสมอ อย่างใดอย่างหนึ่ง:
 "ชนิด: ตั๋ว" = รายการสินค้าที่ลูกค้าสั่ง (ใบสั่งลายมือ กระดาษจด ภาพแชทสั่งของ หรือรูปที่มีชื่อสินค้ากับจำนวน)
+"ชนิด: หน้ายอดรวม" = กระดาษลายมือที่มีแค่ยอดเงินรวมของตั๋วใบอื่น ไม่มีรายการสินค้าเลย เช่น "รวม 2 ใบ ยอด 24910" (ตัวหนังสือจางๆ กลับด้านที่ทะลุมาจากอีกหน้า ไม่นับและไม่ต้องคัดลอก)
 "ชนิด: บิลพิมพ์" = บิลเงินสดที่ร้านโชคชูพิมพ์ออกมาแล้ว (กระดาษใบเสร็จยาว มีหัวร้านโชคชู Doc No ชื่อลูกค้า Grand total) มักมีลายมือปากกาเขียนเพิ่ม
 "ชนิด: ใบส่งของ" = บิลหรือใบส่งของจากบริษัทอื่นที่มาส่งของให้ร้าน
 "ชนิด: อื่นๆ" = รูปทั่วไปที่ไม่มีรายการสินค้า เช่น รูปโกดัง รูปสินค้า รูปคน
 ถ้าเป็น "บิลพิมพ์" ตอบแค่บรรทัดเหล่านี้: "ชนิด: บิลพิมพ์" / "เลขที่บิล: <ตัวเลข Doc No>" / "ลูกค้า: <ชื่อลูกค้าในบิล>" / "คนส่ง: <ชื่อที่เขียนด้วยปากกา มักอยู่ด้านบนคู่กับวันที่ เช่น 'พี่ไผ่ 19/12' ไม่ใช่ชื่อลูกค้า ไม่ใช่ชื่อสินค้า ถ้าไม่มีให้เว้นว่าง>" / "ยอด: <Grand total>"
+ถ้าเป็น "หน้ายอดรวม" ตอบแค่: "ชนิด: หน้ายอดรวม" / "รวม: <จำนวนใบ> ใบ" (ถ้าไม่ได้เขียนไว้ ไม่ต้องมีบรรทัดนี้) / "ยอด: <ตัวเลขยอดเงิน>"
 ถ้าเป็น "ใบส่งของ" หรือ "อื่นๆ" ตอบแค่บรรทัดชนิด
 ถ้าเป็น "ตั๋ว" ให้ตอบบรรทัดชนิดแล้วคัดลอกตามวิธีด้านล่าง
 
@@ -2188,13 +2231,25 @@ function fs(env) {
       USE.d += paths.length;
       if (!res.ok) throw new Error('ฐานข้อมูล ' + res.status);
     },
+    // write one document and delete others in one step, only if none of them changed since they were read. false = something changed, nothing written
+    async swap(path, obj, ut, gone) {
+      const root = `projects/${env.PROJECT_ID}/databases/(default)/documents`;
+      const res = await fetch(`https://firestore.googleapis.com/v1/${root}:commit`, { method: 'POST', headers: { authorization: 'Bearer ' + (await idToken(env)), 'content-type': 'application/json' },
+        body: JSON.stringify({ writes: [{ update: { name: `${root}/${path}`, fields: toFields(obj) }, currentDocument: { updateTime: ut } }, ...gone.map(([p, t]) => ({ delete: `${root}/${p}`, currentDocument: { updateTime: t } }))] }) });
+      USE.w++; USE.d += gone.length;
+      if (res.ok) return true;
+      const j = await res.json().catch(() => ({})), st = j.error && j.error.status;
+      if (['FAILED_PRECONDITION', 'NOT_FOUND', 'ABORTED'].includes(st)) return false;
+      throw new Error('ฐานข้อมูล ' + res.status + ' ' + (j.error && j.error.message || ''));
+    },
     async query(coll, field, op, value, only) {
       const root = `projects/${env.PROJECT_ID}/databases/(default)/documents`;
       const res = await fetch(`https://firestore.googleapis.com/v1/${root}:runQuery`, { method: 'POST', headers: { authorization: 'Bearer ' + (await idToken(env)), 'content-type': 'application/json' },
         body: JSON.stringify({ structuredQuery: { from: [{ collectionId: coll }], where: { fieldFilter: { field: { fieldPath: field }, op, value: toVal(value) } }, ...(only ? { select: { fields: only.map(f => ({ fieldPath: f })) } } : {}), limit: 500 } }) });
       if (!res.ok) throw new Error('ฐานข้อมูล ' + res.status);
       const j = await res.json(); const docs = (Array.isArray(j) ? j : []).filter(r => r.document); USE.r += Math.max(1, docs.length);
-      return docs.map(r => ({ ...fromFields(r.document.fields || {}), id: r.document.name.split('/').pop() }));
+      // _ut (hidden from saves): the version swap() checks
+      return docs.map(r => Object.defineProperty({ ...fromFields(r.document.fields || {}), id: r.document.name.split('/').pop() }, '_ut', { value: r.document.updateTime }));
     },
   };
 }

@@ -94,7 +94,7 @@ export function initStorage(d0) {
         else{const f=new ZP(path);zip.add(f);f.push(typeof data==='string'?new TextEncoder().encode(data):data,true)}};
       m.textContent='กำลังโหลดบิล…';
       const near=await loadRange(from-3*864e5,to+7*864e5,true);
-      const who={};for(const b of near){if(b.imgId)who[b.imgId]={k:'ตั๋ว',b};if(b.deliveredImg)who[b.deliveredImg]={k:'ส่งของ',b}}
+      const who={};for(const b of near){for(const i of [b.imgId,...(b.pgs||[]).map(p=>p.i)])if(i)who[i]={k:'ตั๋ว',b};if(b.deliveredImg)who[b.deliveredImg]={k:'ส่งของ',b}}
       const fname={};
       if(want.imgs){let after=null;for(;;){const pg=await store.mediaPage('srcImg',from,to,after);for(const x of pg.list){
           if(!x.b64){skipped++;continue}const w=who[x.id];const d=new Date(x.at);
