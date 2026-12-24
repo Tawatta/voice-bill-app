@@ -87,7 +87,7 @@ label.chk{display:flex;align-items:center;gap:8px;font-size:16px;color:var(--ink
 .nb{position:absolute;top:-4px;right:-8px;background:#e5484d;color:#fff;border-radius:999px;font:700 11px/16px system-ui;min-width:16px;height:16px;padding:0 4px;font-style:normal;text-align:center}nav .ic{position:relative}
 .inbox:has(.golink){border:0;padding:0;background:none;box-shadow:none}.inbox .golink{width:100%;text-align:left;font-weight:700;background:#fff1e0;border-color:#f0b46a;color:#8a4b00}
 .badge{display:inline-block;background:var(--pk);color:var(--pkink);border-radius:999px;padding:0 8px;font-size:13px;font-weight:600;margin-left:6px}
-
+.owe{margin:0 0 14px}.owe .crow{padding:8px 4px}
 body.easy .docbox,body.easy #addRow,body.easy #clearTxt,body.easy #micHint,body.easy .side,body.easy #lastBox,body.easy nav button:not([data-v=bill]),body.easy #status{display:none!important}
 body.easy .grid{display:block}body.easy #mic{width:132px;height:132px}body.easy #mic svg{width:60px;height:60px}body.easy .say{align-items:center}body.easy .row2{grid-template-columns:1fr}
 body.easy #go,body.easy #photoBtn{font-size:20px;min-height:56px;padding:10px 22px}@media(min-width:1000px){body.easy #dock:not([hidden]){display:flex!important}body.easy.docked main.wrap{padding-bottom:110px}}body.easy #easyBtn{background:#fff;color:#00563a}
@@ -221,14 +221,14 @@ body.noscroll{overflow:hidden}
 .bills .b.hb,.hb{display:block;padding:0;gap:0;background:var(--surf);border:1px solid var(--line);border-radius:14px;margin:8px 0;overflow:hidden}.hb .hh{display:flex;align-items:center;gap:10px;padding:12px 14px;cursor:pointer}.hb .hh .who{flex:1;min-width:0}.hb .hh .who b{font-size:16px}.hb .hh .chev{color:var(--mute);font-size:20px;transition:transform .15s}.hb.open .hh .chev{transform:rotate(90deg)}
 .hb .hd{display:none;border-top:1px solid var(--line);padding:8px 14px 12px}.hb.open .hd{display:block}.hb .hd .l{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-size:15px}.hb .hd .acts{margin:10px 0 0}
 /* ---- look v3: line icons, 4-tab bar on phones with the rest under เมนู ---- */
-nav .ic svg{width:20px;height:20px;display:block}#v-more .mh{font-size:13px;color:var(--mute);font-weight:700;margin:18px 6px 6px;letter-spacing:.02em}
-.p-owe{min-height:40px;font-size:14px;white-space:nowrap}body:not(.easy) #easyBtn{display:none}.setsec>summary{font-size:16px}.setsec[open]>summary{margin-bottom:12px}.setsec{max-width:640px}.setuse{display:block;width:100%;max-width:640px;margin:0 0 10px;padding:10px 14px;text-align:left;font-size:16px;font-weight:600;border-radius:12px}@media(min-width:761px){#v-more .mprof{max-width:560px}}.setdanger{margin:24px 0 8px;font-weight:700}@media(min-width:761px){#v-hist>.backbtn{display:none}}
+nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{display:none}#v-more .mh{font-size:13px;color:var(--mute);font-weight:700;margin:18px 6px 6px;letter-spacing:.02em}
+.p-owe{min-height:40px;font-size:14px;white-space:nowrap}
 .mlist{background:var(--surf);border-radius:16px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.06);border:1px solid var(--line)}.mlist button{display:flex;align-items:center;gap:14px;width:100%;text-align:left;background:transparent;border:0;border-radius:0;border-bottom:1px solid var(--line);padding:12px 14px;min-height:62px;color:var(--ink)}.mlist button:last-child{border-bottom:0}.mlist button[hidden]{display:none}
 .mlist .mi{width:38px;height:38px;flex:0 0 38px;border-radius:11px;background:light-dark(#e3f6ec,#0d3a26);color:var(--gd);display:grid;place-items:center;font-size:19px}.mlist .mi svg{width:21px;height:21px}.mlist .mt{flex:1;min-width:0}.mlist .mt b{display:block;font-size:16px}.mlist .mt small{display:block;font-size:13px;color:var(--mute);font-weight:400}.mlist .chev{font-size:24px;color:var(--mute)}
 .mprof{display:flex;gap:12px;align-items:center;background:var(--surf);border:1px solid var(--line);border-radius:16px;padding:14px}.mprof .av{width:48px;height:48px;border-radius:50%;background:var(--g);display:grid;place-items:center;font-size:24px}.mprof b{display:block;font-size:17px}.mprof span{display:block;font-size:13px;color:var(--mute)}
 @media(min-width:761px){#v-more .mlist{max-width:560px}}
 @media(max-width:760px){
-  nav .sec{display:none}
+  nav .sec{display:none}nav .mob{display:flex}
   nav{background:light-dark(rgba(255,255,255,.86),rgba(18,24,21,.86))!important;-webkit-backdrop-filter:saturate(1.6) blur(16px);backdrop-filter:saturate(1.6) blur(16px);box-shadow:none!important}
   nav button{font-size:12px!important;gap:3px!important;background:transparent!important}nav .ic{filter:none!important;opacity:1!important;display:grid;place-items:center;width:56px;height:30px;border-radius:999px;transition:background .15s}nav .ic svg{width:23px;height:23px}
   nav button[aria-current=page]{color:var(--gd)!important}nav button[aria-current=page] .ic{background:light-dark(#d5f2e3,#0d3a26)}
@@ -338,6 +338,11 @@ nav .ic svg{width:20px;height:20px;display:block}#v-more .mh{font-size:13px;colo
       <button data-v="pay"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h15a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z M4 8l11-4 1 4 M16 14h2"/></svg></span><span>เก็บเงิน</span></button>
       <button data-v="hist" class="sec"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M12 7v5l3 2"/></svg></span><span>ประวัติ</span></button>
       <button data-v="sum"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V11 M10 20V5 M16 20v-6 M22 20H2"/></svg></span><span>ยอดขาย</span></button>
+      <button data-v="prod" class="sec"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4z M3 7v10l9 4 9-4V7 M12 11v10"/></svg></span><span>สินค้า</span></button>
+      <button data-v="buy" class="sec"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 11h11.2L21 8H7 M10 20a1 1 0 1 0 0-.01 M18 20a1 1 0 1 0 0-.01"/></svg></span><span>ซื้อเข้า</span></button>
+      <button data-v="stk" class="sec"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6v3H9z M7 5H5v16h14V5h-2 M9 11h6 M9 15h6"/></svg></span><span>สต็อก</span></button>
+      <button data-v="set" class="sec"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9 M17 6h3 M15 4v4 M4 12h3 M11 12h9 M9 10v4 M4 18h11 M19 18h1 M17 16v4"/></svg></span><span>ตั้งค่า</span></button>
+      <button data-v="use" class="sec"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l9-4 9 4v10l-9 4-9-4z M3 7l9 4 9-4 M12 11v10"/></svg></span><span>พื้นที่ <span class="qdot" id="useDot2" hidden></span></span></button>
       <button data-v="more" class="mob"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z"/></svg></span><span>เมนู</span></button>
     </nav>
     <div id="status">กำลังโหลดข้อมูล…</div>
@@ -397,11 +402,13 @@ nav .ic svg{width:20px;height:20px;display:block}#v-more .mh{font-size:13px;colo
   </section>
 
   <section class="view" id="v-more">
-    <div class="mprof"><div class="av" aria-hidden="true">🧾</div><div><b id="mWho">ร้านโชคชู</b><span id="mStatus"></span></div></div>
-    <h3 class="mh">ใช้ทุกวัน</h3>
-    <div class="mlist"><button data-go="line"><span class="mi">💬</span><span class="mt"><b>ไลน์วันนี้</b><small>ข้อความในกลุ่ม อันไหนลงบิลแล้ว อันไหนบอทไม่ได้ลง</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="hist"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M12 7v5l3 2"/></svg></span><span class="mt"><b>ประวัติบิล</b><small>ค้นหา เปิดดู พิมพ์ซ้ำ ตรวจยอดบิล</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="stk"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6v3H9z M7 5H5v16h14V5h-2 M9 11h6 M9 15h6"/></svg></span><span class="mt"><b>สต็อก</b><small id="mStk">ของเหลือ ของเข้า หลายหน่วย</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="day"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v16H5z M8.5 12l2.5 2.5 4.5-5"/></svg></span><span class="mt"><b>เช็กก่อนปิดร้าน</b><small>วันนี้ยังเหลืออะไร ลืมบิลไหนไหม</small></span><span class="chev" aria-hidden="true">›</span></button></div>
-    <h3 class="mh">นานๆ ใช้ที</h3>
-    <div class="mlist"><button data-go="buy"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 11h11.2L21 8H7 M10 20a1 1 0 1 0 0-.01 M18 20a1 1 0 1 0 0-.01"/></svg></span><span class="mt"><b>ซื้อเข้า / กำไรขาดทุน</b><small>ถ่ายรูปบิลซื้อ ของเข้าสต็อก กำไรรายเดือน</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="prod"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4z M3 7v10l9 4 9-4V7 M12 11v10"/></svg></span><span class="mt"><b>สินค้า</b><small>แก้ชื่อ หน่วย ชื่อเรียก เพิ่มสินค้าใหม่</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="set"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9 M17 6h3 M15 4v4 M4 12h3 M11 12h9 M9 10v4 M4 18h11 M19 18h1 M17 16v4"/></svg></span><span class="mt"><b>ตั้งค่า <span class="qdot" id="useDot" hidden></span></b><small>หัวบิล เครื่องพิมพ์ ผู้ใช้ LINE สำรองข้อมูล พื้นที่</small></span><span class="chev" aria-hidden="true">›</span></button><button data-act="install" id="mInstall" hidden><span class="mi">📲</span><span class="mt"><b>ติดตั้งแอป</b><small>เพิ่มไอคอนบนหน้าจอ</small></span><span class="chev" aria-hidden="true">›</span></button><button data-act="logout" id="mLogout"><span class="mi">↩</span><span class="mt"><b>ออกจากระบบ</b><small>เปลี่ยนผู้ใช้</small></span><span class="chev" aria-hidden="true">›</span></button></div>
+    <div class="mprof"><div class="av" aria-hidden="true">🧾</div><div><b id="mWho">ร้านโชคชู</b><span id="mStatus"></span></div></div><div class="sharebox"><b>🔗 ลิงก์แอปสำหรับส่งให้คนอื่น</b><div class="shrow"><input class="shareUrl" readonly aria-label="ลิงก์แอป" value="https://tawatta.github.io/voice-bill-app/"><button type="button" class="pri shareCopy">คัดลอก</button><button type="button" class="shareSend">ส่ง…</button></div><p class="small">คนที่ได้ลิงก์ต้องมีชื่อผู้ใช้กับรหัสผ่านก่อน สร้างให้ได้ที่ ตั้งค่า &gt; ผู้ใช้ แล้วบอกชื่อกับรหัสให้เขา เปิดลิงก์แล้วกด "ติดตั้งแอป" (หรือ เพิ่มไปยังหน้าจอโฮม) ได้</p></div>
+    <h3 class="mh">บิล</h3>
+    <div class="mlist"><button data-go="line"><span class="mi">💬</span><span class="mt"><b>ไลน์วันนี้</b><small>ข้อความในกลุ่ม อันไหนลงบิลแล้ว อันไหนบอทไม่ได้ลง</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="chk"><span class="mi">🔎</span><span class="mt"><b>ตรวจยอดบิล</b><small>หาใบที่คูณเงินผิดให้ ไม่ต้องไล่ดูเอง</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="day"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v16H5z M8.5 12l2.5 2.5 4.5-5"/></svg></span><span class="mt"><b>เช็กก่อนปิดร้าน</b><small>วันนี้ยังเหลืออะไร ลืมบิลไหนไหม</small></span></button><button data-go="hist"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M12 7v5l3 2"/></svg></span><span class="mt"><b>ประวัติบิล</b><small>ค้นหา เปิดดู พิมพ์ซ้ำ ส่งออก Excel</small></span><span class="chev" aria-hidden="true">›</span></button></div>
+    <h3 class="mh">ร้าน</h3>
+    <div class="mlist"><button data-go="buy"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 11h11.2L21 8H7 M10 20a1 1 0 1 0 0-.01 M18 20a1 1 0 1 0 0-.01"/></svg></span><span class="mt"><b>ซื้อเข้า / กำไรขาดทุน</b><small>ถ่ายรูปบิลซื้อ ของเข้าสต็อก กำไรรายเดือน</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="prod"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4z M3 7v10l9 4 9-4V7 M12 11v10"/></svg></span><span class="mt"><b>สินค้า</b><small>รายการสินค้า ชื่อเรียก นำเข้าจาก Excel</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="stk"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6v3H9z M7 5H5v16h14V5h-2 M9 11h6 M9 15h6"/></svg></span><span class="mt"><b>สต็อก</b><small id="mStk">ของเหลือ ของเข้า หลายหน่วย</small></span><span class="chev" aria-hidden="true">›</span></button></div>
+    <h3 class="mh">ระบบ</h3>
+    <div class="mlist"><button data-go="set"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9 M17 6h3 M15 4v4 M4 12h3 M11 12h9 M9 10v4 M4 18h11 M19 18h1 M17 16v4"/></svg></span><span class="mt"><b>ตั้งค่า</b><small>หัว/ท้ายบิล ผู้ใช้ LINE ล้างข้อมูลทดลอง</small></span><span class="chev" aria-hidden="true">›</span></button><button data-go="use"><span class="mi">📦</span><span class="mt"><b>พื้นที่และโควตาฟรี <span class="qdot" id="useDot" hidden></span></b><small>ใกล้เต็มหรือยัง · เก็บรูปและบิลเก่าลงเครื่อง</small></span><span class="chev" aria-hidden="true">›</span></button><button data-act="easy"><span class="mi">👵</span><span class="mt"><b>โหมดง่าย</b><small>ปุ่มใหญ่ ไมค์ใหญ่ สำหรับแม่</small></span><span class="chev">›</span></button><button data-act="install" id="mInstall" hidden><span class="mi">📲</span><span class="mt"><b>ติดตั้งแอป</b><small>เพิ่มไอคอนบนหน้าจอ</small></span><span class="chev">›</span></button><button data-act="logout" id="mLogout"><span class="mi">↩</span><span class="mt"><b>ออกจากระบบ</b><small>เปลี่ยนผู้ใช้</small></span><span class="chev">›</span></button></div>
   </section>
   <section class="view" id="v-prod">
     <button class="backbtn" data-go="more">‹ เมนู</button>
@@ -415,10 +422,14 @@ nav .ic svg{width:20px;height:20px;display:block}#v-more .mh{font-size:13px;colo
       <div><label for="pAl">ชื่อเรียกอื่น</label><input id="pAl" placeholder="เช่น ผงชูรส/อายิครึ่งโล"></div>
       <button class="pri" id="pAdd">เพิ่ม</button>
     </div></details>
-    <details class="more"><summary>นำเข้าสินค้าจากไฟล์ (ทำครั้งเดียว)</summary>
     <div class="kb"><b>🧠 ข้อมูลจากโปรแกรมเก่า (สบายซอฟต์)</b><span class="small">สินค้าพร้อมหน่วย ลัง/แพ็ค/ห่อ, ของที่ลูกค้าแต่ละคนสั่งประจำ และราคาครั้งก่อน ช่วยให้เลือกสินค้าแม่นขึ้นและใส่ราคาให้เอง</span>
       <div class="acts"><button class="pri" id="kbBtn">นำเข้าไฟล์ข้อมูลร้าน (.json)</button><input type="file" id="kbFile" accept=".json,application/json" hidden></div><span class="small" id="kbMsg"></span></div>
-    <div class="acts"><button id="xlsBtn">นำเข้าจาก Excel</button><input type="file" id="xlsFile" accept=".xlsx,.xls,.csv,.txt" hidden></div></details>
+    <details class="more"><summary>นำเข้า / คัดลอกรายการ</summary>
+    <div class="acts">
+      <button class="pri" id="xlsBtn">นำเข้าจาก Excel</button><input type="file" id="xlsFile" accept=".xlsx,.xls,.csv,.txt" hidden>
+      <button id="bulkBtn">วางรายการทีละหลายตัว</button>
+      <button id="exportBtn">คัดลอกรายการทั้งหมด</button>
+    </div></details>
     <p class="small" id="pCount"></p>
     <div class="scroll"><table class="stack"><thead><tr><th>ชื่อสินค้า</th><th>หน่วย</th><th>ชื่อเรียกอื่น</th><th></th></tr></thead><tbody id="pBody"></tbody></table></div>
   </section>
@@ -428,7 +439,7 @@ nav .ic svg{width:20px;height:20px;display:block}#v-more .mh{font-size:13px;colo
     <h2 style="margin-top:0">ประวัติบิล</h2>
     <button type="button" class="golink" data-go="chk">🔎 ตรวจยอดบิลวันนี้ให้อัตโนมัติ ›</button>
     <input id="hQ" class="search" type="search" placeholder="🔍 ค้นหาลูกค้า เลขบิล หรือสินค้า" autocomplete="off" aria-label="ค้นหาบิล">
-    <div class="seg" style="margin-top:10px"><button id="hRecent" aria-selected="true">ล่าสุด</button><button id="hToday">วันนี้</button><button id="hMonth">เดือนนี้</button></div>
+    <div class="seg" style="margin-top:10px"><button id="hRecent" aria-selected="true">ล่าสุด</button><button id="hToday">วันนี้</button><button id="hMonth">เดือนนี้</button><button id="hUnpaid">ค้างจ่าย</button></div>
     <details class="hmore"><summary>เลือกช่วงวันที่ / ส่งออก Excel</summary>
       <div class="box filt" style="margin-top:8px">
         <div><label for="hFrom">ตั้งแต่วันที่</label><input type="date" id="hFrom"></div>
@@ -437,6 +448,7 @@ nav .ic svg{width:20px;height:20px;display:block}#v-more .mh{font-size:13px;colo
       </div>
     </details>
     <p class="small" id="hInfo"></p>
+    <div id="owe"></div>
     <div class="bills" id="bills"></div>
   </section>
 
@@ -529,7 +541,7 @@ nav .ic svg{width:20px;height:20px;display:block}#v-more .mh{font-size:13px;colo
   </section>
 
   <section class="view" id="v-use">
-    <button class="backbtn" data-go="set">‹ ตั้งค่า</button>
+    <button class="backbtn" data-go="more">‹ เมนู</button>
     <h2 style="margin-top:0">พื้นที่และโควตาฟรี</h2>
     <p class="small">ระบบนี้ใช้บริการฟรีทั้งหมด แต่ละอย่างมีเพดานต่อวัน ถ้าเกินจะหยุดทำงานชั่วคราวจนถึง <b>15:00 น.</b> (เวลาที่ตัวเลขรีเซ็ต) แถบจะเป็นสีเหลืองเมื่อใช้ไป 70% และแดงเมื่อ 90% แอปจะขึ้นเตือนที่หน้าลงบิลด้วย</p>
     <div class="acts"><button id="uRefresh">🔄 ดูตัวเลขล่าสุด</button></div>
@@ -558,10 +570,8 @@ nav .ic svg{width:20px;height:20px;display:block}#v-more .mh{font-size:13px;colo
   </section>
   <section class="view" id="v-set">
     <button class="backbtn" data-go="more">‹ เมนู</button>
-    <h2 style="margin-top:0">ตั้งค่า</h2>
-    <p class="small">แตะหัวข้อเพื่อเปิด</p>
-    <details class="more setsec"><summary>🧾 หัวบิล ท้ายบิล และขนาดกระดาษ</summary>
-      <div class="box" style="display:grid;gap:12px;max-width:640px">
+    <h2 style="margin-top:0">หัวบิลและท้ายบิล</h2>
+    <div class="box" style="display:grid;gap:12px;max-width:640px">
       <div><label for="sTitle">หัวบิล</label><input id="sTitle"></div>
       <div><label for="sShop">ชื่อร้าน</label><input id="sShop"></div>
       <div><label for="sLines">บรรทัดใต้ชื่อร้าน (ที่อยู่ เบอร์โทร)</label><textarea id="sLines" rows="3"></textarea></div>
@@ -571,16 +581,8 @@ nav .ic svg{width:20px;height:20px;display:block}#v-more .mh{font-size:13px;colo
       <p class="small" style="margin:-6px 0 0">ถ้าขอบซ้ายกับขวาของบิลที่พิมพ์ออกมาไม่เท่ากัน: ขอบซ้ายกว้างกว่า ให้ใส่ค่าเลื่อนติดลบมากขึ้น (เช่น −2) ขอบขวากว้างกว่า ให้ใส่บวก แล้วกด "พิมพ์ทดสอบ" ดู (บิลทดสอบมีเส้นประให้เห็นขอบ) ตอนพิมพ์ให้ตั้ง ระยะขอบ = ไม่มี และ ขนาด = 100%</p>
       <div class="acts"><button class="pri" id="sSave">บันทึก</button><button id="sTest">🖨 พิมพ์ทดสอบระยะขอบ</button></div>
     </div>
-    </details>
-    <details class="more setsec"><summary>🖨 พิมพ์ทันที ไม่ต้องกดยืนยัน (คอมที่ต่อเครื่องพิมพ์)</summary>
-      <ol class="small" style="padding-left:20px;margin:0">
-        <li>ตั้งเครื่องพิมพ์ใบเสร็จเป็น "เครื่องพิมพ์เริ่มต้น" ของ Windows (Settings › Printers › เลือกเครื่อง › Set as default) และปิด "Let Windows manage my default printer"</li>
-        <li>คลิกขวาที่หน้าจอ › New › Shortcut แล้ววางบรรทัดนี้ ตั้งชื่อว่า "ลงบิล"<br><code style="user-select:all;word-break:break-all">"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --kiosk-printing --app=https://tawatta.github.io/voice-bill-app/</code></li>
-        <li>ปิด Edge ทุกหน้าต่างก่อน แล้วเปิดแอปจากไอคอน "ลงบิล" ทุกครั้ง กดพิมพ์บิลแล้วจะออกเครื่องพิมพ์ทันที</li>
-      </ol>
-      <p class="small">ถ้าบิลออกมาตัวเล็กหรือขอบไม่พอดี ให้ตั้งขนาดกระดาษของเครื่องพิมพ์เป็น 80 มม. ในหน้าตั้งค่าเครื่องพิมพ์ (Printing preferences)</p>
-    </details>
-    <details class="more setsec" id="userBox" hidden><summary>👥 ผู้ใช้ และลิงก์แอป</summary>
+    <div id="userBox" hidden>
+      <h2>ผู้ใช้</h2>
       <div class="sharebox" style="max-width:640px"><b>🔗 ลิงก์แอปสำหรับส่งให้คนอื่น</b><div class="shrow"><input class="shareUrl" readonly aria-label="ลิงก์แอป" value="https://tawatta.github.io/voice-bill-app/"><button type="button" class="pri shareCopy">คัดลอก</button><button type="button" class="shareSend">ส่ง…</button></div><p class="small">คนที่ได้ลิงก์ต้องมีชื่อผู้ใช้กับรหัสผ่านก่อน สร้างให้ได้ที่ ตั้งค่า &gt; ผู้ใช้ แล้วบอกชื่อกับรหัสให้เขา เปิดลิงก์แล้วกด "ติดตั้งแอป" (หรือ เพิ่มไปยังหน้าจอโฮม) ได้</p></div>
       <p class="small">เพิ่มคนที่ใช้แอปได้ที่นี่ ใช้ชื่อภาษาไทยหรืออังกฤษก็ได้ ไม่ต้องมีอีเมล ให้คนนั้นตั้งรหัสผ่านเอง หรือบอกรหัสให้เขาโดยตรง</p>
       <div class="box pform" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;max-width:640px">
@@ -589,14 +591,25 @@ nav .ic svg{width:20px;height:20px;display:block}#v-more .mh{font-size:13px;colo
         <button class="pri" id="mAdd" style="align-self:end">เพิ่มผู้ใช้</button>
       </div>
       <div class="bills" id="mList" style="max-width:640px"></div>
-    </details>
-    <details class="more setsec" id="lineBox" hidden><summary>💬 เชื่อม LINE</summary>
+    </div>
+    <div id="lineBox" hidden>
+      <h2>LINE</h2>
       <p class="small">ให้คนในร้านสั่งบิลผ่านแชท LINE ของร้าน (พิมพ์ ส่งเสียง หรือถ่ายรูปใบสั่ง) กด "สร้างรหัสเชื่อม" แล้วให้คนนั้นพิมพ์รหัสในแชทบอท</p>
       <div class="acts"><button class="pri" id="linePair">สร้างรหัสเชื่อม LINE</button></div>
       <p id="lineCode"></p>
       <div class="bills" id="lineUsers" style="max-width:640px"></div>
-    </details>
-    <details class="more setsec" id="fullBox"><summary>💾 สำรองข้อมูล</summary>
+    </div>
+    <div>
+      <h2>พิมพ์ทันที ไม่ต้องกดยืนยัน (คอมที่ต่อเครื่องพิมพ์)</h2>
+      <ol class="small" style="padding-left:20px;margin:0">
+        <li>ตั้งเครื่องพิมพ์ใบเสร็จเป็น "เครื่องพิมพ์เริ่มต้น" ของ Windows (Settings › Printers › เลือกเครื่อง › Set as default) และปิด "Let Windows manage my default printer"</li>
+        <li>คลิกขวาที่หน้าจอ › New › Shortcut แล้ววางบรรทัดนี้ ตั้งชื่อว่า "ลงบิล"<br><code style="user-select:all;word-break:break-all">"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --kiosk-printing --app=https://tawatta.github.io/voice-bill-app/</code></li>
+        <li>ปิด Edge ทุกหน้าต่างก่อน แล้วเปิดแอปจากไอคอน "ลงบิล" ทุกครั้ง กดพิมพ์บิลแล้วจะออกเครื่องพิมพ์ทันที</li>
+      </ol>
+      <p class="small">ถ้าบิลออกมาตัวเล็กหรือขอบไม่พอดี ให้ตั้งขนาดกระดาษของเครื่องพิมพ์เป็น 80 มม. ในหน้าตั้งค่าเครื่องพิมพ์ (Printing preferences)</p>
+    </div>
+    <div id="fullBox">
+      <h2>สำรองข้อมูลทั้งหมด</h2>
       <div class="box" style="display:grid;gap:10px;max-width:640px">
         <p class="small" style="margin:0">เก็บ<b>ทุกอย่าง</b>ของร้านไว้ในไฟล์เดียว (.zip): บิล ออเดอร์จาก LINE สินค้าและชื่อเรียกที่สอนไว้ ลูกค้าและราคาครั้งก่อน สต็อก ซื้อเข้า ผู้ใช้ หัว/ท้ายบิล<br>ในไฟล์มีคู่มืออธิบายข้อมูลทุกส่วน ถ้าวันหนึ่งแอปหายหรืออยากทำแอปใหม่ ส่งไฟล์นี้ให้ Claude ก็อ่านเข้าใจและทำกลับมาได้ · แนะนำกดเดือนละครั้ง เก็บไว้ในคอมและ Google Drive</p>
         <label class="chk"><input type="checkbox" id="fbMedia" checked> รวมรูปตั๋ว รูปบิลซื้อเข้า และเสียงด้วย (ไฟล์ใหญ่ขึ้น)</label>
@@ -604,13 +617,12 @@ nav .ic svg{width:20px;height:20px;display:block}#v-more .mh{font-size:13px;colo
         <p class="small" id="fbMsg" style="margin:0"></p>
         <p class="small" id="fbLast" style="margin:0;color:#667"></p>
       </div>
-    </details>
-    <button type="button" class="golink setuse" data-go="use">📦 พื้นที่และโควตาฟรี <span class="qdot" id="useDot2" hidden></span> ›</button>
-    <details class="more setsec"><summary>👵 โหมดง่าย (ปุ่มใหญ่ ไมค์ใหญ่ สำหรับแม่)</summary>
-      <p class="small">เหลือแค่ไมค์ รูปถ่าย และปุ่มพิมพ์ จำไว้เฉพาะเครื่องนี้ ออกได้จากปุ่มมุมบน</p><div class="acts"><button type="button" data-act="easy">เปิดโหมดง่าย</button></div>
-    </details>
-    <p class="small setdanger">ส่วนที่กระทบข้อมูลทั้งร้าน</p>
-    <details class="more setsec" id="restoreBox" hidden><summary>♻️ กู้คืนจากไฟล์สำรอง</summary>
+      <p class="small" style="margin-top:12px">หรือดาวน์โหลดเฉพาะบิลทั้งหมด (ทุกบรรทัดสินค้า ราคา สถานะจ่ายเงิน/ยกเลิก) เป็นไฟล์เปิดด้วย Excel</p>
+      <div class="acts"><button id="bkAll">ดาวน์โหลดบิลทั้งหมด (Excel)</button></div>
+      <p class="small" id="bkMsg"></p>
+    </div>
+    <div id="restoreBox" hidden>
+      <h2>กู้คืนจากไฟล์สำรอง</h2>
       <div class="box" style="display:grid;gap:10px;max-width:640px;border:1px solid #f0d9a8">
         <p class="small" style="margin:0">เอาข้อมูลจากไฟล์ "สำรองทั้งหมด" (.zip ไม่ต้องแตกไฟล์) กลับเข้าแอป ข้อมูลที่มีในไฟล์จะทับของเดิมที่เป็นรายการเดียวกัน ส่วนของที่ทำหลังวันสำรอง (ไม่มีในไฟล์) <b>ยังอยู่ ไม่ถูกลบ</b> เลขบิลไม่ถอยหลัง<br>ถ้าข้อมูลเยอะ แอปจะหยุดก่อนเกินโควตาฟรีของวัน แล้ววันถัดไปเลือกไฟล์เดิมกดอีกครั้ง จะทำต่อจากที่ค้าง</p>
         <div class="acts" style="margin:0"><button id="rcPick">📂 เลือกไฟล์สำรอง</button><input type="file" id="rcFile" accept=".zip,.json,application/zip,application/json" hidden></div>
@@ -626,8 +638,9 @@ nav .ic svg{width:20px;height:20px;display:block}#v-more .mh{font-size:13px;colo
         </div>
         <p class="small" id="rcMsg" style="margin:0"></p>
       </div>
-    </details>
-    <details class="more setsec" id="resetBox" hidden><summary>⚠️ ล้างบิลทั้งหมดแล้วเริ่มใหม่</summary>
+    </div>
+    <div id="resetBox" hidden>
+      <h2>เริ่มใหม่ (ล้างข้อมูลทดลอง)</h2>
       <div class="box" style="display:grid;gap:10px;max-width:640px;border:1px solid #f0c0c8">
         <p class="small" style="margin:0">ลบ <b>ออเดอร์/บิลทั้งหมด</b> (รวมบิลร่างที่ค้างใน LINE) แล้วเริ่มเลขบิลที่ 1 ใหม่<br>สิ่งที่บอทเรียนรู้และข้อมูลที่สอนไว้ <b>อยู่ครบ</b>: สินค้า ชื่อเรียกที่สอน รายชื่อลูกค้า ราคาล่าสุด เสียงที่เก็บไว้ สต็อก หัว/ท้ายบิล ผู้ใช้ และคนที่เชื่อม LINE<br>ก่อนลบ แอปจะดาวน์โหลดไฟล์สำรองให้ก่อนเสมอ</p>
         <details><summary class="small">ตัวเลือกเพิ่ม (ปกติไม่ต้องใช้)</summary>
@@ -638,11 +651,18 @@ nav .ic svg{width:20px;height:20px;display:block}#v-more .mh{font-size:13px;colo
         <div><button id="rsGo" style="background:#c0392b;color:#fff;border-color:#c0392b" disabled>ล้างข้อมูลแล้วเริ่มใหม่</button></div>
         <p class="small" id="rsMsg" style="margin:0"></p>
       </div>
-    </details>
+    </div>
   </section>
 </main>
 <div id="net" hidden>⚠ ไม่มีอินเทอร์เน็ต · ลงบิลต่อได้ บิลจะส่งขึ้นเองเมื่อเน็ตกลับมา</div>
 <div id="dock" hidden><div id="dockInfo"></div><button id="dockNew" hidden>บิลใหม่</button><button class="pri" id="dockNext" hidden>ถัดไป ›</button><button class="blk" id="dockPrint">พิมพ์บิล</button></div>
+
+<div class="dlg" id="bulkDlg"><div class="box">
+  <h2 style="margin-top:0">วางรายการสินค้า</h2>
+  <p class="small">บรรทัดละ 1 สินค้า: ชื่อ, หน่วย, ชื่อเรียกอื่น/ชื่อเรียกอื่น<br>เช่น <b>น้ำมันปาล์มองุ่น 1L, ลัง, ปาล์มองุ่น/องุ่นลิตร</b><br>คัดลอกจาก Excel ได้ (3 คอลัมน์)</p>
+  <textarea id="bulkTxt" rows="8"></textarea>
+  <div class="acts"><button class="pri" id="bulkOk">เพิ่มทั้งหมด</button><button id="bulkNo">ยกเลิก</button></div>
+</div></div>
 
 <div class="toast" id="toast"></div>
 <div id="printArea" class="rc"></div>

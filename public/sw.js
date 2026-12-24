@@ -1,8 +1,8 @@
 // The app's files are kept on the device and served from there, so it opens at once even on slow market wifi.
 // V and HASH are filled in by scripts/stamp.mjs on every build: any change in the files gives a new V, the browser then installs
 // the new version in the background and the page reloads itself when no bill is open (see the end of src/main.js).
-const V = 'shop-v93-7cb69e66';
-const HASH = {"./":"5e6515fd436bf5b8f0cce5f6a6c79a8acaa97e15513940b48c3f858a63efdfb6","app.js":"022b9480d3b5d730bc292fe032f05ddc15b1da3ef7e132cf6534fbbc688c7cec"};
+const V = 'shop-v93-414325ff';
+const HASH = {"./":"9ad580cfa8085e1d41f7f3f8d62914918b26fbf15237171e59bcc6b8e3307eea","app.js":"e3c6f541afdc921dd2f9cb8da611360a761af8b8e1a95e476e7cad0127503802"};
 const FONTS = 'fonts-1';
 const SHELL = ['./', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');

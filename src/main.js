@@ -788,6 +788,8 @@ $('#pAdd').onclick=()=>{const name=$('#pName').value.trim();if(!name){toast('ใ
   if(products.some(p=>norm(p.name)===norm(name))){toast('มีสินค้านี้แล้ว');return}
   saveProduct({id:uid(),name,unit:$('#pUnit').value,aliases:$('#pAl').value.split('/').map(s=>s.trim()).filter(Boolean)});
   $('#pName').value='';$('#pAl').value='';toast('เพิ่มแล้ว: '+name)};
+$('#bulkBtn').onclick=()=>{$('#bulkDlg').style.display='grid';$('#bulkTxt').focus()};
+$('#bulkNo').onclick=()=>{$('#bulkDlg').style.display='none'};
 async function importRows(rows){
   // rows: arrays of cells. Header row (if any) tells which column is which.
   let head=rows[0].map(c=>String(c??'').trim());let ci={id:-1,name:0,unit:-1,al:-1};
@@ -804,6 +806,9 @@ async function importRows(rows){
   toast(`กำลังเพิ่ม ${list.length} รายการ…`,60000);
   try{await store.saveProducts(list,n=>toast(`บันทึกแล้ว ${n}/${list.length}`,60000));toast(`เพิ่ม/อัปเดตสินค้า ${list.length} รายการแล้ว`,4000)}
   catch(e){console.error(e);toast('บันทึกไม่สำเร็จ ('+(e.code||'')+')',5000)}}
+$('#bulkOk').onclick=async()=>{
+  const rows=$('#bulkTxt').value.split('\n').map(l=>l.split(/\t|,/).map(s=>s.trim())).filter(r=>r[0]);
+  $('#bulkDlg').style.display='none';$('#bulkTxt').value='';if(rows.length)await importRows(rows)};
 $('#xlsBtn').onclick=()=>$('#xlsFile').click();
 $('#xlsFile').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
   try{let rows;
@@ -839,6 +844,7 @@ $('#kbFile')&&$('#kbFile').addEventListener('change',async e=>{const f=e.target.
     say(`นำเข้าเสร็จแล้ว: สินค้า ${plist.length} รายการ ลูกค้า ${docs.length} ราย ราคา ${Object.keys(d.lastPrices||{}).length} รายการ`);renderKb()}
   catch(err){console.error(err);say('นำเข้าไม่สำเร็จ ('+(err.code||err.message||'')+') ลองใหม่อีกครั้ง ข้อมูลที่บันทึกไปแล้วไม่หาย')}});
 function renderKb(){const b=$('#kbMsg');if(!b)return;const k=settings.kb;b.textContent=k?`นำเข้าล่าสุด ${thDay(new Date(k.at))}: สินค้า ${k.products} รายการ ลูกค้า ${k.customers} ราย (จากบิลเก่า ${k.bills} ใบ)`:'ยังไม่ได้นำเข้า'}
+$('#exportBtn').onclick=async()=>{try{await navigator.clipboard.writeText(products.map(p=>[p.name,p.unit,(p.aliases||[]).join('/')].join('\t')).join('\n'));toast('คัดลอกแล้ว วางใน Excel ได้')}catch{toast('คัดลอกไม่ได้')}};
 
 /* ---------- history ---------- */
 const dayKey=t=>{const d=new Date(t);d.setHours(0,0,0,0);return d.getTime()};
@@ -861,6 +867,8 @@ function renderBills(){
   refreshCust();if(!isOn('hist')){stale.hist=1;return}stale.hist=0;const src=hist?hist.list:bills;const list=hFilter(src);
   const tot=live(list).reduce((a,b)=>a+billTotal(b),0);
   $('#hInfo').textContent=(hist?hist.label:'บิลล่าสุด')+` · ${list.length} บิล · ยอดรวม ${money(tot)} บาท`;
+  const owe=$('#owe');if(owe){if(hist&&hist.unpaid){const g=new Map();for(const b of list){const k=b.customer||'(ไม่ระบุ)';const x=g.get(k)||{k,amt:0,n:0};x.amt+=billTotal(b);x.n++;g.set(k,x)}
+    owe.innerHTML=g.size?`<div class="owe clist">${[...g.values()].sort((a,b)=>b.amt-a.amt).map(x=>`<div class="crow late"><span style="flex:1"><b>${esc(x.k)}</b> <span class="small">${x.n} บิล</span></span><em>${esc(money(x.amt))}</em></div>`).join('')}</div>`:''}else owe.innerHTML=''}
   $('#bills').innerHTML=list.slice(0,300).map(b=>`<div class="b hb${hOpen===b.id?' open':''}${b.void?' void':''}" data-id="${esc(b.id)}"><div class="hh"><div class="who"><b>${esc(b.customer||'(ไม่มีชื่อลูกค้า)')}</b>${b.void?' <span class="badge vd">ยกเลิกแล้ว</span>':b.unpaid?` <span class="badge">${payKind(b)==='slip'?'ตั๋วกลับ · ยังไม่จ่าย':'ค้างจ่าย'}</span>`:payKind(b)?` <span class="st ok">${esc(payLabel(b))}</span>`:''}${b.deliveredAt?` <span class="st dlv">${esc(dlvText(b))}</span>`:''}<div class="small">#${esc(b.doc)} · ${esc(thDate(new Date(b.date)))} · ${esc((b.items||[]).length)} รายการ</div></div><span class="amt">${billTotal(b)?esc(money(billTotal(b))):'<span class="small">ไม่มีราคา</span>'}</span><span class="chev" aria-hidden="true">›</span></div>
    <div class="hd">${dlvImg(b)?`<a class="dlvph" href="${esc(dlvImg(b))}" target="_blank" rel="noopener">📷 ดูรูปบิลตอนส่งของ</a>`:''}${(b.items||[]).map(i=>`<div class="l"><span>${esc(i.qty)} ${esc(i.unit||'')} · ${esc(i.name)}</span><span>${i.price===''||i.price==null?'—':esc(money(i.price))}</span></div>`).join('')}${b.void?`<p class="small vdnote">ยกเลิกโดย ${esc(b.voidBy||'-')} · ${esc(thDate(new Date(b.voidAt||b.date)))}</p>`:''}${b.void?'':`<div class="dvedit"><input class="dv-by" placeholder="ชื่อคนส่ง" value="${esc(b.deliveredBy||'')}" aria-label="ชื่อคนส่ง"><button type="button" class="dv-save">${b.deliveredAt?'แก้ชื่อคนส่ง':'🚚 บันทึกว่าส่งแล้ว'}</button>${b.deliveredAt?'<button type="button" class="dv-clear">ยังไม่ได้ส่ง</button>':''}</div>`}<div class="acts">${b.void?'<button class="h-unvoid">คืนบิลนี้</button>':`<button class="pri h-open">เปิด / พิมพ์ซ้ำ</button><button class="h-void">ยกเลิกบิล</button>`}</div>${b.void?'':payBtns(b)}</div></div>`).join('')||'<p class="empty">ไม่พบบิล</p>';
   document.querySelectorAll('#v-hist .seg button').forEach(x=>x.setAttribute('aria-selected',String(x.id===hSel)))}
@@ -872,6 +880,7 @@ async function hLoad(){
   renderBills()}
 function thDay(d){return `${d.getDate()}/${d.getMonth()+1}/${d.getFullYear()+543}`}
 $('#hGo').onclick=()=>{hSel='';hLoad()};$('#hRecent').onclick=()=>{hSel='hRecent';$('#hFrom').value='';$('#hTo').value='';hist=null;renderBills()};
+$('#hUnpaid').onclick=async()=>{$('#hInfo').textContent='กำลังโหลด…';try{const l=live(await store.loadUnpaid());l.sort((a,b)=>(b.created||b.date)-(a.created||a.date));hist={list:l,label:'ค้างจ่ายทั้งหมด',unpaid:true};hSel='hUnpaid'}catch(e){toast('โหลดไม่ได้ ('+(e.code||'')+')');return}$('#hQ').value='';renderBills()};
 $('#hToday').onclick=()=>{hSel='hToday';const d=ymd(new Date());$('#hFrom').value=d;$('#hTo').value=d;hLoad()};
 $('#hMonth').onclick=()=>{hSel='hMonth';const n=new Date();$('#hFrom').value=ymd(new Date(n.getFullYear(),n.getMonth(),1));$('#hTo').value=ymd(new Date(n.getFullYear(),n.getMonth()+1,0));hLoad()};
 $('#hQ').addEventListener('input',renderBills);
@@ -896,6 +905,10 @@ function billRows(list){const rows=[['เลขที่บิล','วันท
   return rows}
 function saveCsv(rows,name){const csv='\ufeff'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n');
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
+$('#bkAll')&&($('#bkAll').onclick=async()=>{const m=$('#bkMsg');const btn=$('#bkAll');btn.disabled=true;m.textContent='กำลังโหลดบิลทั้งหมด…';
+  try{const l=await loadRange(0,Date.now()+864e5,true);if(!l.length){m.textContent='ยังไม่มีบิล';return}
+    saveCsv(billRows(l),`chokchu-bills-${ymd(new Date())}.csv`);
+    m.textContent=`บันทึกแล้ว ${l.length} บิล · ${thDate(new Date())}`}catch(e){console.error(e);m.textContent='โหลดไม่สำเร็จ ('+(e.code||e.message||'')+')'}finally{btn.disabled=false}});
 const csvCell=v=>{v=String(v??'');return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
 $('#hCsv').onclick=async()=>{
   const list=hFilter(hist?hist.list:bills);if(!list.length){toast('ไม่มีบิลให้ส่งออก');return}
@@ -1043,7 +1056,7 @@ const oweBtn=(k,big)=>k==='(ไม่ระบุ)'?'':`<button type="button" cl
 async function copyOwe(name){const l=PAY.un.filter(b=>b.customer===name);
   try{await navigator.clipboard.writeText(oweText(name,l,{shop:settings.shop,money,day:thDay,total:billTotal,noPrice}));toast(`คัดลอกยอดค้างของ ${name} แล้ว วางในไลน์ได้เลย`)}catch{toast('คัดลอกไม่ได้ในเครื่องนี้')}}
 function setPay(b,k){if(k&&k===payKind(b))k='';const f=payPatch(b,k,Date.now()),nb={...b,...f};
-  const i=bills.findIndex(x=>x.id===b.id);if(i>=0)bills[i]=nb;if(hist){const j=hist.list.findIndex(x=>x.id===b.id);if(j>=0)hist.list[j]=nb}
+  const i=bills.findIndex(x=>x.id===b.id);if(i>=0)bills[i]=nb;if(hist){const j=hist.list.findIndex(x=>x.id===b.id);if(j>=0){if(hist.unpaid&&!nb.unpaid)hist.list.splice(j,1);else hist.list[j]=nb}}
   if(editingBill&&editingBill.id===b.id){editingBill={...editingBill,...f};$('#paid').checked=!nb.unpaid;renderPaper()}
   payPut(nb);renderBills();renderOrd();store.patchBill(b.id,f).catch(fail('บันทึกไม่สำเร็จ'));
   const who=`${b.customer||''} #${b.doc}`.trim();toast(k==='slip'?`ตั๋วกลับ ยังไม่จ่าย: ${who}`:k?`${payLabel(nb)}: ${who}`:`ยังไม่จ่าย: ${who}`)}
@@ -1062,12 +1075,13 @@ $('#sSave').onclick=async()=>{const pw=+$('#sPw').value,px=$('#sPx').value.trim(
 
 /* ---------- nav ---------- */
 const SEC=['hist','prod','stk','set','more','buy','use','day','line','chk'];
-function show(v){setTimeout(renderDock);if(v!=='line'&&v!=='day')LDAY.stop();document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));const own=[...document.querySelectorAll('nav button')].some(x=>x.dataset.v===v&&x.offsetParent);document.querySelectorAll('nav button').forEach(x=>{if(x.dataset.v===v||(x.dataset.v==='more'&&!own&&SEC.includes(v)))x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});window.scrollTo(0,0);
+function show(v){setTimeout(renderDock);if(v!=='line'&&v!=='day')LDAY.stop();document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));document.querySelectorAll('nav button').forEach(x=>{if(x.dataset.v===v||(x.dataset.v==='more'&&SEC.includes(v)))x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});window.scrollTo(0,0);
   if(v==='prod'&&stale.prod)renderProducts();if(v==='hist'&&stale.hist)renderBills();if(v==='buy'&&stale.buy)refreshDatalist()}
 function go(v){show(v);if(v==='sum'){REPORTS.runDash();REPORTS.runSum()}if(v==='stk'){fillStockNames();refreshSold()}if(v==='pay')loadPay();if(v==='ord')renderOrd();if(v==='buy'){if(BUY.tab==='pl')runPL();else loadBuy()}if(v==='more')renderMore();if(v==='use')loadUse();if(v==='day'){LDAY.load();loadDay()}if(v==='line')LDAY.load();if(v==='chk')loadChk()}
-function renderMore(){{const c=cntPlan(),t=c.done.length+c.todo.length;$('#mStk').textContent=products.length&&c.todo.length?`นับวันนี้ ${c.done.length}/${Math.min(c.goal,t)} ตัว · ของเหลือ ของเข้า`:'ของเหลือ ของเข้า หลายหน่วย'}$('#mWho').textContent=($('#whoName').textContent||'').replace(/^ผู้ใช้:\s*/,'')||'ร้านโชคชู';$('#mStatus').textContent=$('#status').textContent;$('#mInstall').hidden=$('#install').hidden;$('#mLogout').hidden=$('#logout').hidden;}
+function renderMore(){{const c=cntPlan(),t=c.done.length+c.todo.length;$('#mStk').textContent=products.length&&c.todo.length?`นับวันนี้ ${c.done.length}/${Math.min(c.goal,t)} ตัว · ของเหลือ ของเข้า`:'ของเหลือ ของเข้า หลายหน่วย'}$('#mWho').textContent=($('#whoName').textContent||'').replace(/^ผู้ใช้:\s*/,'')||'ร้านโชคชู';$('#mStatus').textContent=$('#status').textContent;$('#mInstall').hidden=$('#install').hidden;$('#mLogout').hidden=$('#logout').hidden;
+  $('#v-more [data-act=easy] small').textContent=document.body.classList.contains('easy')?'เปิดอยู่ · แตะเพื่อปิด':'ปุ่มใหญ่ ไมค์ใหญ่ สำหรับแม่'}
 document.querySelector('nav').addEventListener('click',e=>{const v=e.target.closest('[data-v]')?.dataset.v;if(v)go(v)});
-document.addEventListener('click',e=>{const g=e.target.closest('[data-go]');if(g){go(g.dataset.go);return}const a=e.target.closest('[data-act]');if(!a)return;
+document.addEventListener('click',e=>{const g=e.target.closest('[data-go]');if(g){go(g.dataset.go);return}const a=e.target.closest('#v-more [data-act]');if(!a)return;
   const t={easy:'#easyBtn',install:'#install',logout:'#logout'}[a.dataset.act];if(t){$(t).click();if(a.dataset.act==='easy')go('bill')}});
 
 /* Never a dead screen: unexpected errors show a short note instead (at most one every 10 s). */
@@ -1084,7 +1098,6 @@ renderItems();renderProducts();renderBills();fillSettings();refreshDatalist();
 
 /* ---------- พื้นที่และโควตาฟรี (src/storage.js) ---------- */
 const {loadUse,checkHealth,startStorageCfg,STORE_CFG,fmtN,fmtMB}=initStorage({$,esc,toast,fail,store,ymd,parseDay,thDate,loadRange,billRows,csvCell,onCfg:()=>checkBackup()});
-const openBackup=()=>{const f=$('#fullBox');f.open=true;setTimeout(()=>f.scrollIntoView({block:'start',behavior:'smooth'}),150)};
 /* Reminder to keep a copy of the shop's data on a computer: shown on the bill page when the last full backup (from any device) is over 7 days old. */
 function checkBackup(){const el=$('#bkWarn');if(!el)return;const me=store.user&&store.user();
   if(!cloud||!me||me.name==='linebot'){el.hidden=true;return}
@@ -1092,7 +1105,7 @@ function checkBackup(){const el=$('#bkWarn');if(!el)return;const me=store.user&&
   const snooze=+localStorage.getItem('bkSnooze')||0;
   el.hidden=!(days<0||days>=7)||Date.now()<snooze;
   el.textContent=days<0?'💾 ยังไม่เคยสำรองข้อมูลร้านเก็บไว้ในเครื่อง กดเพื่อสำรอง (ทำสัปดาห์ละครั้ง) ›':`💾 ไม่ได้สำรองข้อมูลมา ${days} วันแล้ว กดเพื่อสำรอง ›`}
-$('#bkWarn')&&($('#bkWarn').onclick=()=>{localStorage.setItem('bkSnooze',String(Date.now()+864e5));$('#bkWarn').hidden=true;go('set');openBackup()});
+$('#bkWarn')&&($('#bkWarn').onclick=()=>{localStorage.setItem('bkSnooze',String(Date.now()+864e5));$('#bkWarn').hidden=true;go('set');setTimeout(()=>{const f=$('#fullBox');if(f)f.scrollIntoView({block:'start',behavior:'smooth'})},150)});
 setInterval(checkBackup,60*60e3);
 
 /* ---------- start-up ---------- */
@@ -1266,7 +1279,7 @@ function renderDay(){const el=$('#dayOut');if(!el||!isOn('day'))return;const l=d
    <div class="mlist daylist">${rows.map(([ok,n,bad,who,k])=>n?`<button type="button" data-day="${k}"><span class="dck no" aria-hidden="true">!</span><span class="mt"><b>${k==='bk'?'ยังไม่ได้สำรองข้อมูลสัปดาห์นี้':`${n} ${k==='line'?'ข้อความ':k==='chk'?'ออเดอร์':'บิล'} ${esc(bad)}`}</b><small>${esc(who)}</small></span><span aria-hidden="true">›</span></button>`:`<div class="dayok"><span class="dck" aria-hidden="true">✓</span><span class="mt"><b>${esc(ok)}</b>${k==='line'?`<small>${esc(who)}</small>`:''}</span></div>`).join('')}</div>`}
 $('#dayOut')&&$('#dayOut').addEventListener('click',e=>{const b=e.target.closest('[data-day]');if(!b)return;const k=b.dataset.day;
   if(k==='line'){go('line');LDAY.showNeed()}else if(k==='chkp'){CHK.days=1;go('chk')}else if(k==='chk'||k==='prn'||k==='dlv'){go('ord');ordMode(k)}else if(k==='np'){PAY.mode='un';PAY.np=true;go('pay')}else if(k==='pay')go('pay');
-  else{go('set');openBackup()}});
+  else{go('set');setTimeout(()=>$('#fullBox')?.scrollIntoView({block:'start',behavior:'smooth'}),150)}});
 /* ตรวจยอดบิล (src/recheck.js): the app multiplies every saved bill again and lists only the ones that don't add up.
    The last 14 days are read so a line can also be compared with what the product sold for on other bills. */
 const CHK={days:1,list:[],at:0,busy:false,err:false};
