@@ -1464,7 +1464,8 @@ async function boardAct(req, env, key) {
   if (!b) return out({ error: 'ไม่พบบิล' }, 404);
   if (act === 'printed') { await db.patch('bills/' + id, { printedAt: Date.now() }, ['printedAt']); return out({ ok: true }); }
   if (act === 'paid' || act === 'unpaid') {
-    await db.patch('bills/' + id, { unpaid: act === 'unpaid', paidAt: act === 'paid' ? Date.now() : null }, ['unpaid', 'paidAt']);
+    // payHow (which choice was tapped in the app) no longer applies once the board changes it
+    await db.patch('bills/' + id, { unpaid: act === 'unpaid', paidAt: act === 'paid' ? Date.now() : null, payHow: null }, ['unpaid', 'paidAt', 'payHow']);
     return out({ ok: true });
   }
   return out({ error: 'ไม่รู้จักคำสั่ง' }, 400);
