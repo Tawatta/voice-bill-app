@@ -2,6 +2,8 @@ import { store, cloud } from './store.js';
 import { initAI, aiReady, readOrder, startRecording } from './ai.js';
 import { initBackup } from './backup.js';
 import { syncLine, lineOff } from '../line-bot/src/price.js';
+import { bagTypes, readRow, bagIssues, bagItems, rowOff, readingIssues, bagHint } from '../line-bot/src/bag.js';
+import { bagCardHtml, bagStatus, bagEdit, newBag, learned } from './bagcard.js';
 import { checkBills } from './recheck.js';
 import { initLineDay } from './lineday.js';
 import { countUnits, looseUnits, countPlan, PER_DAY } from './count.js';
@@ -1368,35 +1370,47 @@ function renderBuy(){const l=[...BUY.list].sort((a,b)=>b.date-a.date);const g=l.
   $('#buyList').innerHTML=l.length?l.map(x=>`<div class="buyrow" data-id="${esc(x.id)}" role="button" tabindex="0"><div class="who"><b>${esc(x.vendor||'(ไม่มีชื่อร้าน)')}</b><span>${esc(thDay(new Date(x.date)))}${x.docNo?' · #'+esc(x.docNo):''} · ${x.kind==='expense'?esc(x.cat||'ค่าใช้จ่าย'):`${(x.items||[]).length} รายการ`}${x.note?' · '+esc(x.note):''}</span></div><em>${esc(money(+x.total||0))}</em></div>`).join('')
     :'<p class="empty">ยังไม่มีบิลซื้อเข้าในเดือนนี้</p>'}
 function buyRowHtml(it,i){const p=it.pid?pById(it.pid):null;const bad=!p&&!!it.name;
-  return `<div class="brow${bad?' bad':''}" data-i="${i}"><input class="b-name" list="plist" value="${esc(it.name)}" placeholder="สินค้า" aria-label="สินค้า"><input class="b-qty" type="number" inputmode="decimal" min="0" step="any" value="${esc(it.qty)}" aria-label="จำนวน"><select class="b-unit" aria-label="หน่วย">${unitOpts(it.unit)}</select><input class="b-each" type="number" inputmode="decimal" min="0" step="any" value="${esc(it.each)}" placeholder="ราคา/หน่วย" aria-label="ราคาต่อหน่วย"><input class="b-tot" type="number" inputmode="decimal" min="0" step="any" value="${esc(it.total)}" placeholder="รวม" aria-label="รวม"><button type="button" class="del b-del" aria-label="ลบบรรทัด">×</button></div>`}
+  return `<div class="brow${bad?' bad':''}${rowOff(it)?' off':''}" data-i="${i}"><input class="b-name" list="plist" value="${esc(it.name)}" placeholder="สินค้า" aria-label="สินค้า"><input class="b-qty" type="number" inputmode="decimal" min="0" step="any" value="${esc(it.qty)}" aria-label="จำนวน"><select class="b-unit" aria-label="หน่วย">${unitOpts(it.unit)}</select><input class="b-each" type="number" inputmode="decimal" min="0" step="any" value="${esc(it.each)}" placeholder="ราคา/หน่วย" aria-label="ราคาต่อหน่วย"><input class="b-tot" type="number" inputmode="decimal" min="0" step="any" value="${esc(it.total)}" placeholder="รวม" aria-label="รวม"><button type="button" class="del b-del" aria-label="ลบบรรทัด">×</button></div>`}
 function renderBuyForm(){const f=BUY.form,box=$('#buyForm');if(!f){box.hidden=true;box.innerHTML='';return}box.hidden=false;refreshDatalist();
   const vend=[...new Set(BUY.list.map(x=>x.vendor).filter(Boolean))];
-  const bad=f.items.filter(i=>!i.pid&&i.name).length;
+  const bad=f.items.filter(i=>!i.pid&&i.name).length;const bags=f.bags||[],types=f.kind==='expense'?[]:bagTypes(products);
   box.innerHTML=`<b>${f.id&&BUY.list.some(x=>x.id===f.id)?'แก้บิลซื้อเข้า':'บิลซื้อเข้าใหม่'}</b>
-   ${BUY.img?`<img class="bimg" src="data:image/jpeg;base64,${BUY.img}" alt="รูปบิล">`:f.hasImg?'<button type="button" class="b-showimg">ดูรูปบิล</button>':''}
+   ${BUY.img?`<img class="bimg" src="data:image/jpeg;base64,${BUY.img}" alt="รูปบิล แตะเพื่อดูเต็มจอ">`:f.hasImg?'<button type="button" class="b-showimg">ดูรูปบิล</button>':''}
    <div class="bf2"><div><label>วันที่</label><input id="bDate" type="date" value="${esc(ymd(new Date(f.date)))}"></div><div><label>ร้านที่ซื้อ</label><input id="bVendor" list="bVendors" value="${esc(f.vendor)}" placeholder="เช่น แม็คโคร"><datalist id="bVendors">${vend.map(v=>`<option value="${esc(v)}">`).join('')}</datalist></div>
    <div><label>เลขที่บิล</label><input id="bDoc" value="${esc(f.docNo)}"></div><div><label>ประเภท</label><select id="bKind"><option value="goods"${f.kind!=='expense'?' selected':''}>ซื้อสินค้ามาขาย</option><option value="expense"${f.kind==='expense'?' selected':''}>ค่าใช้จ่าย</option></select></div>
    ${f.kind==='expense'?`<div><label>หมวด</label><select id="bCat">${BUY_CATS.map(c=>`<option${c===f.cat?' selected':''}>${esc(c)}</option>`).join('')}</select></div>`:''}</div>
-   ${f.kind==='expense'?'':`<div class="bhead brow"><span>สินค้า</span><span>จำนวน</span><span>หน่วย</span><span>ราคา/หน่วย</span><span>รวม</span><span></span></div><div id="bRows">${f.items.map(buyRowHtml).join('')}</div>
-   <div class="acts"><button type="button" id="bAddRow">+ เพิ่มบรรทัด</button>${bad?`<span class="bnote" style="color:var(--pkink)">ยังไม่รู้จักสินค้า ${bad} บรรทัด (สีแดง) พิมพ์หรือเลือกชื่อให้ตรง ไม่งั้นจะไม่เข้าสต็อก/ต้นทุน</span>`:''}</div>`}
+   ${f.kind==='expense'?'':`${bags.map((g,i)=>bagCardHtml(g,i,types,esc,money)).join('')}<div class="bhead brow"${f.items.length?'':' hidden'}><span>สินค้า</span><span>จำนวน</span><span>หน่วย</span><span>ราคา/หน่วย</span><span>รวม</span><span></span></div><div id="bRows">${f.items.map(buyRowHtml).join('')}</div>
+   <div class="acts"><button type="button" id="bAddRow">+ เพิ่มบรรทัด</button>${types.length?'<button type="button" id="bAddBag">+ ถุงหลายขนาด</button>':''}${bad?`<span class="bnote" style="color:var(--pkink)">ยังไม่รู้จักสินค้า ${bad} บรรทัด (สีแดง) พิมพ์หรือเลือกชื่อให้ตรง ไม่งั้นจะไม่เข้าสต็อก/ต้นทุน</span>`:''}</div>`}
    <div class="bf2"><div><label>ยอดรวมทั้งบิล (บาท)</label><input id="bTotal" type="number" inputmode="decimal" min="0" step="any" value="${esc(f.total)}" placeholder="${f.kind==='expense'?'':esc(money(buySum(f)))}"></div><div><label>หมายเหตุ</label><input id="bNote" value="${esc(f.note)}"></div></div>
-   <div class="acts"><button class="pri" id="bSave">บันทึก</button><button id="bCancel">ปิด</button>${f.id&&BUY.list.some(x=>x.id===f.id)?'<button id="bDel" class="h-void">ลบบิลนี้</button>':''}</div>`}
-const buySum=f=>Math.round(f.items.reduce((a,i)=>a+(+i.total||0),0)*100)/100;
-function newBuy(o={}){BUY.form={id:uid(),date:Date.now(),vendor:'',docNo:'',kind:'goods',cat:'',items:[],total:'',note:'',...o};if(BUY.form.kind!=='expense'&&!BUY.form.items.length)BUY.form.items.push({name:'',pid:null,qty:1,unit:'ลัง',each:'',total:''});renderBuyForm();$('#buyForm').scrollIntoView({behavior:'smooth',block:'start'})}
+   ${f.kind==='expense'?'':`<p id="bSumChk"></p>`}
+   <div class="acts"><button class="pri" id="bSave">บันทึก</button><button id="bCancel">ปิด</button>${f.id&&BUY.list.some(x=>x.id===f.id)?'<button id="bDel" class="h-void">ลบบิลนี้</button>':''}</div>`;buySumChk()}
+/* every line of the form, with the bag cards opened into one line per size */
+const buyLines=f=>[...(f.bags||[]).flatMap(g=>bagItems(g,bagTypes(products))),...f.items];
+const buySum=f=>Math.round(buyLines(f).reduce((a,i)=>a+(+i.total||0),0)*100)/100;
+/* all lines together against the total written on the bill */
+function buySumChk(){const f=BUY.form,el=$('#bSumChk');if(!f||!el)return;const s=buySum(f),t=$('#bTotal').value===''?0:+$('#bTotal').value;$('#bTotal').placeholder=money(s);
+  const d=Math.round((s-t)*100)/100;el.className=!t||!s?'':Math.abs(d)<=1?'ok':'no';el.textContent=!s?'':!t?`รวมทุกบรรทัด ${money(s)} บาท`:Math.abs(d)<=1?`✓ รวมทุกบรรทัดได้ ${money(s)} บาท ตรงกับยอดในบิล`:`⚠️ รวมทุกบรรทัดได้ ${money(s)} บาท ${d>0?'มากกว่า':'น้อยกว่า'}ยอดในบิล ${money(Math.abs(d))} บาท`}
+function newBuy(o={}){BUY.form={id:uid(),date:Date.now(),vendor:'',docNo:'',kind:'goods',cat:'',items:[],total:'',note:'',...o};if(BUY.form.kind!=='expense'&&!BUY.form.items.length&&!(BUY.form.bags||[]).length)BUY.form.items.push({name:'',pid:null,qty:1,unit:'ลัง',each:'',total:''});renderBuyForm();$('#buyForm').scrollIntoView({behavior:'smooth',block:'start'})}
 function buyMatch(name,unit){const mt=name?match(name):null;const p=mt&&mt.s>=.6?mt.p:null;return p?{pid:p.id,name:p.name,unit:unit||p.unit||'ลัง'}:{pid:null,name,unit:unit||'ลัง'}}
 function readBuyForm(){const f=BUY.form;if(!f||$('#buyForm').hidden)return;const d=$('#bDate').value;if(d)f.date=parseDay(d).getTime()+12*36e5;f.vendor=$('#bVendor').value.trim();f.docNo=$('#bDoc').value.trim();f.kind=$('#bKind').value;f.cat=$('#bCat')?$('#bCat').value:'';
   f.total=$('#bTotal').value===''?'':+$('#bTotal').value;f.note=$('#bNote').value.trim()}
-$('#buyForm').addEventListener('input',e=>{const f=BUY.form;if(!f)return;const r=e.target.closest('.brow[data-i]');if(!r)return;const it=f.items[+r.dataset.i];const c=e.target.classList;
+$('#buyForm').addEventListener('input',e=>{const f=BUY.form;if(!f)return;if(e.target.id==='bTotal'){buySumChk();return}
+  const bc=e.target.closest('.bag');if(bc){if(e.target.classList.contains('bg-type'))return;const g=f.bags[+bc.dataset.g];if(bagEdit(g,e.target)){const st=bagStatus(g,bagTypes(products),money),el=bc.querySelector('.bagst');el.className='bagst '+st.cls;el.textContent=st.text;buySumChk()}return}
+  const r=e.target.closest('.brow[data-i]');if(!r)return;const it=f.items[+r.dataset.i];const c=e.target.classList;
   if(c.contains('b-qty')||c.contains('b-each')){it.qty=+r.querySelector('.b-qty').value||0;it.each=r.querySelector('.b-each').value===''?'':+r.querySelector('.b-each').value;if(it.each!==''){it.total=Math.round(it.each*it.qty*100)/100;r.querySelector('.b-tot').value=it.total}}
   else if(c.contains('b-tot')){it.total=e.target.value===''?'':+e.target.value;if(it.total!==''&&+it.qty>0){it.each=Math.round(it.total/it.qty*100)/100;r.querySelector('.b-each').value=it.each}}
-  if(!c.contains('b-name'))$('#bTotal').placeholder=money(buySum(f))});
+  if(!c.contains('b-name')){r.classList.toggle('off',!!rowOff(it));buySumChk()}});
 $('#buyForm').addEventListener('change',e=>{const f=BUY.form;if(!f)return;const c=e.target.classList;
   if(e.target.id==='bKind'){readBuyForm();if(f.kind==='expense'&&!f.cat)f.cat=BUY_CATS[0];if(f.kind!=='expense'&&!f.items.length)f.items.push({name:'',pid:null,qty:1,unit:'ลัง',each:'',total:''});renderBuyForm();return}
+  if(c.contains('bg-type')){readBuyForm();bagEdit(f.bags[+e.target.closest('.bag').dataset.g],e.target);renderBuyForm();return}
   const r=e.target.closest('.brow[data-i]');if(!r)return;const it=f.items[+r.dataset.i];
   if(c.contains('b-name')){readBuyForm();const v=e.target.value.trim();const ex=products.find(p=>p.name===v);Object.assign(it,ex?{pid:ex.id,name:ex.name,unit:it.unit||ex.unit}:buyMatch(v,it.unit));renderBuyForm()}
   else if(c.contains('b-unit'))it.unit=e.target.value});
 $('#buyForm').addEventListener('click',async e=>{const f=BUY.form;if(!f)return;const t=e.target;
+  if(t.classList.contains('bimg')){openViewer(t.src);return}
   if(t.classList.contains('b-del')){readBuyForm();f.items.splice(+t.closest('.brow').dataset.i,1);renderBuyForm();return}
+  if(t.classList.contains('bg-del')){readBuyForm();f.bags.splice(+t.closest('.bag').dataset.g,1);renderBuyForm();return}
+  if(t.id==='bAddBag'){readBuyForm();f.items=f.items.filter(i=>i.name||i.total!=='');(f.bags=f.bags||[]).push(newBag());renderBuyForm();const l=document.querySelectorAll('#buyForm .bag');l[l.length-1].querySelector('select').focus();return}
   if(t.id==='bAddRow'){readBuyForm();f.items.push({name:'',pid:null,qty:1,unit:'ลัง',each:'',total:''});renderBuyForm();const rs=document.querySelectorAll('#bRows .b-name');rs[rs.length-1]&&rs[rs.length-1].focus();return}
   if(t.classList.contains('b-showimg')){try{BUY.img=await store.getPurchaseImg(f.id);renderBuyForm()}catch{toast('เปิดรูปไม่ได้')}return}
   if(t.id==='bCancel'){BUY.form=null;BUY.img=null;renderBuyForm();return}
@@ -1404,8 +1418,11 @@ $('#buyForm').addEventListener('click',async e=>{const f=BUY.form;if(!f)return;c
     try{await store.deletePurchase(f.id);for(const k of f.stockIds||[])await store.removeStockIn(k).catch(()=>{});BUY.list=BUY.list.filter(x=>x.id!==f.id);BUY.form=null;BUY.img=null;renderBuyForm();renderBuy();toast('ลบแล้ว')}catch(err){fail('ลบไม่สำเร็จ')(err)}return}
   if(t.id==='bSave')saveBuy()});
 async function saveBuy(){readBuyForm();const f=BUY.form;const btn=$('#bSave');
-  const items=f.kind==='expense'?[]:f.items.filter(i=>i.name&&(+i.qty>0));
+  const items=f.kind==='expense'?[]:buyLines(f).filter(i=>i.name&&(+i.qty>0));
   const total=f.total!==''?+f.total:buySum({items});if(!(total>0)){toast('ใส่ยอดเงินก่อน');return}
+  // a card that doesn't fit the bill goes into stock and cost wrong: say so once, a second press saves it anyway
+  const odd=f.kind==='expense'?[]:(f.bags||[]).flatMap(g=>bagIssues(g,bagTypes(products))),key=odd.join('|');
+  if(odd.length&&f.sure!==key){f.sure=key;toast('ถุงยังไม่ลงตัว: '+odd[0]+(odd.length>1?` และอีก ${odd.length-1} จุด`:'')+' ถ้าถูกแล้วกดบันทึกอีกครั้ง',6000);return}
   btn.disabled=true;
   try{const old=BUY.list.find(x=>x.id===f.id);
     // stock: one "ของเข้า" record per line for products whose stock is tracked (amount in the stock's main unit)
@@ -1431,16 +1448,23 @@ $('#buyList').addEventListener('click',e=>{const r=e.target.closest('.buyrow');i
 $('#buyList').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.closest('.buyrow'))e.target.click()});
 $('#buyPhoto').onchange=async e=>{const file=e.target.files&&e.target.files[0];e.target.value='';if(!file)return;
   const lb=$('#buyPhotoBtn');const old=lb.firstChild.textContent;lb.style.pointerEvents='none';lb.style.opacity=.6;lb.firstChild.textContent='AI กำลังอ่านบิล… ';
-  let img;try{img=await shrinkImage(file,1600)}catch{toast('เปิดรูปไม่ได้');lb.firstChild.textContent=old;lb.style.pointerEvents='';lb.style.opacity='';return}
+  let img,big;try{img=await shrinkImage(file,1600);big=await shrinkImage(file,2400)}catch{toast('เปิดรูปไม่ได้');lb.firstChild.textContent=old;lb.style.pointerEvents='';lb.style.opacity='';return}
   let r=null;
-  if(botReady()){try{const tok=await store.idToken();const res=await fetch(lineCfg.botUrl+'/api/read',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+tok},body:JSON.stringify({image:img,buy:true}),signal:AbortSignal.timeout(40000)});
-    const j=await res.json().catch(()=>({}));if(!res.ok)throw new Error(j.error||('bot '+res.status));r=j}catch(err){console.error(err);toast('AI อ่านบิลไม่สำเร็จ ('+String(err.message||err).slice(0,60)+') กรอกเองได้ รูปเก็บไว้ให้แล้ว',6000)}}
+  const types=bagTypes(products);
+  const ask=async check=>{const tok=await store.idToken();const res=await fetch(lineCfg.botUrl+'/api/read',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+tok},body:JSON.stringify({image:big,buy:true,bags:bagHint(types),check}),signal:AbortSignal.timeout(45000)});
+    const j=await res.json().catch(()=>({}));if(!res.ok)throw new Error(j.error||('bot '+res.status));return j};
+  if(botReady()){try{r=await ask();
+    // bag bills carry their own checks (ลูก per size, โล x price, total): when something doesn't fit, look at the photo once more and keep the better reading
+    const odd=(r.items||[]).some(i=>i.bag)?readingIssues(r.items,r.total):[];
+    if(odd.length){lb.firstChild.textContent='กำลังอ่านซ้ำตรงที่บวกไม่ลงตัว… ';const r2=await ask(odd.slice(0,12).join('\n')).catch(e=>{console.warn(e);return null});if(r2&&(r2.items||[]).length>=r.items.length&&readingIssues(r2.items,r2.total).length<odd.length)r=r2}
+   }catch(err){console.error(err);toast('AI อ่านบิลไม่สำเร็จ ('+String(err.message||err).slice(0,60)+') กรอกเองได้ รูปเก็บไว้ให้แล้ว',6000)}}
   else toast('AI อ่านรูปต้องใช้บอท LINE ตอนนี้กรอกเองไปก่อน รูปเก็บไว้ให้แล้ว',5000);
   lb.firstChild.textContent=old;lb.style.pointerEvents='';lb.style.opacity='';
   BUY.img=img;const d=r&&/^\d{4}-\d{2}-\d{2}$/.test(r.date||'')?parseDay(r.date).getTime()+12*36e5:Date.now();
-  newBuy(r?{date:Math.abs(d-Date.now())<400*864e5?d:Date.now(),vendor:r.vendor||'',docNo:r.docNo||'',kind:r.kind==='expense'?'expense':'goods',cat:r.kind==='expense'?(BUY_CATS.includes(r.cat)?r.cat:'อื่นๆ'):'',total:+r.total>0?+r.total:'',note:r.note||'',
-    items:(r.items||[]).map(i=>({...buyMatch(i.name,i.unit),qty:+i.qty||1,each:+i.each>0?+i.each:(+i.total>0&&+i.qty>0?Math.round(i.total/i.qty*100)/100:''),total:+i.total>0?+i.total:(+i.each>0?Math.round(i.each*(+i.qty||1)*100)/100:'')}))}:{});
-  if(r){const bad=BUY.form.items.filter(i=>!i.pid).length;toast(`อ่านแล้ว ${BUY.form.items.length} รายการ`+(bad?` · ไม่รู้จัก ${bad} รายการ (สีแดง)`:'')+' ตรวจก่อนบันทึก',5000)}};
+  const rows=((r&&r.items)||[]).map(i=>readRow(i,types,learned()));
+  newBuy(r?{bags:rows.filter(x=>x.bag).map(x=>x.bag),date:Math.abs(d-Date.now())<400*864e5?d:Date.now(),vendor:r.vendor||'',docNo:r.docNo||'',kind:r.kind==='expense'?'expense':'goods',cat:r.kind==='expense'?(BUY_CATS.includes(r.cat)?r.cat:'อื่นๆ'):'',total:+r.total>0?+r.total:'',note:r.note||'',
+    items:rows.filter(x=>x.item).map(x=>x.item).map(i=>({...(i.pid?{pid:i.pid,name:i.pname,unit:i.unit||'ลูก'}:buyMatch(i.name,i.unit)),qty:+i.qty||1,each:+i.each>0?+i.each:(+i.total>0&&+i.qty>0?Math.round(i.total/i.qty*100)/100:''),total:+i.total>0?+i.total:(+i.each>0?Math.round(i.each*(+i.qty||1)*100)/100:'')}))}:{});
+  if(r){const all=buyLines(BUY.form),bad=all.filter(i=>!i.pid).length,odd=BUY.form.bags.filter(g=>bagIssues(g,types).length).length;toast(`อ่านแล้ว ${all.length} รายการ`+(bad?` · ไม่รู้จัก ${bad} รายการ (สีแดง)`:'')+(odd?` · บวกไม่ลงตัว ${odd} ชุด`:'')+(r.weak?' · AI ตัวสำรองอ่าน ดูให้ละเอียดหน่อย':'')+' ตรวจก่อนบันทึก',6000)}};
 document.querySelectorAll('#buyTabs [data-b]').forEach(b=>b.onclick=()=>{BUY.tab=b.dataset.b;document.querySelectorAll('#buyTabs [data-b]').forEach(x=>x.setAttribute('aria-selected',String(x===b)));
   $('#buyListV').hidden=BUY.tab!=='list';$('#buyPLV').hidden=BUY.tab!=='pl';if(BUY.tab==='pl')runPL()});
 /* ---------- กำไรขาดทุน (rough, per month): sales − cost of what was sold − expenses ---------- */
