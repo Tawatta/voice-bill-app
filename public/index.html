@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="shop-v94">
+<meta name="app-version" content="shop-v95">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ลงบิลด้วยเสียง</title>
 <meta name="theme-color" content="#00a86b">
@@ -38,7 +38,7 @@ nav button[aria-current=page]{background:#fff;color:#00563a;border-color:#fff}
 #status{font-size:13px;opacity:.9;width:100%}
 main.wrap{padding-top:20px;padding-bottom:60px}
 .justbar[hidden]{display:none}.justbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#e8f7ef;border:1px solid #9fd8b9;border-radius:12px;padding:8px 10px;margin:0 0 10px}.justbar span{flex:1;min-width:180px}.justbar button{min-height:38px;padding:4px 12px}.justbar .jb-x{min-width:38px;padding:0}
-.srccnt{font-size:13px;font-weight:700;border-radius:999px;padding:1px 9px;margin-left:8px;background:#e3f5ec;color:#0b7a55;white-space:nowrap}.srccnt.low{background:#fde2e2;color:#a8281b}.srccnt[hidden]{display:none}
+.srccnt{font-size:13px;font-weight:700;border-radius:999px;padding:1px 9px;margin-left:8px;background:#e3f5ec;color:#0b7a55;white-space:nowrap}.srccnt.low{background:#fde2e2;color:#a8281b}.srccnt[hidden]{display:none}@media(max-width:760px){.srcbox summary{flex-wrap:wrap;row-gap:4px}.srcbox summary .srcbtns{flex:1 0 100%;justify-content:space-between}.srcbox summary button{white-space:nowrap}}
 .updbar{position:sticky;top:var(--pinTop,0px);z-index:7;background:#e6f0ff;border-color:#9dbdf0;color:#173b7a}.updbar button.pri{color:#fff}
 .flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:0 0 12px}.flow button{display:grid;justify-items:center;gap:0;padding:8px 2px;min-height:62px;border-radius:14px;line-height:1.25}.flow small{font-size:13px;color:var(--mute);font-weight:600}.flow b{font-size:21px;color:light-dark(#9a5b00,#f1c27a)}.flow .ok b{color:var(--gd)}.flow button[aria-pressed=true]{border:2px solid var(--g);background:light-dark(#e3f6ec,#0d3a26)}
 .st.snd{background:#efe6ff;color:#5b34a3}.st.edt{background:#fff7e6;color:#8a5a00}.st.pkd{background:#fff7e6;color:#8a5a00}
@@ -382,7 +382,7 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><h2 id="itemsHead">รายการในบิล</h2><label class="chk ok"><input type="checkbox" id="paid"> รับเงินแล้ว</label></div>
         <p class="small kbhint" id="itemsKb">⌨️ ตรวจ: Enter หรือ ↓ = รายการถัดไป · ↑ หรือ Shift+Enter = ย้อนกลับ · Space หรือ F2 = เข้าไปแก้ &nbsp;|&nbsp; แก้: Enter = ช่องถัดไป (สินค้า › จำนวน › หน่วย › ราคา › รายการถัดไป) · Shift+Enter = ย้อนกลับช่องก่อนหน้า · Esc = ออกมาที่กล่อง</p>
         <div class="acts" id="lastBox" style="display:none;margin:0 0 10px"><button id="useLast">ใช้ราคาครั้งก่อนของลูกค้านี้</button></div>
-        <details class="srcbox" id="srcBox" open hidden><summary><span id="srcHead">📷 ต้นฉบับ</span><span id="srcCnt" class="srccnt" hidden></span><span class="srcbtns"><span id="srcTools" hidden><button type="button" id="srcFull" title="ดูเต็มจอ ซูมได้">🔍 ขยาย</button><button type="button" id="srcRotB" title="หมุนรูป">↻</button><button type="button" id="srcSz" title="ขนาดกล่องรูป">กลาง</button></span><span id="srcTog">ซ่อน ▴</span><button type="button" id="srcX" aria-label="ปิดต้นฉบับ">✕</button></span></summary><div id="srcBody"></div></details>
+        <details class="srcbox" id="srcBox" open hidden><summary><span id="srcHead">📷 ต้นฉบับ</span><span id="srcCnt" class="srccnt" hidden></span><span class="srcbtns"><span id="srcTools" hidden><button type="button" id="srcRead" title="ให้ AI อ่านรูปนี้ใหม่ แล้วแทนที่รายการในบิล">🔄 อ่านใหม่</button><button type="button" id="srcFull" title="ดูเต็มจอ ซูมได้">🔍 ขยาย</button><button type="button" id="srcRotB" title="หมุนรูป">↻</button><button type="button" id="srcSz" title="ขนาดกล่องรูป">กลาง</button></span><span id="srcTog">ซ่อน ▴</span><button type="button" id="srcX" aria-label="ปิดต้นฉบับ">✕</button></span></summary><div id="srcBody"></div></details>
         <div class="items" id="items"></div>
       </div>
       <div class="side">
