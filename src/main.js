@@ -1026,11 +1026,10 @@ $('#dashTabs').addEventListener('click',e=>{const b=e.target.closest('[data-d]')
 let stockCfg={},stockIns=[],stockSold=new Map(),stockReady=false;
 /* Bills since the oldest count, kept for this visit: the first look loads them all, later looks only the last 3 days (each bill read counts against the free quota). */
 let stkBills=null;
-async function loadAllBills(from,to){let out=[],end=to;for(let n=0;n<20;n++){const l=await store.loadRange(from,end);out=out.concat(l);if(l.length<2000)break;end=Math.min(...l.map(b=>+b.created))}return live(out)}
 async function refreshSold(){
   const ts=Object.values(stockCfg).map(s=>+s.baseAt||0).filter(Boolean);if(!ts.length){stockSold=new Map();stockReady=true;renderStock();return}
   const from=Math.min(...ts),now=Date.now();const old=stkBills&&stkBills.from<=from?stkBills:null,since=old?Math.max(from,old.at-3*864e5):from;
-  try{const l=await loadAllBills(since,now+864e5);const map=new Map(old?[...old.map].filter(([,b])=>+b.created<since):[]);for(const b of l)map.set(b.id,b);stkBills={from:old?old.from:from,at:now,map}}catch(e){console.warn(e)}
+  try{const l=await loadRange(since,now+864e5);const map=new Map(old?[...old.map].filter(([,b])=>+b.created<since):[]);for(const b of l)map.set(b.id,b);stkBills={from:old?old.from:from,at:now,map}}catch(e){console.warn(e)}
   sumSold()}
 function sumSold(){const all=new Map(stkBills?stkBills.map:[]);for(const b of bills){if(b.void)all.delete(b.id);else all.set(b.id,b)}
   const m=new Map();for(const b of all.values())for(const i of b.items||[]){if(!i.pid||!stockCfg[i.pid])continue;const a=m.get(i.pid)||[];a.push({t:b.created||b.date,q:+i.qty||0,u:i.unit||''});m.set(i.pid,a)}
