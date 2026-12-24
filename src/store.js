@@ -121,6 +121,7 @@ function localStore() {
     async bumpSync() {},
     onInbox(cb) { (subs.inbox = subs.inbox || []).push(cb); cb(LS.get('inbox', [])); },
     async deleteInbox(id) { const a = LS.get('inbox', []).filter(x => x.id !== id); LS.set('inbox', a); (subs.inbox || []).forEach(f => f(a)); },
+    async saveInbox(id, f, isNew) { const a = LS.get('inbox', []); const i = a.findIndex(x => x.id === id); if (i < 0 && !isNew) throw new Error('not-found'); const n = i < 0 ? [...a, { ...f, id }] : a.map((x, j) => j === i ? { ...x, ...f } : x); LS.set('inbox', n); (subs.inbox || []).forEach(cb => cb(n)); },
     async getInbox(id) { return LS.get('inbox', []).find(x => x.id === id) || null; },
     onLine(cb) { cb(LS.get('line', {})); },
     onLineDay(from, to, cb) { cb(LS.get('lineDay', []).filter(n => n.at >= from && n.at < to).sort((a, b) => a.at - b.at), true); return () => {}; },
@@ -416,6 +417,8 @@ function firebaseStore() {
     /* ---- LINE bot ---- */
     onInbox(cb) { watch(query(collection(db, 'inbox'), where('status', 'in', ['new', 'draft'])), s => cb(s.docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => (a.okAt || a.first || a.at || 0) - (b.okAt || b.first || b.at || 0)))); },
     deleteInbox(id) { return deleteDoc(doc(db, 'inbox', id)); },
+    // changes to an order that is gone (printed or replaced meanwhile) must fail, not bring it back
+    async saveInbox(id, f, isNew) { return isNew ? setDoc(doc(db, 'inbox', id), f) : updateDoc(doc(db, 'inbox', id), f); },
     // photos of delivered bills the bot couldn't match to a bill (last 7 days)
     onDlvMiss(cb) { watch(query(collection(db, 'dlvMiss'), where('at', '>', Date.now() - 7 * 864e5)), s => cb(s.docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => b.at - a.at))); },
     deleteDlvMiss(id) { return deleteDoc(doc(db, 'dlvMiss', id)); },
