@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="shop-v88">
+<meta name="app-version" content="shop-v89">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ลงบิลด้วยเสียง</title>
 <meta name="theme-color" content="#00a86b">
@@ -58,7 +58,13 @@ main.wrap{padding-top:20px;padding-bottom:60px}
 .pday{margin:16px 0 6px;display:flex;justify-content:space-between;gap:10px;align-items:baseline;border-bottom:2px solid var(--line);padding-bottom:4px}.pday b{font-size:17px}.pday span{font-size:14px;color:var(--mute)}
 .prow{display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid var(--line)}.prow .who{flex:1;min-width:0}.prow .who b{display:block}.prow .who span{font-size:13px;color:var(--mute);display:block}.prow .who{cursor:pointer}.prow .pit{color:var(--ink)!important;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.prow .p-tog{min-height:40px;min-width:40px;padding:0;font-size:18px;background:transparent;border:1px solid var(--line)}
 .pdet{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 10px 50px;font-size:15px}.pdet .l{display:flex;justify-content:space-between;gap:10px;padding:3px 0}.pdet .q{display:inline-block;min-width:2.2em;font-weight:700}.pdet .big{border-top:1px solid var(--line);margin-top:4px;padding-top:6px;font-weight:700}.pdet .p-open{margin-top:8px;min-height:40px}
-@media(max-width:600px){.pdet{margin-left:0}}.prow em{font-style:normal;font-weight:700;white-space:nowrap}.prow button{min-height:40px;padding:4px 12px;white-space:nowrap}.prow .p-yes{background:var(--g);color:#fff;border-color:var(--g)}
+@media(max-width:600px){.pdet{margin-left:0}}.prow em{font-style:normal;font-weight:700;white-space:nowrap}.prow button{min-height:40px;padding:4px 12px;white-space:nowrap}
+.pk{display:flex;gap:6px;flex:0 0 auto}.pk .pk-b{min-height:42px;padding:4px 11px;white-space:nowrap;font-weight:600;font-size:14px;border:1px solid transparent}
+.pk-slip{background:light-dark(#fff1e0,#3a2a12);color:light-dark(#8a5000,#ffc98a)}.pk-cash{background:light-dark(#e3f5ec,#12352a);color:light-dark(#0b6b4b,#8fe0bf)}.pk-transfer{background:light-dark(#e6f0ff,#16294a);color:light-dark(#1f4fa8,#a9c8ff)}.pk-prepaid{background:light-dark(#f1eafb,#2e2145);color:light-dark(#5f3aa0,#d2bbff)}
+.pk .pk-no{background:transparent;border-color:var(--line);color:var(--mute)}.pk-b[aria-pressed=true]{color:#fff}.pk-slip[aria-pressed=true]{background:#9a5b00}.pk-cash[aria-pressed=true]{background:#0b7a55}.pk-transfer[aria-pressed=true]{background:#1f4fa8}.pk-prepaid[aria-pressed=true]{background:#5f3aa0}
+.hd .pk{flex-wrap:wrap;margin-top:8px}.p-slip{display:block;width:100%;margin:0 0 10px;background:light-dark(#fff1e0,#3a2a12);color:light-dark(#8a5000,#ffc98a);border-color:transparent;font-weight:700}
+.psplit{display:flex;flex-wrap:wrap;gap:4px 18px;margin:8px 2px 0;font-size:15px}
+@media(max-width:900px){.prow{flex-wrap:wrap}.prow .pk{flex:1 1 100%}.prow .pk .pk-b{flex:1 1 0;padding:4px 2px;font-size:13px}}
 .paybig{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 6px}.paybig .kpi{flex:1 1 150px}
 h3.sm{font-size:14px;color:var(--mute);margin:6px 0 6px;font-weight:600}
 label.chk{display:flex;align-items:center;gap:8px;font-size:16px;color:var(--ink);margin:0;cursor:pointer;padding:6px 12px;border:1px solid var(--line);border-radius:999px}label.chk input{width:22px;height:22px;min-height:0;margin:0}label.chk:has(input:checked){background:light-dark(#dff5ea,#0d3a26);color:var(--gd);border-color:var(--g)}
@@ -172,7 +178,7 @@ nav button[aria-current=page]{background:var(--g);color:#fff;border-color:var(--
 .box,.kpi,.it,.paper,.clist,.inbox{background:var(--surf);box-shadow:var(--shadow);border-color:light-dark(#e3ebe6,#1d3a2d)}
 .it{border-radius:16px}.box{border-radius:20px}
 input,select,textarea{background:var(--surf)}
-button{background:var(--surf)}button.pri,.prow .p-yes{background:var(--g)}
+button{background:var(--surf)}button.pri{background:var(--g)}
 h2{font-size:20px}
 .prow,.crow{background:var(--surf)}.pday{border-bottom:0;margin-top:20px}
 #net{position:fixed;top:0;left:0;right:0;z-index:60;background:#b45309;color:#fff;text-align:center;font-size:14px;padding:6px 10px}#net[hidden]{display:none}
