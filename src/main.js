@@ -1,6 +1,7 @@
 import { store, cloud } from './store.js';
 import { initAI, aiReady, readOrder, startRecording } from './ai.js';
 import { initBackup } from './backup.js';
+import { syncLine, lineOff } from '../line-bot/src/price.js';
 import { initLineDay } from './lineday.js';
 import { countUnits, looseUnits, countPlan, PER_DAY } from './count.js';
 import { UNITS, UNIT_WORDS, norm, grams, score, headOf, custKey, findCust, unitOf, prep, cleanName, parseLine, streamParse, r2, hkey } from './text.js';
@@ -100,7 +101,7 @@ function eachOf(i){if(+i.each>0)return +i.each;const q=+i.qty||0;return q>0&&i.p
 function toItem(x,pid){
   const p=pid?products.find(q=>q.id===pid):null;const mt=p?{p,s:1}:match(x.raw);
   const e=+x.each>0?+x.each:(+x.price>0?+x.price/(+x.qty||1):0);const byP=mt&&!x.unit&&e?unitByPrice(mt.p,e):'';
-  return {id:uid(),raw:x.raw,pid:mt?mt.p.id:null,name:mt?mt.p.name:x.raw,qty:x.qty||1,unit:byP||(mt?fitUnit(mt.p,x.unit):x.unit)||(mt?usualUnit(mt.p):'')||'ลัง',price:x.price===''||x.price==null?'':+x.price,each:+x.each>0?+x.each:'',sure:mt?mt.s:0}}
+  return syncLine({id:uid(),raw:x.raw,...(+x.sum>0?{sum:+x.sum}:{}),pid:mt?mt.p.id:null,name:mt?mt.p.name:x.raw,qty:x.qty||1,unit:byP||(mt?fitUnit(mt.p,x.unit):x.unit)||(mt?usualUnit(mt.p):'')||'ลัง',price:x.price===''||x.price==null?'':+x.price,each:+x.each>0?+x.each:'',sure:mt?mt.s:0})}
 /* No unit written but a price ("อายิโล 1 2280"): the unit whose usual price is closest (ลัง 2,280, not แพ็ค 458). */
 function unitByPrice(p,e){let best='',bd=1e9;for(const u of p.units||[]){const g=+u.p>0?+u.p:0;if(!g)continue;const d=Math.abs(Math.log(e/g));if(d<bd){bd=d;best=u.u}}return bd<=Math.log(1.35)?best:''}
 /* The unit this customer usually takes this product in, else the unit it usually sells in. */
@@ -157,6 +158,7 @@ function drawItems(box){
       <div><label for="p${it.id}">ราคารวม</label><input id="p${it.id}" class="f-price" type="text" inputmode="decimal" autocomplete="off" value="${esc(fmtIn(it.price))}" placeholder="${(()=>{const l=lastFor(it);return l?'ครั้งก่อน '+esc(money(l.u*(+it.qty||1))):'เว้นไว้'})()}"></div>
       ${it.auto&&!bad?`<p class="note auto">${it.auto.from==='c'?'ราคาครั้งก่อนของลูกค้านี้':'ราคาล่าสุดของร้าน'}${it.auto.at?' ('+esc(thDay(new Date(it.auto.at)))+')':''} ถ้าวันนี้ราคาไม่เท่านี้ แก้ได้เลย</p>`:''}
       ${(()=>{const o=bad?0:oddPrice(it,$('#cust').value.trim());return o?`<p class="note odd">⚠️ ราคาปกติ ${esc(money(o))}/${esc(it.unit||'')} ราคาที่ใส่ต่างมาก ตรวจอีกที</p>`:''})()}
+      ${it.sum?`<p class="note odd sum">⚠️ ในตั๋วเขียนยอด ${esc(money(it.sum))} แต่ ${esc(money(eachOf(it)))} × ${esc(it.qty)} = ${esc(money(it.price))} ตรวจราคาต่อหน่วยอีกที</p>`:''}
       ${(()=>{const o=oddQty(it,$('#cust').value.trim());return o?`<p class="note odd">⚠️ จำนวน ${esc(it.qty)} ${esc(it.unit||'')} ดูผิดปกติ (${esc(o)}) ตรวจอีกที</p>`:''})()}
       ${bad?`<p class="note">ไม่รู้จัก "${esc(it.raw)}" พิมพ์หรือเลือกชื่อสินค้าที่ถูก แล้วระบบจะจำไว้<button class="f-new">เพิ่มเป็นสินค้าใหม่</button></p>`:weak?`<p class="note" style="color:var(--mute)">ได้ยินว่า "${esc(it.raw)}" ถ้าไม่ใช่ แตะเลือกตัวที่ถูกข้างล่าง</p>`:''}
       ${(bad||weak||sugOpen===it.id)?`<div class="sug">${sugHtml(it)}</div>`:''}
@@ -180,7 +182,7 @@ $('#items').addEventListener('change',async e=>{
 /* money boxes show 8,200 (typed with or without the comma) */
 const numIn=v=>{const t=String(v??'').replace(/[,\s]/g,'');return t===''?'':(isNaN(+t)?'':+t)};
 const fmtIn=n=>n===''||n==null||isNaN(+n)?'':Number(n).toLocaleString('en-US',{maximumFractionDigits:2});
-function syncRow(el,it){const c=el.classList,r=el.closest('.it'),v=c.contains('f-qty')?el.value:String(numIn(el.value));
+function syncRow(el,it){if(it.sum){delete it.sum;const n=el.closest('.it').querySelector('.note.sum');n&&n.remove()}const c=el.classList,r=el.closest('.it'),v=c.contains('f-qty')?el.value:String(numIn(el.value));
   if(c.contains('f-qty')){it.qty=+v||0;if(+it.each>0){it.price=r2(it.each*it.qty);r.querySelector('.f-price').value=fmtIn(it.price)}}
   else if(c.contains('f-each')){it.each=v===''?'':+v;if(+it.each>0&&it.qty){it.price=r2(it.each*(+it.qty||1));r.querySelector('.f-price').value=fmtIn(it.price)}else if(v===''){it.price='';r.querySelector('.f-price').value=''}}
   else if(c.contains('f-price')){it.price=v===''?'':+v;it.each=(+it.price>0&&+it.qty>0)?r2(it.price/it.qty):'';r.querySelector('.f-each').value=fmtIn(it.each)}}
@@ -284,7 +286,7 @@ function receiptText(b){const s=settings;const tot=b.items.reduce((a,i)=>a+(+i.p
 function aiItems(r){
   return (r.items||[]).filter(x=>x&&typeof x==='object').map(x=>{
     const ok=x.id&&products.some(p=>p.id===String(x.id));
-    const it=toItem({raw:String(x.said||'').trim()||'?',qty:+x.qty||1,unit:x.unit?unitOf(String(x.unit)):'',price:x.price==null||x.price===''||!(+x.price)?'':+x.price,each:+x.each>0?+x.each:''},ok?String(x.id):null);
+    const it=toItem({raw:String(x.said||'').trim()||'?',qty:+x.qty||1,unit:x.unit?unitOf(String(x.unit)):'',price:x.price==null||x.price===''||!(+x.price)?'':+x.price,each:+x.each>0?+x.each:'',sum:x.sum},ok?String(x.id):null);
     if(ok)it.sure=.9;return it})}
 function knownCustomers(){const recent=[...Object.values(prices)].sort((a,b)=>(+b.lastAt||+b.at||0)-(+a.lastAt||+a.at||0)).map(p=>p.customer);return [...new Set([...bills.map(b=>b.customer),...recent].filter(Boolean))]}
 const byRank=list=>[...list].sort((a,b)=>(+b.rank||0)-(+a.rank||0));
@@ -300,7 +302,7 @@ async function readViaBot(text,audio){
   const tok=await store.idToken();if(!tok)throw new Error('no login');
   const res=await fetch(lineCfg.botUrl+'/api/read',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+tok},body:JSON.stringify(audio?{audio,text}:{text}),signal:AbortSignal.timeout(30000)});
   const j=await res.json().catch(()=>({}));if(!res.ok)throw new Error(j.error||('bot '+res.status));
-  return {customer:j.customer,heard:j.heard,items:(j.items||[]).map(i=>({id:i.pid||'',said:i.pid?i.raw||i.name:i.name,qty:i.qty,unit:i.unit,price:i.price,each:i.each}))}}
+  return {customer:j.customer,heard:j.heard,items:(j.items||[]).map(i=>({id:i.pid||'',said:i.pid?i.raw||i.name:i.name,qty:i.qty,unit:i.unit,price:i.price,each:i.each,sum:i.sum}))}}
 let quickRead=false;
 async function parseNow(audio,fromMic){quickRead=false;
   const text=$('#txt').value.trim();if(!text&&!audio){toast('ยังไม่มีข้อความ');return}
@@ -416,7 +418,7 @@ $('#photoIn').onchange=async e=>{const f=e.target.files&&e.target.files[0];e.tar
   try{const img=await shrinkImage(f);const src={img:'data:image/jpeg;base64,'+img};if(screenId===scr)setSource(src);const tok=await store.idToken();
     const res=await fetch(lineCfg.botUrl+'/api/read',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+tok},body:JSON.stringify({image:img}),signal:AbortSignal.timeout(35000)});
     const j=await res.json().catch(()=>({}));if(!res.ok)throw new Error(j.error||('bot '+res.status));
-    const cust=String(j.customer||'').trim();ctxCust=cust||startCust;let got;try{got=aiItems({items:(j.items||[]).map(i=>({id:i.pid||'',said:i.pid?i.raw||i.name:i.name,qty:i.qty,unit:i.unit,price:i.price,each:i.each}))})}finally{ctxCust=''}
+    const cust=String(j.customer||'').trim();ctxCust=cust||startCust;let got;try{got=aiItems({items:(j.items||[]).map(i=>({id:i.pid||'',said:i.pid?i.raw||i.name:i.name,qty:i.qty,unit:i.unit,price:i.price,each:i.each,sum:i.sum}))})}finally{ctxCust=''}
     free();if(!got.length){toast('อ่านรายการในรูปไม่ออก ลองถ่ายใหม่ให้ชัดและตรง',5000);return}
     if(+j.readN>0)src.n=+j.readN;if(Array.isArray(j.skipped)&&j.skipped.length)src.skipped=j.skipped;
     if(addLines(got,cust,{scr,startCust,fresh,said:'อ่านรูปได้'})){setSource(src);renderPaper()}}
@@ -571,6 +573,8 @@ function printIssues(){const c=$('#cust').value.trim(),out=[];
   if(!editingBill&&(n=srcLines())>items.length)out.push([`ต้นฉบับมี ${n} รายการ แต่ในบิลมี ${items.length} อาจลงไม่ครบ`,()=>{const s=$('#srcBox');s.open=true;s.scrollIntoView({block:'start'})}]);
   if((n=count(i=>oddQty(i,c))))out.push([`จำนวนผิดปกติ ${n} รายการ`,line(i=>oddQty(i,c),'.f-qty')]);
   if((n=count(i=>!noP(i)&&oddPrice(i,c))))out.push([`ราคาต่างจากปกติมาก ${n} รายการ`,line(i=>!noP(i)&&oddPrice(i,c),'.f-each')]);
+  if((n=count(lineOff)))out.push([`ราคา × จำนวน ไม่ตรงกับยอด ${n} รายการ`,line(lineOff,'.f-each')]);
+  if((n=count(i=>i.sum)))out.push([`ยอดในตั๋วไม่ตรงกับราคา × จำนวน ${n} รายการ`,line(i=>i.sum,'.f-each')]);
   const seen=new Set();const twin=items.find(i=>{const k=(i.pid||norm(i.name))+'|'+i.unit;if(seen.has(k))return true;seen.add(k)});
   if(twin)out.push([`มี ${twin.name} ซ้ำ 2 บรรทัด`,line(i=>i===twin,'.f-qty')]);
   if(!editingBill&&c&&items.length){const t0=dayKey(Date.now()),k=billKey(items);const b=bills.find(b=>!b.void&&b.id!==fromInbox&&(b.created||b.date)>=t0&&custKey(b.customer)===custKey(c)&&billKey(b.items)===k);
@@ -1307,7 +1311,7 @@ $('#custHint')&&$('#custHint').addEventListener('click',e=>{const b=e.target.clo
   else if(b.dataset.keep){$('#cust').value=b.dataset.keep;teachCust(b.dataset.keep,b.dataset.keep);toast(`ใช้ชื่อ "${b.dataset.keep}" ครั้งหน้าจะไม่เปลี่ยนให้`)}
   $('#custHint').innerHTML='';for(const i of items){if(i.auto){i.price='';i.each='';delete i.auto}}autoPrices(items);renderItems();quick()});
 /* "✏️ แก้หลายรายการในแอป" in LINE opens ?inbox=<draft id>: load that draft into the bill editor. */
-function openInbox(b){const kept=leaveBill();clearBill();items=(b.items||[]).map(i=>({id:uid(),raw:i.raw||i.name,pid:i.pid||null,name:i.name,qty:i.qty,unit:i.unit||'ลัง',price:i.price===undefined?'':i.price,each:+i.each>0?+i.each:'',sure:i.pid?.9:0}));
+function openInbox(b){const kept=leaveBill();clearBill();items=(b.items||[]).map(i=>syncLine({id:uid(),raw:i.raw||i.name,...(+i.sum>0?{sum:+i.sum}:lineOff(i)&&Math.abs(i.each*i.qty-i.price)>i.price*.01?{sum:+i.price}:{}),pid:i.pid||null,name:i.name,qty:i.qty,unit:i.unit||'ลัง',price:i.price===undefined?'':i.price,each:+i.each>0?+i.each:'',sure:i.pid?.9:0}));
   fromInbox=b.id;fromInboxDraft=b;setSource(inboxSource(b));$('#cust').value=b.customer||'';$('#cust').dispatchEvent(new Event('change'));markOpened();show('bill');saidParked(kept);return kept}
 async function openInboxFromLink(){const id=new URLSearchParams(location.search).get('inbox');if(!id)return;history.replaceState(null,'',location.pathname);
   if(!store.getInbox){toast('เปิดบิลจาก LINE ได้เมื่อเข้าสู่ระบบแล้ว');return}

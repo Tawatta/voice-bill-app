@@ -138,3 +138,13 @@ test('marks on the page', () => {
   assert.equal(g({ st: 'skip', sus: 1 }), 'need'); assert.equal(g({ st: 'skip', sus: 1, ok: 9 }), 'chat'); assert.equal(g({ st: 'skip', sus: 0 }), 'chat');
   assert.equal(g({ st: 'dlv' }), 'dlv'); assert.equal(g({ st: 'skip', sus: 1, unsent: 3 }), 'chat');
 });
+test('photo slip with one sum for two bracketed lines: every line is unit price x quantity', async () => {
+  db.set('config/catalog', { list: 'p1|รสดีหมู|ลัง|รสดี||1\ng1|ถุงมือ L|แพ็ค|ถุงมือเบอร์ L||1\ng2|ถุงมือ M|แพ็ค|ถุงมือเบอร์ M||1\ng3|ถุงมือพลาสติก|ลัง|||1\np3|พริกไทยขวด|แพ็ค|||1', customers: [], official: [], alias: {} });
+  const text = 'ชนิด: ตั๋ว\nลูกค้า: รถทดสอบ\nรสดี | 5 | ลัง | @865 | =4320\nถุงมือเบอร์ L | 3 | แพ็ค | @155 | \nถุงมือเบอร์ M | 2 | แพ็ค | @150 | =775\nถุงมือพลาสติก | 1 | ลัง | | =1300\nพริกไทยขวด | 2 | แพ็ค | @170 | =350';
+  const I = (id, said, qty, unit, each, total) => ({ id, said, qty, unit, each, total, calc: '' });
+  await say({ id: 700900, type: 'image' }, [text, { mode: 'new', customer: 'รถทดสอบ', items: [I('p1', 'รสดี', 5, 'ลัง', 865, 4320), I('g1', 'ถุงมือเบอร์ L', 3, 'แพ็ค', 155, 0), I('g2', 'ถุงมือเบอร์ M', 2, 'แพ็ค', 150, 775), I('g3', 'ถุงมือพลาสติก', 1, 'ลัง', 0, 1300), I('p3', 'พริกไทยขวด', 2, 'แพ็ค', 170, 350)] }]);
+  const [d] = drafts();
+  assert.deepEqual(d.items.map(i => [i.pid, +i.each || 0, +i.price]), [['p1', 865, 4325], ['g1', 155, 465], ['g2', 155, 310], ['g3', 0, 1300], ['p3', 170, 340]]);
+  assert.deepEqual(d.items.map(i => i.sum || 0), [0, 0, 0, 0, 350]);
+  assert.ok(d.items.every(i => !('grp' in i) && !('calc' in i)));
+});
