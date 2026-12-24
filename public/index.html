@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="shop-v87">
+<meta name="app-version" content="shop-v88">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ลงบิลด้วยเสียง</title>
 <meta name="theme-color" content="#00a86b">
@@ -41,15 +41,13 @@ main.wrap{padding-top:20px;padding-bottom:60px}
 .srccnt{font-size:13px;font-weight:700;border-radius:999px;padding:1px 9px;margin-left:8px;background:#e3f5ec;color:#0b7a55;white-space:nowrap}.srccnt.low{background:#fde2e2;color:#a8281b}.srccnt[hidden]{display:none}
 .updbar{position:sticky;top:var(--pinTop,0px);z-index:7;background:#e6f0ff;border-color:#9dbdf0;color:#173b7a}.updbar button.pri{color:#fff}
 .flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:0 0 12px}.flow button{display:grid;justify-items:center;gap:0;padding:8px 2px;min-height:62px;border-radius:14px;line-height:1.25}.flow small{font-size:13px;color:var(--mute);font-weight:600}.flow b{font-size:21px;color:light-dark(#9a5b00,#f1c27a)}.flow .ok b{color:var(--gd)}.flow button[aria-pressed=true]{border:2px solid var(--g);background:light-dark(#e3f6ec,#0d3a26)}
-.st.snd{background:#efe6ff;color:#5b34a3}.st.pkd{background:#fff7e6;color:#8a5a00}
+.st.snd{background:#efe6ff;color:#5b34a3}.st.edt{background:#fff7e6;color:#8a5a00}.st.pkd{background:#fff7e6;color:#8a5a00}
 .orow .o-sent{min-height:40px;padding:4px 12px;white-space:nowrap}.dlvpick{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 10px 12px;background:light-dark(#f4f8ff,#0f1d30);border-bottom:1px solid var(--line)}.dlvpick span{font-weight:600}.dlvpick button{min-height:42px;padding:4px 14px}.dlvpick input{flex:1 1 130px;max-width:220px}
 .sentall{width:100%;margin:0 0 8px}
 .dayl{display:block;width:100%;text-align:left;margin-top:14px;font-weight:700;color:var(--gd)}
 .daysum{font-weight:700;font-size:18px;margin:14px 2px 8px;color:light-dark(#9a5b00,#f1c27a)}.daysum.ok{color:var(--gd)}.daylist .dck{width:32px;height:32px;flex:0 0 32px;border-radius:50%;display:grid;place-items:center;font-weight:800;background:light-dark(#e3f6ec,#0d3a26);color:var(--gd)}.daylist .dck.no{background:#ffe2c2;color:#9a4b00}.dayok{display:flex;align-items:center;gap:14px;padding:10px 14px;border-bottom:1px solid var(--line)}.dayok b{font-weight:600;color:var(--mute)}
 .printask .pa-i{display:flex;justify-content:space-between;gap:10px;align-items:center;width:100%;min-height:42px;padding:6px 10px;text-align:left;font-weight:500;background:transparent;color:inherit;border-color:rgba(128,128,128,.45)}.printask .pa-i i{font-style:normal;font-size:13px;opacity:.8;white-space:nowrap}
-.parkbox .pk{display:inline-flex;gap:4px;flex-wrap:wrap}.parkbox .pk-merge{font-size:13px;min-height:40px;border-style:dashed}
 .srcskip{margin-top:6px;padding:6px 8px;border-radius:8px;background:#fff3cd;color:#7a4b00;font-size:14px}
-.parkbox{background:#fff7e6;border:1px solid #f3d08a;border-radius:12px;padding:8px 10px}.parkbox button{background:#fff;border-color:#e8b95a}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}.chips:empty{display:none}.chips button{min-height:40px;padding:6px 12px;border-radius:999px;font-weight:500;font-size:15px}.chips .lbl{font-size:13px;color:var(--mute);width:100%}
 #repeatBox[hidden],#topBox[hidden],#rcPlan[hidden],#rcMediaRow[hidden]{display:none}
 .custhint:empty{display:none}.custhint{margin-top:6px;font-size:.9em}.custhint .lbl{display:block;margin-bottom:4px}
@@ -340,7 +338,6 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
     <button type="button" class="qwarn" id="quotaWarn" data-go="use" hidden></button>
     <button type="button" class="qwarn" id="bkWarn" hidden></button>
     <div class="bills inbox" id="inbox" hidden></div>
-    <div class="chips parkbox" id="parkBox" hidden></div>
     <div class="justbar" id="justBar" hidden></div>
     <div class="justbar updbar" id="updBar" role="status" hidden></div>
     <div class="grid">
@@ -378,8 +375,8 @@ nav .ic svg{width:20px;height:20px;display:block}nav .mob{display:none}.backbtn{
         <div class="acts" style="justify-content:center">
           <button class="blk" id="print">พิมพ์บิล</button>
           <button id="copy">คัดลอกเป็นข้อความ</button>
-          <button id="parkBtn" title="เก็บบิลนี้ไว้ก่อน (เช่น รอราคา) แล้วลงบิลอื่นต่อ">⏸️ พักบิล</button>
-          <button id="newBill">บิลใหม่</button>
+          <button id="newBill" title="เก็บบิลนี้ไว้ในหน้าออเดอร์ แล้วเริ่มใบใหม่">บิลใหม่</button>
+          <button id="wipe" title="ทิ้งรายการบนจอนี้">ล้างบิลนี้</button>
           <button class="pri" id="nextOrd" hidden>ถัดไป ›</button>
         </div>
         <p class="hint" style="text-align:center" id="printHint">กด "พิมพ์บิล" แล้วเลือกเครื่องพิมพ์ใบเสร็จ</p>
