@@ -5,7 +5,9 @@ import { syncLine, lineOff } from '../line-bot/src/price.js';
 import { checkBills } from './recheck.js';
 import { initLineDay } from './lineday.js';
 import { countUnits, looseUnits, countPlan, PER_DAY } from './count.js';
-import { PAY_KINDS, payKind, payLabel, payPatch } from './pay.js';
+import { initReports } from './reports.js';
+import { initStorage } from './storage.js';
+import { PAY_KINDS, payKind, payLabel, payPatch, oweText } from './pay.js';
 import { UNITS, UNIT_WORDS, norm, grams, score, headOf, custKey, findCust, unitOf, prep, cleanName, parseLine, streamParse, r2, hkey } from './text.js';
 
 const DEF_SET={title:'บิลเงินสด',shop:'ชื่อร้าน',lines:'',staff:'Admin',foot:'',nextDoc:1};
@@ -173,7 +175,6 @@ $('#items').addEventListener('change',async e=>{
   if(c.contains('f-qty')||c.contains('f-each')||c.contains('f-price')){if(!c.contains('f-qty')&&it.auto){delete it.auto;const n=e.target.closest('.it').querySelector('.note.auto');n&&n.remove()}syncRow(e.target,it);if(!c.contains('f-qty')&&e.target.value.trim())e.target.value=fmtIn(numIn(e.target.value));renderPaper();return}
   else if(c.contains('f-unit')){if(e.target.value==='__other'){it.uFree=1;renderItems();const el=document.getElementById('u'+it.id);el&&el.focus();return}
     const v=e.target.value.trim();delete it.uFree;if(!v){renderItems();return}it.unit=v;if(it.auto||it.price===''){if(it.auto){it.price='';it.each='';delete it.auto}autoPrice(it)}renderItems();return}
-  else if(c.contains('f-price'))it.price=numIn(e.target.value);
   else if(c.contains('f-name')){
     const v=e.target.value.trim();if(v===it.name)return;const p=products.find(x=>x.name===v)||products.find(x=>norm(x.name)===norm(v));
     it.name=v;
@@ -847,6 +848,7 @@ function renderKb(){const b=$('#kbMsg');if(!b)return;const k=settings.kb;b.textC
 $('#exportBtn').onclick=async()=>{try{await navigator.clipboard.writeText(products.map(p=>[p.name,p.unit,(p.aliases||[]).join('/')].join('\t')).join('\n'));toast('คัดลอกแล้ว วางใน Excel ได้')}catch{toast('คัดลอกไม่ได้')}};
 
 /* ---------- history ---------- */
+const dayKey=t=>{const d=new Date(t);d.setHours(0,0,0,0);return d.getTime()};
 const ymd=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const parseDay=v=>{const [y,m,d]=v.split('-').map(Number);return new Date(y,m-1,d)};
 const noPrice=b=>(b.items||[]).filter(i=>i.price===''||i.price==null||!(+i.price>0)).length;
@@ -914,112 +916,8 @@ $('#hCsv').onclick=async()=>{
   const rows=billRows(list);
   saveCsv(rows,`บิล-${$('#hFrom').value||'ล่าสุด'}.csv`);toast('บันทึกไฟล์แล้ว เปิดด้วย Excel ได้')};
 
-/* ---------- sales summary ---------- */
-function sumRange(){
-  if($('#sumKind').value==='m'){const [y,m]=($('#sumMon').value||ymd(new Date()).slice(0,7)).split('-').map(Number);const a=new Date(y,m-1,1),b=new Date(y,m,1);return {from:a.getTime(),to:b.getTime(),label:`เดือน ${m}/${y+543}`,days:true}}
-  const d=parseDay($('#sumDay').value||ymd(new Date()));return {from:d.getTime(),to:d.getTime()+864e5,label:'วันที่ '+thDay(d)}}
-function bars(rows,val,fmt,sub){const max=Math.max(...rows.map(val),1);return `<div class="bars">${rows.map(r=>`<div class="bar"><span>${esc(r.k)}${sub?`<span class="small"> · ${esc(sub(r))}</span>`:''}</span><span class="tr"><i style="width:${Math.max(2,val(r)/max*100)}%"></i></span><em>${esc(fmt(r))}</em></div>`).join('')}</div>`}
-async function runSum(){
-  const r=sumRange();$('#sumOut').innerHTML='<p class="small">กำลังสรุป…</p>';
-  let list;try{list=await loadRange(r.from,r.to)}catch(e){$('#sumOut').innerHTML='<p class="small">โหลดข้อมูลไม่ได้</p>';return}
-  if(!list.length){$('#sumOut').innerHTML=`<p class="small">${esc(r.label)}: ยังไม่มีบิล</p>`;return}
-  const tot=list.reduce((a,b)=>a+billTotal(b),0);const noP=list.filter(b=>!billTotal(b)).length;
-  const prod=new Map(),cust=new Map(),day=new Map();
-  for(const b of list){const ck=b.customer||'(ไม่ระบุ)';const c=cust.get(ck)||{k:ck,amt:0,n:0};c.amt+=billTotal(b);c.n++;cust.set(ck,c);
-    if(r.days){const dk=new Date(b.date).getDate();const d=day.get(dk)||{k:'วันที่ '+dk,d:dk,amt:0,n:0};d.amt+=billTotal(b);d.n++;day.set(dk,d)}
-    for(const i of b.items||[]){const k=i.name+' ('+i.unit+')';const p=prod.get(k)||{k,qty:0,amt:0};p.qty+=+i.qty||0;p.amt+=+i.price||0;prod.set(k,p)}}
-  const P=[...prod.values()].sort((a,b)=>b.qty-a.qty).slice(0,15);const C=[...cust.values()].sort((a,b)=>b.amt-a.amt||b.n-a.n).slice(0,15);
-  $('#sumOut').innerHTML=`<div class="kpis"><div class="kpi"><span>ยอดขาย ${esc(r.label)}</span><b>${esc(money(tot))}</b><span>บาท</span></div><div class="kpi"><span>จำนวนบิล</span><b>${list.length}</b><span>${noP?esc(noP+' บิลยังไม่ใส่ราคา'):'ใส่ราคาครบทุกบิล'}</span></div><div class="kpi"><span>ลูกค้า</span><b>${cust.size}</b><span>ราย</span></div></div>
-  ${r.days?`<h2>ยอดขายรายวัน</h2>${bars([...day.values()].sort((a,b)=>a.d-b.d),x=>x.amt,x=>money(x.amt),x=>x.n+' บิล')}`:''}
-  <h2>สินค้าขายดี (ตามจำนวน)</h2>${bars(P,x=>x.qty,x=>x.qty.toLocaleString()+' · '+money(x.amt)+' บ.')}
-  <h2>ยอดตามลูกค้า</h2>${bars(C,x=>x.amt||x.n,x=>money(x.amt)+' บ.',x=>x.n+' บิล')}
-  ${noP?'<p class="small">ยอดเงินนับเฉพาะบิลที่ใส่ราคาไว้</p>':''}`}
-$('#sumGo').onclick=runSum;
-$('#sumDay').value=ymd(new Date());$('#sumMon').value=ymd(new Date()).slice(0,7);
-const sk=()=>{const m=$('#sumKind').value==='m';$('#sumDay').parentElement.style.display=m?'none':'';$('#sumMon').parentElement.style.display=m?'':'none'};$('#sumKind').addEventListener('change',()=>{sk();runSum()});sk();
-
-/* ---------- dashboard (ภาพรวม): last 90 days, computed on the device from saved bills ---------- */
-const DOW=['อาทิตย์','จันทร์','อังคาร','พุธ','พฤหัสฯ','ศุกร์','เสาร์'];
-const dayKey=t=>{const d=new Date(t);d.setHours(0,0,0,0);return d.getTime()};
-function lineAmt(i){return +i.price||0}
-function unitPrice(i){if(+i.each)return +i.each;const q=+i.qty||0;return q&&+i.price?+i.price/q:0}
-function colChart(rows,{h=150,fmt=money,label=r=>r.k,tip=r=>r.k+': '+fmt(r.v),hi}={}){
-  // one series, one axis; bars anchored at 0, rounded data end, 2px gaps, title tooltip on a full-height hit area
-  const n=rows.length,max=Math.max(...rows.map(r=>r.v),1),W=640,bw=W/n;
-  const short=v=>v>=1e6?(v/1e6).toFixed(1)+'M':v>=1e3?Math.round(v/1e3)+'k':Math.round(v)+'';const ticks=[0,.5,1].map(f=>({y:h-f*h,t:f?short(max*f):'0'}));
-  return `<div class="chart" role="img" aria-label="กราฟแท่ง"><svg viewBox="-70 -14 ${W+76} ${h+46}" style="width:100%;height:auto;display:block">
-  ${ticks.map(t=>`<line x1="0" x2="${W}" y1="${t.y}" y2="${t.y}" class="gl"/><text x="-6" y="${t.y+4}" class="ax" text-anchor="end">${esc(t.t)}</text>`).join('')}
-  ${rows.map((r,k)=>{const bh=r.v/max*h,x=k*bw+1,w=Math.max(bw-2,1);return `<g><title>${esc(tip(r))}</title><rect x="${k*bw}" y="0" width="${bw}" height="${h}" fill="transparent"/>${r.v?`<path d="M${x},${h}V${h-bh+Math.min(4,bh)}q0,-${Math.min(4,bh)} ${Math.min(4,w/2)},-${Math.min(4,bh)}H${x+w-Math.min(4,w/2)}q${Math.min(4,w/2)},0 ${Math.min(4,w/2)},${Math.min(4,bh)}V${h}Z" class="${hi&&hi(r)?'bk hi':'bk'}"/>`:''}</g>`}).join('')}
-  ${rows.map((r,k)=>(n<=12||(k%Math.ceil(n/8)===0&&n-1-k>=Math.ceil(n/8)/2)||k===n-1)?`<text x="${k*bw+bw/2}" y="${h+30}" class="ax" text-anchor="middle">${esc(label(r))}</text>`:'').join('')}
-  </svg></div>`}
-async function runDash(){
-  const out=$('#dashOut');out.innerHTML='<p class="small">กำลังคำนวณ…</p>';
-  const now=new Date(),today=dayKey(now),from=today-89*864e5;
-  const mStart=new Date(now.getFullYear(),now.getMonth(),1).getTime(),pmStart=new Date(now.getFullYear(),now.getMonth()-1,1).getTime();
-  const pmSame=Math.min(new Date(now.getFullYear(),now.getMonth()-1,now.getDate()+1).getTime(),mStart);
-  let list;try{list=await loadRange(Math.min(from,pmStart),today+864e5)}catch(e){out.innerHTML='<p class="small">โหลดข้อมูลไม่ได้</p>';return}
-  if(!list.length){out.innerHTML='<p class="empty">ยังไม่มีบิล พอลงบิลไปสักพัก กราฟจะขึ้นที่นี่</p>';return}
-  const sum=(a,b)=>list.filter(x=>x.date>=a&&x.date<b).reduce((s,x)=>s+billTotal(x),0);
-  const tToday=sum(today,today+864e5),tMonth=sum(mStart,today+864e5),tPrev=sum(pmStart,pmSame);
-  const pct=tPrev?Math.round((tMonth-tPrev)/tPrev*100):null;
-  const last90=list.filter(b=>b.date>=from);
-  // daily, last 30 days
-  const days=[];for(let k=29;k>=0;k--){const d=today-k*864e5;days.push({k:d,v:0,n:0})}
-  const dIdx=new Map(days.map((d,i)=>[d.k,i]));
-  for(const b of last90){const i=dIdx.get(dayKey(b.date));if(i!=null){days[i].v+=billTotal(b);days[i].n++}}
-  // weekday average over 90 days (only days the shop had bills)
-  const wd=DOW.map((k,i)=>({k,i,v:0,days:new Set()}));
-  for(const b of last90){const d=new Date(b.date);wd[d.getDay()].v+=billTotal(b);wd[d.getDay()].days.add(dayKey(b.date))}
-  const wdr=[1,2,3,4,5,6,0].map(i=>({k:wd[i].k,v:wd[i].days.size?Math.round(wd[i].v/wd[i].days.size):0,dn:wd[i].days.size}));
-  const best=wdr.reduce((a,b)=>b.v>a.v?b:a,wdr[0]);
-  // products: last 30 days vs the 60 before
-  const p30=new Map(),pOld=new Map(),t30=today-29*864e5;
-  for(const b of last90)for(const i of b.items||[]){const k=i.pid||i.name;const m=b.date>=t30?p30:pOld;const p=m.get(k)||{k:i.name,unit:i.unit,qty:0,amt:0,n:0};p.qty+=+i.qty||0;p.amt+=lineAmt(i);p.n++;m.set(k,p)}
-  const top=[...p30.values()].sort((a,b)=>b.amt-a.amt||b.qty-a.qty).slice(0,20);
-  // product groups (from the old program): sales per group, last 30 days
-  const gm=new Map();if(products.some(p=>p.group))for(const b of last90){if(b.date<t30)continue;for(const i of b.items||[]){const pp=i.pid&&products.find(x=>x.id===i.pid);const g=(pp&&pp.group)||'ไม่มีกลุ่ม';const x=gm.get(g)||{k:g,amt:0,n:0};x.amt+=lineAmt(i);x.n++;gm.set(g,x)}}
-  const groups=[...gm.values()].sort((a,b)=>b.amt-a.amt);
-  const gone=[...pOld.entries()].filter(([k])=>!p30.has(k)).map(([,p])=>p).sort((a,b)=>b.amt-a.amt||b.n-a.n).slice(0,15);
-  // customers
-  const cm=new Map();
-  for(const b of list){if(!b.customer)continue;const c=cm.get(b.customer)||{k:b.customer,dates:[],amt:0,items:new Map()};c.dates.push(b.date);if(b.date>=from)c.amt+=billTotal(b);
-    for(const i of b.items||[]){const k=i.pid||i.name;const x=c.items.get(k)||{k:i.name,unit:i.unit,n:0,qty:0};x.n++;x.qty+=+i.qty||0;c.items.set(k,x)}cm.set(b.customer,c)}
-  const cust=[...cm.values()].map(c=>{const ds=[...new Set(c.dates.map(dayKey))].sort((a,b)=>a-b);const gaps=ds.slice(1).map((d,i)=>(d-ds[i])/864e5);
-    const usual=gaps.length?gaps.sort((a,b)=>a-b)[Math.floor(gaps.length/2)]:null;const since=Math.round((today-ds[ds.length-1])/864e5);
-    return {...c,visits:ds.length,last:ds[ds.length-1],since,usual,late:usual!=null&&ds.length>=3&&since>Math.max(usual*2,usual+3)}})
-    .filter(c=>c.visits>=2).sort((a,b)=>(b.late-a.late)||b.amt-a.amt).slice(0,30);
-  const late=cust.filter(c=>c.late);
-  DASH={cust,list:last90};
-  out.innerHTML=`<div class="dsec" data-sec="ov"><div class="kpis">
-   <div class="kpi"><span>วันนี้</span><b>${esc(money(tToday))}</b><span>บาท · ${days[29].n} บิล</span></div>
-   <div class="kpi"><span>เดือนนี้</span><b>${esc(money(tMonth))}</b><span>${pct==null?'ยังไม่มีข้อมูลเดือนก่อน':`${pct>=0?'▲':'▼'} ${Math.abs(pct)}% เทียบช่วงเดียวกันเดือนก่อน`}</span></div>
-   <div class="kpi"><span>วันที่ขายดีสุดของสัปดาห์</span><b>${esc(best.v?best.k:'-')}</b><span>${best.v?'เฉลี่ย '+esc(money(best.v))+' บาท/วัน':'ยังมีข้อมูลน้อย'}</span></div>
-   <div class="kpi"><span>ลูกค้าที่หายไปนานกว่าปกติ</span><b>${late.length}</b><span>ราย (ดูในหมวดลูกค้า)</span></div></div>
-  <div class="cgrid"><div><h3>ยอดขาย 30 วันล่าสุด</h3>${colChart(days,{label:r=>new Date(r.k).getDate()+'',tip:r=>thDay(new Date(r.k))+': '+money(r.v)+' บาท ('+r.n+' บิล)',h:120,hi:r=>r.k===today})}</div>
-  <div><h3>ขายดีวันไหน <span class="small">(เฉลี่ยต่อวัน 90 วัน)</span></h3>${colChart(wdr,{h:120,label:r=>({'อาทิตย์':'อา','จันทร์':'จ','อังคาร':'อ','พุธ':'พ','พฤหัสฯ':'พฤ','ศุกร์':'ศ','เสาร์':'ส'})[r.k]||r.k,tip:r=>r.k+': เฉลี่ย '+money(r.v)+' บาท ('+r.dn+' วัน)'})}</div></div>
-  ${top.length?`<h3>ขายดี 5 อันดับ (30 วัน)</h3>${bars(top.slice(0,5),x=>x.amt||x.qty,x=>(x.amt?money(x.amt)+' บ.':'-'),x=>x.qty.toLocaleString()+' '+x.unit)}`:''}
-  ${late.length?`<h3>ลูกค้าที่หายไปนานกว่าปกติ</h3><p class="small">${late.slice(0,8).map(c=>esc(c.k)+' ('+c.since+' วัน)').join(' · ')}</p>`:''}</div>
-  <div class="dsec" data-sec="prod">
-  ${groups.length?`<h3 style="margin-top:0">ยอดขายตามกลุ่มสินค้า 30 วัน</h3>${bars(groups.slice(0,12),x=>x.amt,x=>money(x.amt)+' บ.',x=>x.n+' บรรทัด')}`:''}
-  <h3${groups.length?'':' style="margin-top:0"'}>สินค้าขายดี 30 วัน (ตามยอดเงิน)</h3>${top.length?bars(top,x=>x.amt||x.qty,x=>(x.amt?money(x.amt)+' บ.':'-'),x=>x.qty.toLocaleString()+' '+x.unit):'<p class="small">ยังไม่มี</p>'}
-  <h3>เคยขาย แต่ 30 วันนี้ไม่มีใครซื้อ</h3>${gone.length?`<p class="small">${gone.map(p=>esc(p.k)).join(' · ')}</p>`:'<p class="small">ไม่มี</p>'}
-</div>
-  <div class="dsec" data-sec="cust"><h3 style="margin-top:0">ลูกค้าประจำ</h3><p class="small">แตะชื่อเพื่อดูของที่ลูกค้าคนนั้นสั่งประจำ · สีชมพู = หายไปนานกว่าปกติ</p>
-  <div class="clist">
-  ${cust.map((c,i)=>`<div class="crow${c.late?' late':''}"><button class="lnk" data-c="${i}"><b>${esc(c.k)}</b><span>ซื้อล่าสุด ${c.since===0?'วันนี้':c.since+' วันก่อน'}${c.usual!=null?' · ปกติทุก '+Math.max(1,Math.round(c.usual))+' วัน':''}</span></button><em>${esc(money(c.amt))}</em></div><div class="cdet" id="cdet${i}" hidden><div></div></div>`).join('')||'<p class="small">ยังไม่มีลูกค้าที่ซื้อมากกว่า 1 ครั้ง</p>'}
-  </div><p class="small">ตัวเลขขวา = ยอดซื้อ 90 วัน</p></div>
-  <div class="dsec" data-sec="price"><div class="box"><label for="ptQ">พิมพ์ชื่อสินค้า</label><input id="ptQ" list="ptList" placeholder="เช่น รสดี"><datalist id="ptList">${[...new Set(last90.flatMap(b=>(b.items||[]).map(i=>i.name)))].slice(0,800).map(n=>`<option value="${esc(n)}">`).join('')}</datalist><div id="ptOut"></div></div></div>`;
-  out.querySelectorAll('.lnk').forEach(b=>b.onclick=()=>{const c=DASH.cust[+b.dataset.c];const row=$('#cdet'+b.dataset.c);row.hidden=!row.hidden;
-    const its=[...c.items.values()].sort((a,b)=>b.n-a.n).slice(0,10);
-    row.firstElementChild.innerHTML=`<div class="small">สั่งมา ${c.visits} ครั้ง · ของที่สั่งบ่อย:</div>`+bars(its.map(x=>({...x,v:x.n})),x=>x.n,x=>x.n+' ครั้ง',x=>'รวม '+x.qty.toLocaleString()+' '+x.unit)});
-  $('#ptQ').oninput=()=>{const q=$('#ptQ').value.trim();if(!q){$('#ptOut').innerHTML='';return}
-    const pts=[];for(const b of DASH.list)for(const i of b.items||[])if(i.name===q&&unitPrice(i))pts.push({t:b.date,v:unitPrice(i),c:b.customer});
-    pts.sort((a,b)=>a.t-b.t);
-    $('#ptOut').innerHTML=pts.length?`<p class="small">${pts.length} บิลที่มีราคา · ต่ำสุด ${money(Math.min(...pts.map(p=>p.v)))} · สูงสุด ${money(Math.max(...pts.map(p=>p.v)))} · ล่าสุด ${money(pts[pts.length-1].v)} บาท/หน่วย</p>`+colChart(pts.slice(-40).map(p=>({k:p.t,v:p.v,c:p.c})),{h:110,label:r=>new Date(r.k).getDate()+'/'+(new Date(r.k).getMonth()+1),tip:r=>thDay(new Date(r.k))+' '+(r.c||'')+': '+money(r.v)+' บาท/หน่วย'})
-      :'<p class="small">ยังไม่มีบิลที่ใส่ราคาของสินค้านี้</p>'}}
-let DASH=null;
-$('#dashGo').onclick=runDash;
-$('#dashTabs').addEventListener('click',e=>{const b=e.target.closest('[data-d]');if(!b)return;$('#v-sum').dataset.d=b.dataset.d;$('#dashTabs').querySelectorAll('[data-d]').forEach(x=>x.setAttribute('aria-selected',x===b?'true':'false'));if(b.dataset.d==='day'&&!$('#sumOut').innerHTML)runSum()});
+/* ---------- ยอดขาย (src/reports.js) ---------- */
+const REPORTS=initReports({$,esc,money,loadRange,billTotal,ymd,parseDay,thDay,dayKey,products:()=>products});
 
 /* ---------- stock (rough): count once, add what comes in, bills take it out ----------
    stock/{pid} {base, baseAt, low, unit}: the count at baseAt. stockIn/{id} {pid, qty, at}. Left = base + in after baseAt - sold after baseAt.
@@ -1148,12 +1046,16 @@ function renderPay(){const q=norm($('#payQ').value);const src=PAY.mode==='un'?PA
   const list=src.filter(b=>(!q||norm(b.customer).includes(q)||norm(String(b.doc))===q)&&(!PAY.np||noPrice(b))&&(!slipOnly||payKind(b)==='slip')).sort((a,b)=>(b.created||b.date)-(a.created||a.date));
   const tot=list.reduce((a,b)=>a+billTotal(b),0);
   const cust=new Map();for(const b of list){const k=b.customer||'(ไม่ระบุ)';const x=cust.get(k)||{k,amt:0,n:0};x.amt+=billTotal(b);x.n++;cust.set(k,x)}
-  $('#paySum').innerHTML=(np&&PAY.mode==='un'?`<button type="button" class="p-np${PAY.np?' on':''}" aria-pressed="${!!PAY.np}">${PAY.np?'✕ ดูทุกบิล':`⚠ รอใส่ราคา ${np} บิล (ต้องใส่ก่อนส่งของ)`}</button>`:'')+(slips.length&&PAY.mode==='un'?`<button type="button" class="p-slip${PAY.slip?' on':''}" aria-pressed="${!!PAY.slip}">${PAY.slip?'✕ ดูทุกบิล':`ตั๋วกลับ ต้องไปเก็บเงิน ${slips.length} บิล · ${esc(money(slips.reduce((a,b)=>a+billTotal(b),0)))} บาท`}</button>`:'')+(PAY.mode==='un'?`<div class="paybig"><div class="kpi"><span>ยังไม่จ่าย</span><b>${esc(money(tot))}</b><span>บาท · ${list.length} บิล · ${cust.size} ราย</span></div></div>${cust.size>1?`<details class="more"><summary>ดูยอดค้างแยกตามลูกค้า</summary><div class="clist">${[...cust.values()].sort((a,b)=>b.amt-a.amt).map(x=>`<div class="crow"><button class="lnk p-cust" data-c="${esc(x.k)}"><b>${esc(x.k)}</b><span>${x.n} บิล</span></button><em>${esc(money(x.amt))}</em></div>`).join('')}</div></details>`:''}`
+  $('#paySum').innerHTML=(np&&PAY.mode==='un'?`<button type="button" class="p-np${PAY.np?' on':''}" aria-pressed="${!!PAY.np}">${PAY.np?'✕ ดูทุกบิล':`⚠ รอใส่ราคา ${np} บิล (ต้องใส่ก่อนส่งของ)`}</button>`:'')+(slips.length&&PAY.mode==='un'?`<button type="button" class="p-slip${PAY.slip?' on':''}" aria-pressed="${!!PAY.slip}">${PAY.slip?'✕ ดูทุกบิล':`ตั๋วกลับ ต้องไปเก็บเงิน ${slips.length} บิล · ${esc(money(slips.reduce((a,b)=>a+billTotal(b),0)))} บาท`}</button>`:'')+(PAY.mode==='un'?`<div class="paybig"><div class="kpi"><span>ยังไม่จ่าย</span><b>${esc(money(tot))}</b><span>บาท · ${list.length} บิล · ${cust.size} ราย</span></div></div>${q&&cust.size===1?`<div class="acts">${oweBtn([...cust.keys()][0],1)}</div>`:''}${cust.size>1?`<details class="more"${PAY.cOpen?' open':''}><summary>ดูยอดค้างแยกตามลูกค้า</summary><div class="clist">${[...cust.values()].sort((a,b)=>b.amt-a.amt).map(x=>`<div class="crow"><button class="lnk p-cust" data-c="${esc(x.k)}"><b>${esc(x.k)}</b><span>${x.n} บิล</span></button><em>${esc(money(x.amt))}</em>${oweBtn(x.k)}</div>`).join('')}</div></details>`:''}`
     :`<div class="paybig"><div class="kpi"><span>รับเงินแล้ว 7 วันล่าสุด</span><b>${esc(money(tot))}</b><span>บาท · ${list.length} บิล</span></div></div>${paidSplit(list)}`);
   const days=new Map();for(const b of list){const k=dayKey(b.date);const d=days.get(k)||[];d.push(b);days.set(k,d)}
   const today=dayKey(Date.now());
   $('#payList').innerHTML=list.length?[...days.entries()].sort((a,b)=>b[0]-a[0]).map(([k,bs])=>`<div class="pday"><b>${k===today?'วันนี้':k===today-864e5?'เมื่อวาน':esc(thDay(new Date(k)))}</b><span>${bs.length} บิล · ${esc(money(bs.reduce((a,b)=>a+billTotal(b),0)))} บาท</span></div>`+bs.map(b=>`<div class="prow" data-id="${esc(b.id)}"><button class="p-tog" aria-expanded="${PAY.open.has(b.id)}" aria-label="ดูรายการในบิล">${PAY.open.has(b.id)?'▴':'▾'}</button><div class="who p-tog2"><b>${esc(b.customer||'(ไม่ระบุชื่อ)')}</b><span>#${esc(b.doc)} · ${esc(new Date(b.date).toTimeString().slice(0,5))} น. · ${(b.items||[]).length} รายการ</span><span class="pit">${esc(payItems(b))}</span>${noPrice(b)?`<button type="button" class="p-fixp">ใส่ราคา${billTotal(b)?` (ขาด ${noPrice(b)})`:''}</button>`:''}<span>${b.paidAt&&!b.unpaid?'รับเงิน '+esc(thDay(new Date(b.paidAt))):''}</span>${b.deliveredAt?`<span class="st dlv" style="margin-left:0">${esc(dlvText(b))}</span>`:''}</div><em>${billTotal(b)?esc(money(billTotal(b))):'<span class="small">ไม่มีราคา</span>'}</em>${payBtns(b)}</div>${PAY.open.has(b.id)?payDetail(b):''}`).join('')).join('')
     :`<p class="empty">${q||PAY.np||slipOnly?'ไม่พบบิล':PAY.mode==='un'?'ไม่มีบิลค้างจ่าย 🎉':'ยังไม่มีบิลที่รับเงินใน 7 วันนี้'}</p>`}
+const oweBtn=(k,big)=>k==='(ไม่ระบุ)'?'':`<button type="button" class="p-owe${big?' pri':''}" data-c="${esc(k)}" title="คัดลอกยอดค้างของ ${esc(k)}">📋 ${big?'คัดลอกยอดค้าง ไปวางในไลน์':'คัดลอก'}</button>`;
+/* Every unpaid bill of this customer, also when the list on screen is filtered */
+async function copyOwe(name){const l=PAY.un.filter(b=>b.customer===name);
+  try{await navigator.clipboard.writeText(oweText(name,l,{shop:settings.shop,money,day:thDay,total:billTotal,noPrice}));toast(`คัดลอกยอดค้างของ ${name} แล้ว วางในไลน์ได้เลย`)}catch{toast('คัดลอกไม่ได้ในเครื่องนี้')}}
 function setPay(b,k){if(k&&k===payKind(b))k='';const f=payPatch(b,k,Date.now()),nb={...b,...f};
   const i=bills.findIndex(x=>x.id===b.id);if(i>=0)bills[i]=nb;if(hist){const j=hist.list.findIndex(x=>x.id===b.id);if(j>=0){if(hist.unpaid&&!nb.unpaid)hist.list.splice(j,1);else hist.list[j]=nb}}
   if(editingBill&&editingBill.id===b.id){editingBill={...editingBill,...f};$('#paid').checked=!nb.unpaid;renderPaper()}
@@ -1163,7 +1065,8 @@ $('#payList').addEventListener('click',e=>{
   if(e.target.classList.contains('p-open')||e.target.classList.contains('p-fixp')){const id=e.target.classList.contains('p-fixp')?e.target.closest('.prow').dataset.id:e.target.closest('.pdet').previousElementSibling.dataset.id;const b=[...PAY.un,...PAY.paid].find(x=>x.id===id);if(!b)return;openBill(b);if(e.target.classList.contains('p-fixp'))setTimeout(goToIssue,50);return}
   const r=e.target.closest('.prow');if(!r)return;
   if(e.target.closest('.p-tog,.p-tog2')){const id=r.dataset.id;if(PAY.open.has(id))PAY.open.delete(id);else PAY.open.add(id);renderPay();return}const pk=e.target.closest('.pk-b');if(pk){const b=[...PAY.un,...PAY.paid].find(x=>x.id===r.dataset.id);if(b)setPay(b,pk.dataset.k)}});
-$('#paySum').addEventListener('click',e=>{if(e.target.closest('.p-slip')){PAY.slip=!PAY.slip;renderPay();return}if(e.target.closest('.p-np')){PAY.np=!PAY.np;renderPay();return}const b=e.target.closest('.p-cust');if(!b)return;$('#payQ').value=b.dataset.c;renderPay()});
+$('#paySum').addEventListener('toggle',e=>{if(e.target.matches('details'))PAY.cOpen=e.target.open},true);
+$('#paySum').addEventListener('click',e=>{const ow=e.target.closest('.p-owe');if(ow){copyOwe(ow.dataset.c);return}if(e.target.closest('.p-slip')){PAY.slip=!PAY.slip;renderPay();return}if(e.target.closest('.p-np')){PAY.np=!PAY.np;renderPay();return}const b=e.target.closest('.p-cust');if(!b)return;$('#payQ').value=b.dataset.c;renderPay()});
 $('#payTabs').addEventListener('click',e=>{const b=e.target.closest('[data-p]');if(!b)return;PAY.mode=b.dataset.p;$('#payTabs').querySelectorAll('[data-p]').forEach(x=>x.setAttribute('aria-selected',x===b?'true':'false'));renderPay()});
 $('#payGo').onclick=loadPay;$('#payQ').addEventListener('input',renderPay);
 
@@ -1175,7 +1078,7 @@ $('#sSave').onclick=async()=>{const pw=+$('#sPw').value,px=$('#sPx').value.trim(
 const SEC=['hist','prod','stk','set','more','buy','use','day','line','chk'];
 function show(v){setTimeout(renderDock);if(v!=='line'&&v!=='day')LDAY.stop();document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));document.querySelectorAll('nav button').forEach(x=>{if(x.dataset.v===v||(x.dataset.v==='more'&&SEC.includes(v)))x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});window.scrollTo(0,0);
   if(v==='prod'&&stale.prod)renderProducts();if(v==='hist'&&stale.hist)renderBills();if(v==='buy'&&stale.buy)refreshDatalist()}
-function go(v){show(v);if(v==='sum'){runDash();runSum()}if(v==='stk'){fillStockNames();refreshSold()}if(v==='pay')loadPay();if(v==='ord')renderOrd();if(v==='buy'){if(BUY.tab==='pl')runPL();else loadBuy()}if(v==='more')renderMore();if(v==='use')loadUse();if(v==='day'){LDAY.load();loadDay()}if(v==='line')LDAY.load();if(v==='chk')loadChk()}
+function go(v){show(v);if(v==='sum'){REPORTS.runDash();REPORTS.runSum()}if(v==='stk'){fillStockNames();refreshSold()}if(v==='pay')loadPay();if(v==='ord')renderOrd();if(v==='buy'){if(BUY.tab==='pl')runPL();else loadBuy()}if(v==='more')renderMore();if(v==='use')loadUse();if(v==='day'){LDAY.load();loadDay()}if(v==='line')LDAY.load();if(v==='chk')loadChk()}
 function renderMore(){{const c=cntPlan(),t=c.done.length+c.todo.length;$('#mStk').textContent=products.length&&c.todo.length?`นับวันนี้ ${c.done.length}/${Math.min(c.goal,t)} ตัว · ของเหลือ ของเข้า`:'ของเหลือ ของเข้า หลายหน่วย'}$('#mWho').textContent=($('#whoName').textContent||'').replace(/^ผู้ใช้:\s*/,'')||'ร้านโชคชู';$('#mStatus').textContent=$('#status').textContent;$('#mInstall').hidden=$('#install').hidden;$('#mLogout').hidden=$('#logout').hidden;
   $('#v-more [data-act=easy] small').textContent=document.body.classList.contains('easy')?'เปิดอยู่ · แตะเพื่อปิด':'ปุ่มใหญ่ ไมค์ใหญ่ สำหรับแม่'}
 document.querySelector('nav').addEventListener('click',e=>{const v=e.target.closest('[data-v]')?.dataset.v;if(v)go(v)});
@@ -1194,80 +1097,8 @@ $('#paid').addEventListener('change',()=>renderPaper());
 $('#pUnit').innerHTML=unitOpts('ลัง');
 renderItems();renderProducts();renderBills();fillSettings();refreshDatalist();
 
-/* ---------- space and free quotas (เมนู > พื้นที่และโควตาฟรี) ----------
-   Free limits (checked Dec 2026): Firestore 1 GiB stored, 50,000 reads / 20,000 writes / 20,000 deletes a day (reset at
-   midnight US Pacific = 15:00 Thai time in winter). Gemini free tier for this project (AI Studio): Flash-Lite 500 a day,
-   Flash 20 a day, per model. The app and the LINE bot both add what they used to usage/<day>. */
-const LIM={r:50000,w:20000,d:20000,gb:1024*1024*1024};
-const AI_USD={lite:[0.30,2.50],flash:[1.50,7.50]}; // paid price per 1M tokens in/out (Flash = Gemini 3.6 Flash price from 1 Jan 2027)
-const THB=33; // baht per US dollar, rough
-const aiLimit=k=>/^paid_/.test(k)?0:/lite/.test(k)?500:20;
-const aiCost=(k,a)=>{const p=/lite/.test(k)?AI_USD.lite:AI_USD.flash;return ((+a.i||0)*p[0]+(+a.o||0)*p[1])/1e6};
-const STORE_COLS=[['srcImg',1,250e3,'รูปตั๋ว/รูปส่งของ (จาก LINE)'],['voiceClips',1,120e3,'เสียงสั่งของ'],['purchaseImg',1,300e3,'รูปบิลซื้อเข้า'],['bills',0,1500,'บิล'],['inbox',0,2500,'บิลร่างจาก LINE'],['products',0,600,'สินค้า'],['prices',0,4000,'ลูกค้า/ราคาล่าสุด'],['purchases',0,1500,'รายการซื้อเข้า'],['stockIn',0,400,'ของเข้าสต็อก'],['usage',0,800,'บันทึกการใช้งาน']];
-const STORE_CFG={photoDays:30,archivedTo:0};
-const fmtN=n=>Math.round(+n||0).toLocaleString('th-TH');
-const fmtMB=b=>(b/1048576<10?(b/1048576).toFixed(1):fmtN(b/1048576))+' MB';
-const lvl=p=>p>=.9?'r':p>=.7?'y':'';
-const bar=(label,used,lim,txt)=>{const p=lim?used/lim:0;return `<div class="urow"><div class="ut"><span>${label}</span><b>${txt||fmtN(used)+' / '+fmtN(lim)}</b></div><div class="ubar"><i class="${lvl(p)}" style="width:${Math.min(100,Math.max(1,p*100)).toFixed(1)}%"></i></div></div>`};
-function storageSum(st){let total=0;const rows=[];for(const [c,withB,avg,label] of STORE_COLS){const x=st[c]||{n:0,bytes:0,known:0};const b=withB?x.bytes+(x.n-x.known)*avg:x.n*avg;total+=b;rows.push({c,label,n:x.n,b})}return {total,rows}}
-function cachedStorage(){try{const o=JSON.parse(localStorage.getItem('storageStats')||'null');return o&&Date.now()-o.at<24*36e5?o:null}catch{return null}}
-async function freshStorage(){const st=await store.storageStats(STORE_COLS.map(([c,b])=>[c,b]));const o={at:Date.now(),st};try{localStorage.setItem('storageStats',JSON.stringify(o))}catch{}return o}
-let USE_DAYS=null,PERDAY=0;
-async function loadUse(force){
-  const box=$('#uBody');if(!store.usageDays){box.innerHTML='<p class="small">ใช้ได้เมื่อเชื่อมฐานข้อมูลออนไลน์</p>';return}
-  box.innerHTML='<p class="small">กำลังโหลด…</p>';
-  try{
-    await store.flushUsage().catch(()=>{});
-    const [days,stg]=await Promise.all([store.usageDays(7),(!force&&cachedStorage())||freshStorage()]);
-    USE_DAYS=days;const t=days[0]||{};
-    try{const now=Date.now();PERDAY=(await store.countOlder('srcImg',now,now-864e5))+(await store.countOlder('voiceClips',now,now-864e5))}catch{}
-    const {total,rows}=storageSum(stg.st);
-    let h=`<div class="box" style="display:grid;gap:10px"><b>ฐานข้อมูล (Firebase) วันนี้</b>`+bar('อ่านข้อมูล',+t.r||0,LIM.r)+bar('บันทึก',+t.w||0,LIM.w)+bar('ลบ',+t.d||0,LIM.d)
-      +`<p class="small" style="margin:0">ตัวที่มักเต็มก่อนคือ "อ่านข้อมูล" (ทุกครั้งที่เปิดแอปหรือเปิดหน้ารายการ) ตัวเลขเริ่มใหม่ทุกวัน 15:00 น.</p></div>`;
-    h+=`<div class="box" style="display:grid;gap:10px"><b>พื้นที่เก็บข้อมูล (Firebase) ประมาณ</b>`+bar('ใช้ไป',total,LIM.gb,fmtMB(total)+' / 1,024 MB')
-      +`<table class="utbl"><tr><th>เก็บอะไร</th><th>จำนวน</th><th>ขนาด</th></tr>${rows.filter(r=>r.n).map(r=>`<tr><td>${esc(r.label)}</td><td>${fmtN(r.n)}</td><td>${fmtMB(r.b)}</td></tr>`).join('')}</table>`
-      +`<p class="small" style="margin:0">นับเมื่อ ${new Date(stg.at).toTimeString().slice(0,5)} น. ${new Date(stg.at).toDateString()===new Date().toDateString()?'':thDate(new Date(stg.at))} (กด "ดูตัวเลขล่าสุด" เพื่อนับใหม่)</p></div>`;
-    const ai=t.ai||{};const ks=Object.keys(ai).sort();let cost=0;
-    h+=`<div class="box" style="display:grid;gap:10px"><b>AI อ่านออเดอร์ (Gemini ฟรี) วันนี้</b>`;
-    if(!ks.length)h+=`<p class="small" style="margin:0">วันนี้ยังไม่ได้ใช้ AI (หรือบอทยังไม่ได้อัปเดต)</p>`;
-    for(const k of ks){const a=ai[k];cost+=aiCost(k,a);const lim=aiLimit(k);const name=k.replace(/^paid_/,'💳 จ่ายเงิน ').replace(/_/g,'-').replace(/-(\d+)-(\d+)/,'-$1.$2');
-      h+=lim?bar(esc(name)+(a.e?` <span style="color:#a8281b">· ครบโควตา ${fmtN(a.e)} ครั้ง</span>`:''),+a.n||0,lim,`${fmtN(a.n)} / ${fmtN(lim)} ครั้ง`):`<div class="urow"><div class="ut"><span>${esc(name)}</span><b>${fmtN(a.n)} ครั้ง ≈ ${(aiCost(k,a)*THB).toFixed(1)} บาท</b></div></div>`}
-    const wk=days.reduce((s,d)=>s+Object.entries(d.ai||{}).reduce((x,[k,a])=>x+aiCost(k,a),0),0),nd=days.filter(d=>d.ai&&Object.keys(d.ai).length).length||1;
-    h+=`<p class="small" style="margin:0">รุ่น Flash อ่านลายมือดีกว่าแต่ฟรีแค่วันละ 20 ครั้ง พอครบระบบจะสลับไปรุ่น Flash-Lite (ฟรีวันละ 500 ครั้งต่อรุ่น) ให้เอง<br>ถ้าวันนี้ต้องจ่ายเงินจะประมาณ <b>${(cost*THB).toFixed(1)} บาท</b> · เฉลี่ยถ้าจ่ายเงิน ≈ <b>${fmtN(wk/nd*30*THB)} บาท/เดือน</b> (คิด 1 ดอลลาร์ ≈ ${THB} บาท)</p></div>`;
-    h+=`<div class="box"><b>ย้อนหลัง 7 วัน</b><table class="utbl"><tr><th>วัน</th><th>อ่าน</th><th>บันทึก</th><th>AI (ครั้ง)</th><th>ครบโควตา</th></tr>${days.map(d=>{const a=Object.values(d.ai||{});return `<tr><td>${d.day.slice(5).split('-').reverse().join('/')}</td><td>${fmtN(d.r)}</td><td>${fmtN(d.w)}</td><td>${fmtN(a.reduce((s,x)=>s+(+x.n||0),0))}</td><td>${fmtN(a.reduce((s,x)=>s+(+x.e||0),0))||'-'}</td></tr>`}).join('')}</table><p class="small" style="margin:6px 0 0">วันตัดรอบตอน 15:00 น. ของแต่ละวัน</p></div>`;
-    box.innerHTML=h;renderDaysInfo(stg.st);
-  }catch(e){console.error(e);box.innerHTML=`<p class="small">โหลดไม่สำเร็จ (${esc(e.code||e.message||'')})</p>`}
-}
-function renderDaysInfo(st){
-  const s=st||(cachedStorage()||{}).st;const el=$('#uDaysInfo');if(!s){el.textContent='';return}
-  const x=s.srcImg||{n:0,bytes:0,known:0},v=s.voiceClips||{n:0,bytes:0,known:0};
-  const avg=x.known?x.bytes/x.known:250e3;
-  // photos a day: from the oldest kept day to now, at most the keep period
-  const perDay=Math.max(1,PERDAY||(x.n+v.n)/Math.max(1,Math.min(STORE_CFG.photoDays,7))); // photos + voice in the last 24 hours
-  const other=storageSum(s).total-(x.bytes+(x.n-x.known)*250e3)-(v.bytes+(v.n-v.known)*120e3);
-  const need=other+perDay*avg*STORE_CFG.photoDays;
-  el.innerHTML=`รูปเฉลี่ยรูปละ ${fmtMB(avg)} · ตอนนี้มี ${fmtN(x.n)} รูป ${fmtN(v.n)} เสียง<br>ถ้าเก็บ ${STORE_CFG.photoDays} วัน (ประมาณวันละ ${fmtN(perDay)} รูป) จะใช้พื้นที่ราว <b>${fmtMB(need)}</b> จาก 1,024 MB ${need>LIM.gb*.9?'<b style="color:#a8281b">เกินที่ปลอดภัย ลดจำนวนวันลง</b>':need>LIM.gb*.7?'<b style="color:#7a5b00">ค่อนข้างเต็ม</b>':'✅ ยังพอ'}`;
-}
-$('#uRefresh').onclick=()=>{loadUse(true);checkHealth(true)};
-$('#uDays').onchange=async e=>{const n=+e.target.value;try{await store.saveStorageCfg({photoDays:n});toast(`ตั้งให้เก็บรูปบนคลาวด์ ${n} วันแล้ว`)}catch(err){fail('บันทึกไม่สำเร็จ')(err)}};
-function startStorageCfg(){if(!store.onStorageCfg)return;store.onStorageCfg(o=>{Object.assign(STORE_CFG,{photoDays:30,archivedTo:0},o);$('#uDays').value=String(STORE_CFG.photoDays);renderDaysInfo();fillArchiveDates();checkHealth();checkBackup()})}
-function fillArchiveDates(){if($('#aFrom').value)return;const to=new Date();const from=STORE_CFG.archivedTo?new Date(STORE_CFG.archivedTo):new Date(Date.now()-STORE_CFG.photoDays*864e5);$('#aFrom').value=ymd(from);$('#aTo').value=ymd(to)}
-/* warning on the bill page: checked when the app opens and every 30 minutes (a few reads each time) */
-let healthAt=0;
-async function checkHealth(force){
-  if(!store.usageDays||(!force&&Date.now()-healthAt<30*60e3))return;healthAt=Date.now();
-  const warn=[];let red=false;
-  try{const [t]=await store.usageDays(1);for(const [k,lim,name] of [['r',LIM.r,'อ่าน'],['w',LIM.w,'บันทึก'],['d',LIM.d,'ลบ']]){const p=(+t[k]||0)/lim;if(p>=.7){warn.push(`${name}ข้อมูลวันนี้ใช้ไป ${Math.round(p*100)}%`);if(p>=.9)red=true}}
-    const e=Object.values(t.ai||{}).reduce((s,a)=>s+(+a.e||0),0),lite=Object.entries(t.ai||{}).filter(([k])=>/lite/.test(k)&&!/^paid_/.test(k));
-    if(lite.some(([k,a])=>(+a.n||0)>=400)){warn.push('AI ฟรีใกล้ครบวันนี้');red=red||lite.every(([k,a])=>(+a.n||0)>=480)}
-    else if(e>=5)warn.push(`AI ตอบว่าครบโควตา ${e} ครั้งวันนี้ (ระบบสลับรุ่นให้แล้ว)`);
-  }catch(e){console.warn(e)}
-  try{const o=cachedStorage()||(Date.now()-(+localStorage.getItem('storageTry')||0)>6*36e5?(localStorage.setItem('storageTry',Date.now()),await freshStorage()):null);
-    if(o){const p=storageSum(o.st).total/LIM.gb;if(p>=.7){warn.push(`พื้นที่เก็บข้อมูล ${Math.round(p*100)}% แล้ว`);if(p>=.9)red=true}}}catch(e){console.warn(e)}
-  try{const soon=Date.now()-(STORE_CFG.photoDays-3)*864e5;if(soon>(STORE_CFG.archivedTo||0)){const n=await store.countOlder('srcImg',soon,STORE_CFG.archivedTo||0);if(n>0)warn.push(`รูป ${fmtN(n)} รูปจะถูกลบจากคลาวด์ใน 3 วัน กดเพื่อเก็บลงเครื่องก่อน`)}}catch(e){console.warn(e)}
-  const el=$('#quotaWarn');el.hidden=!warn.length;el.classList.toggle('red',red);el.textContent='⚠️ '+warn.join(' · ')+' ›';$('#useDot').hidden=!warn.length;$('#useDot2').hidden=!warn.length;
-}
-setInterval(()=>checkHealth(),5*60e3);
+/* ---------- พื้นที่และโควตาฟรี (src/storage.js) ---------- */
+const {loadUse,checkHealth,startStorageCfg,STORE_CFG,fmtN,fmtMB}=initStorage({$,esc,toast,fail,store,ymd,parseDay,thDate,loadRange,billRows,csvCell,onCfg:()=>checkBackup()});
 /* Reminder to keep a copy of the shop's data on a computer: shown on the bill page when the last full backup (from any device) is over 7 days old. */
 function checkBackup(){const el=$('#bkWarn');if(!el)return;const me=store.user&&store.user();
   if(!cloud||!me||me.name==='linebot'){el.hidden=true;return}
@@ -1277,49 +1108,6 @@ function checkBackup(){const el=$('#bkWarn');if(!el)return;const me=store.user&&
   el.textContent=days<0?'💾 ยังไม่เคยสำรองข้อมูลร้านเก็บไว้ในเครื่อง กดเพื่อสำรอง (ทำสัปดาห์ละครั้ง) ›':`💾 ไม่ได้สำรองข้อมูลมา ${days} วันแล้ว กดเพื่อสำรอง ›`}
 $('#bkWarn')&&($('#bkWarn').onclick=()=>{localStorage.setItem('bkSnooze',String(Date.now()+864e5));$('#bkWarn').hidden=true;go('set');setTimeout(()=>{const f=$('#fullBox');if(f)f.scrollIntoView({block:'start',behavior:'smooth'})},150)});
 setInterval(checkBackup,60*60e3);
-/* save old data to this device: bills (csv) + photos + voice, then optionally delete those photos/voice from the cloud */
-let ARCH=null;
-const safeName=s=>String(s||'').replace(/[\\/:*?"<>|\n\r]+/g,' ').trim().slice(0,60);
-$('#aGo').onclick=async()=>{
-  const m=$('#aMsg'),btn=$('#aGo');if(!$('#aFrom').value||!$('#aTo').value){toast('เลือกวันที่ก่อน');return}
-  const from=parseDay($('#aFrom').value).getTime(),to=parseDay($('#aTo').value).getTime()+864e5;if(to<=from){toast('วันที่ไม่ถูก');return}
-  const want={bills:$('#aBills').checked,imgs:$('#aImgs').checked,clips:$('#aClips').checked};
-  let dir=null;const label=`โชคชู ${$('#aFrom').value} ถึง ${$('#aTo').value}`;
-  if(window.showDirectoryPicker){try{const root=await window.showDirectoryPicker({id:'chokchu-archive',mode:'readwrite'});dir=await root.getDirectoryHandle(label,{create:true})}catch(e){if(e&&e.name==='AbortError')return;console.warn(e);dir=null}}
-  btn.disabled=true;$('#aDelBox').hidden=true;ARCH=null;
-  const ids={srcImg:[],voiceClips:[]};let files=0,bytes=0,skipped=0;const chunks=[];let zip=null,ZP=null;
-  try{
-    if(!dir){const f=await import('fflate');ZP=f.ZipPassThrough;zip=new f.Zip((err,d)=>{if(err)throw err;chunks.push(d)})}
-    const put=async(path,data)=>{files++;bytes+=data.length||data.size||0;
-      if(dir){const seg=path.split('/');let d=dir;for(const s of seg.slice(0,-1))d=await d.getDirectoryHandle(s,{create:true});const w=await (await d.getFileHandle(seg[seg.length-1],{create:true})).createWritable();await w.write(data);await w.close()}
-      else{const f=new ZP(path);zip.add(f);f.push(typeof data==='string'?new TextEncoder().encode(data):data,true)}};
-    m.textContent='กำลังโหลดบิล…';
-    const near=await loadRange(from-3*864e5,to+7*864e5,true);
-    const who={};for(const b of near){if(b.imgId)who[b.imgId]={k:'ตั๋ว',b};if(b.deliveredImg)who[b.deliveredImg]={k:'ส่งของ',b}}
-    const fname={};
-    if(want.imgs){let after=null;for(;;){const pg=await store.mediaPage('srcImg',from,to,after);for(const x of pg.list){
-        if(!x.b64){skipped++;continue}const w=who[x.id];const d=new Date(x.at);
-        const name=`${ymd(d)} ${d.toTimeString().slice(0,5).replace(':','')} ${w?w.k+' '+safeName(w.b.customer)+(w.b.doc?' #'+w.b.doc:''):'รูป'} ${x.id}.${/png/.test(x.type||'')?'png':'jpg'}`;
-        await put('รูป/'+name,Uint8Array.from(atob(x.b64),c=>c.charCodeAt(0)));fname[x.id]=name;ids.srcImg.push(x.id)}
-        m.textContent=`บันทึกรูปแล้ว ${fmtN(ids.srcImg.length)} รูป…`;if(!pg.last||pg.list.length<25)break;after=pg.last}}
-    if(want.clips){let after=null;for(;;){const pg=await store.mediaPage('voiceClips',from,to,after);for(const x of pg.list){
-        if(!x.audio){continue}const d=new Date(x.at);const ext=/wav/.test(x.mime||'')?'wav':/mp4|m4a|aac/.test(x.mime||'')?'m4a':'audio';
-        await put(`เสียง/${ymd(d)} ${d.toTimeString().slice(0,5).replace(':','')} ${safeName(x.final||x.heard||'').slice(0,30)} ${x.id}.${ext}`,Uint8Array.from(atob(x.audio),c=>c.charCodeAt(0)));ids.voiceClips.push(x.id)}
-        m.textContent=`บันทึกเสียงแล้ว ${fmtN(ids.voiceClips.length)} ไฟล์…`;if(!pg.last||pg.list.length<25)break;after=pg.last}}
-    if(want.bills){const list=near.filter(b=>(b.created||b.date)>=from&&(b.created||b.date)<to);const rows=billRows(list);rows[0].push('รูปตั๋ว','รูปส่งของ');
-      const byDoc={};for(const b of list)byDoc[b.doc]=b;
-      for(const r of rows.slice(1)){const b=byDoc[r[0]];r.push(b&&fname[b.imgId]||'',b&&fname[b.deliveredImg]||'')}
-      await put(`บิล ${$('#aFrom').value} ถึง ${$('#aTo').value}.csv`,'\ufeff'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n'))}
-    if(!files){m.textContent='ช่วงนี้ไม่มีข้อมูลให้บันทึก';return}
-    if(!dir){zip.end();const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(chunks,{type:'application/zip'}));a.download=label+'.zip';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},5000)}
-    if(to>(STORE_CFG.archivedTo||0)&&want.imgs&&want.clips)await store.saveStorageCfg({archivedTo:Math.min(to,Date.now())}).catch(()=>{});
-    m.innerHTML=`✅ บันทึกแล้ว ${fmtN(files)} ไฟล์ (${fmtMB(bytes)}) ${dir?`ในโฟลเดอร์ "<b>${esc(label)}</b>"`:'เป็นไฟล์ .zip (ดูในโฟลเดอร์ดาวน์โหลด)'}${skipped?` · ${skipped} รูปใหญ่เกินที่ระบบเก็บไว้ (ดูได้แค่ใน LINE)`:''}`;
-    const n=ids.srcImg.length+ids.voiceClips.length;if(n){ARCH=ids;$('#aDel').textContent=`🗑 ลบรูปและเสียง ${fmtN(n)} รายการนี้ออกจากคลาวด์ (เปิดไฟล์เช็คก่อนนะ)`;$('#aDelBox').hidden=false;delArm2=false}
-  }catch(e){console.error(e);m.textContent='บันทึกไม่สำเร็จ ('+(e.code||e.message||e)+') ลองช่วงวันที่สั้นลง'}finally{btn.disabled=false}};
-let delArm2=false;
-$('#aDel').onclick=async()=>{if(!ARCH)return;if(!delArm2){delArm2=true;$('#aDel').textContent='กดอีกครั้งเพื่อยืนยันลบจากคลาวด์';return}
-  const btn=$('#aDel');btn.disabled=true;try{let n=0;for(const c of ['srcImg','voiceClips'])n+=await store.deleteIds(c,ARCH[c],k=>{btn.textContent=`กำลังลบ… ${fmtN(n+k)}`});
-    ARCH=null;$('#aDelBox').hidden=true;$('#aMsg').textContent+=` · ลบจากคลาวด์แล้ว ${fmtN(n)} รายการ`;localStorage.removeItem('storageStats');checkHealth(true)}catch(e){fail('ลบไม่สำเร็จ')(e)}finally{btn.disabled=false}};
 
 /* ---------- start-up ---------- */
 let started=false;
@@ -1634,9 +1422,9 @@ async function costMap(){if(COST)return COST;const l=await store.loadPurchases(D
   return COST=m}
 async function runPL(){const m=$('#plMon').value||curMon();$('#plMon').value=m;const out=$('#plOut');out.innerHTML='<p class="small">กำลังคำนวณ…</p>';
   try{const [bl,pl,cost]=await Promise.all([loadRange(monStart(m),monEnd(m)),store.loadPurchases(monStart(m),monEnd(m)),costMap()]);
-    let sales=0,cogs=0,known=0,unknownN=0;const miss=new Map();
+    let sales=0,cogs=0,known=0;const miss=new Map();
     for(const b of bl){sales+=billTotal(b);for(const i of b.items||[]){const amt=+i.price||0;const c=i.pid&&cost.get(i.pid);const n=c&&pUnitN(pById(i.pid),i.unit);
-      if(c&&n){cogs+=c.c*n*(+i.qty||0);known+=amt}else if(amt>0){unknownN++;const k=i.name||'?';miss.set(k,(miss.get(k)||0)+amt)}}}
+      if(c&&n){cogs+=c.c*n*(+i.qty||0);known+=amt}else if(amt>0){const k=i.name||'?';miss.set(k,(miss.get(k)||0)+amt)}}}
     const goods=pl.filter(x=>x.kind!=='expense').reduce((a,x)=>a+(+x.total||0),0);const ex=new Map();for(const x of pl.filter(x=>x.kind==='expense'))ex.set(x.cat||'อื่นๆ',(ex.get(x.cat||'อื่นๆ')||0)+(+x.total||0));
     const exT=[...ex.values()].reduce((a,b)=>a+b,0);const cov=sales?known/sales:0;const gross=known-cogs;const net=gross-exT;
     const R=(k,v,cl='')=>`<div class="r ${cl}${v<0?' neg':''}"><span>${k}</span><em>${esc(money(v))}</em></div>`;

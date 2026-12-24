@@ -20,7 +20,6 @@ export const cloud = !!(firebaseConfig && firebaseConfig.apiKey);
    Free plan: 50,000 reads / 20,000 writes / 20,000 deletes a day, reset at midnight US Pacific time (15:00 Thai time in winter).
    Each device adds its share to usage/<Pacific day> every few minutes; the LINE bot adds its own. */
 const U = { r: 0, w: 0, d: 0 };
-const seen = new WeakSet();
 const cntSnap = (s, first) => { if (!s || (s.metadata && s.metadata.fromCache)) return; U.r += 'docs' in s ? (first ? Math.max(1, s.size) : s.docChanges().length) : 1; };
 const getDocs = async q => { const s = await getDocs0(q); cntSnap(s, true); return s; };
 const getDoc = async r => { const s = await getDoc0(r); cntSnap(s, true); return s; };

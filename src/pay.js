@@ -29,3 +29,11 @@ export function payPatch(b, k, now) {
   if (!x || !x.paid) return { unpaid: true, paidAt: null, payHow: x ? x.k : null };
   return { unpaid: false, paidAt: (!b.unpaid && b.paidAt) || now, payHow: x.k };
 }
+
+/* What one customer still owes, as a message to paste in their LINE chat. Oldest bill first; bills without a price are named but not counted. */
+export function oweText(name, bills, { shop, money, day, total, noPrice }) {
+  const l = bills.filter(b => !b.void && b.unpaid).sort((a, b) => a.date - b.date), wait = l.filter(b => noPrice(b));
+  const sum = l.reduce((a, b) => a + total(b), 0);
+  return [`${shop ? shop + '\n' : ''}สรุปยอดค้างจ่าย: ${name}`, ...l.map(b => `${day(new Date(b.date))} บิล #${b.doc}  ${total(b) ? money(total(b)) : 'รอใส่ราคา'}${total(b) && noPrice(b) ? ' (ยังใส่ราคาไม่ครบ)' : ''}`),
+    `รวม ${l.length} บิล ${money(sum)} บาท${wait.length ? ` (ยังไม่รวมของที่รอราคา ${wait.length} บิล)` : ''}`].join('\n');
+}

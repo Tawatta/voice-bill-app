@@ -7,6 +7,7 @@
 const UNITS = ['ลัง', 'แพ็ค', 'โหล', 'กระสอบ', 'ถุง', 'ขวด', 'กล่อง', 'ชิ้น', 'กก.', 'แกลลอน', 'ถัง', 'มัด', 'ห่อ', 'ซอง', 'กระป๋อง', 'ปี๊บ', 'แผง', 'ม้วน'];
 
 import MENU_PNG from './menu.js';
+import { CK_HON, custKey, findCust, hkey } from './names.js';
 import { readTotals, syncLine } from './price.js';
 import { norm, grams, slipLines, warehouseOnly, sizeWord, sizeWords, trust } from './slip.js';
 let botUrlSaved = false, menuChecked = false;
@@ -1001,31 +1002,11 @@ async function habits(db, text, customers, draft, byId, cat) {
 }
 /* One customer, many names: "เจ๊ฝน" = "เจ้ฝนลูกชิ้น", "331" = "ร้าน331". Tone marks and spaces don't count, เจ๊/เจ้/เจ are the same.
    Returns {name, list}: name set when exactly one known customer fits (or a taught nickname), list = the candidates. */
-// keys have no tone marks (custKey), so the honorifics are written without them: ป้า=ปา พี่=พี น้อง=นอง ร้าน=ราน
-const CK_HON = /^(เจ|เฮีย|ปา|พี|นา|ลุง|อา|ยาย|ตา|ราน|คุณ|นอง|ครู)/;
 const EDIT_WORDS = /(^|\n)\s*(แก้|เพิ่ม|ลบ|เอาออก|ไม่เอา|เปลี่ยน)|ไม่ใช่|ผิด/; // a fix, not a new order ("โกดังเพิ่ม" in an order does not count)
 /* "น้องครีมมาเอาที่โกดัง" -> "น้องครีม": how the goods go out is not part of the name. */
 function cleanCust(s) { return String(s || '').replace(/\s*(?:มา)?(?:เอา|รับ)(?:ของ)?\s*(?:ที่|เอง)?\s*(?:โกดัง|หน้าร้าน|ร้าน|เอง)?\s*$/, '').replace(/\s*(?:ค่ะ|คะ|ครับ|นะ|จ้า)\s*$/, '').trim() || String(s || '').trim(); }
-function custKey(s) { return String(s || '').toLowerCase().replace(/[\s.\-_,()'"]/g, '').replace(/[่-๋็์]/g, ''); }
-function findCust(q, official, alias) {
-  const k = custKey(q); if (k.length < 2) return { name: '', list: [] };
-  if (alias && alias[k]) return { name: alias[k], list: [alias[k]], taught: true };
-  const offs = (official || []).filter(Boolean).map(o => [o, custKey(o)]);
-  const ex = offs.find(x => x[1] === k); if (ex) return { name: ex[0], list: [ex[0]] };
-  const hq = (k.match(CK_HON) || [''])[0], kb = k.slice(hq.length);
-  const dig = (k.match(/\d{2,}/) || [''])[0], onlyDig = dig && !kb.replace(/\d/g, '');
-  const list = offs.filter(([, ko]) => {
-    const ho = (ko.match(CK_HON) || [''])[0], kob = ko.slice(ho.length);
-    if (ko.startsWith(k) && k.length >= 3) return true;
-    if (kb.length >= 2 && kob.startsWith(kb) && (!hq || hq === ho)) return true;
-    if (onlyDig && ko.includes(dig)) return true;
-    return kob.length >= 4 && k.startsWith(ko);
-  }).map(x => x[0]).filter((n, i, a) => a.indexOf(n) === i);
-  return { name: list.length === 1 ? list[0] : '', list: list.slice(0, 8) };
-}
 /* Same customer key as the app (prices/{key}): FNV hash of the app's normalised name. */
-function appNorm(s) { return String(s || '').toLowerCase().replace(/[๐-๙]/g, d => '๐๑๒๓๔๕๖๗๘๙'.indexOf(d)).replace(/กรัม|กรัมม์/g, 'g').replace(/มิลลิลิตร|มล\.?|ml/g, 'ml').replace(/ลิตร/g, 'l').replace(/กิโลกรัม|กิโล|กก\.?/g, 'kg').replace(/[\s\-_.,()\[\]\/'"]+/g, ''); }
-function ckey(c) { let h = 2166136261; for (const ch of appNorm(c)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619) >>> 0; } return 'c' + h.toString(36); }
+const ckey = c => 'c' + hkey(c);
 const ikey = pid => 'p' + String(pid).replace(/[^A-Za-z0-9_-]/g, '');
 const ukey = (pid, u) => String(pid).replace(/^p/, '') + '|' + (u || '');
 /* No price written: use this customer's last price for the same product and unit, or the shop's latest price when that is old or missing. */
