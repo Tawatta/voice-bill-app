@@ -209,7 +209,7 @@ $('#items').addEventListener('click',async e=>{
 
 function money(n){return Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}
 function thDate(d){const p=n=>String(n).padStart(2,'0');return `${d.getDate()}/${d.getMonth()+1}/${d.getFullYear()+543} (${p(d.getHours())}:${p(d.getMinutes())})`}
-const ORIGIN_KEYS=['readN','skipped','from','got','urgent','imgId','imgKey','orig','origKind','src','parts','group','tk'];
+const ORIGIN_KEYS=['readN','weak','skipped','from','got','urgent','imgId','imgKey','orig','origKind','src','parts','group','tk'];
 function originOf(d){const o={};if(!d)return o;for(const k of ORIGIN_KEYS)if(d[k]!==undefined&&d[k]!==null&&d[k]!=='')o[k]=d[k];if(d.by)o.sender=d.by;if(!o.got&&(d.first||d.at))o.got=d.first||d.at;return o}
 function current(){return {...(editingBill||(fromInboxDraft&&fromInboxDraft.id===fromInbox?originOf(fromInboxDraft):{})),id:editingBill?.id||fromInbox||uid(),doc:$('#docno').value.trim(),customer:$('#cust').value.trim(),date:editingBill?.date||Date.now(),unpaid:!$('#paid').checked,paidAt:$('#paid').checked?(editingBill&&editingBill.paidAt||Date.now()):null,items:items.map(({name,qty,unit,price,pid,each})=>({name,qty,unit,price,pid,each:+each>0?+each:''})),total:items.reduce((a,i)=>a+(+i.price||0),0),created:editingBill?.created||Date.now()}}
 function uLabel(i){const q=+i.qty||0;const e=+i.each>0?+i.each:(q>0&&i.price!==''&&+i.price>0?Math.round(+i.price/q*100)/100:0);return e?`(${money(e)}/${i.unit||''})`:(i.unit?`(${i.unit})`:'')}
@@ -362,6 +362,7 @@ function setSource(o){const box=$('#srcBox');srcCur=o;if(!o||(!o.img&&!o.text)){
   srcRot=0;$('#srcHead').textContent=o.img?'📷 รูปตั๋ว':o.kind==='audio'?'🎤 เสียงที่ได้ยิน':'📄 ข้อความต้นฉบับ';
   $('#srcBody').innerHTML=o.img?`<div class="srcimg"><img src="${esc(o.img)}" alt="รูปใบสั่ง" title="แตะเพื่อดูเต็มจอ"></div>${o.text?`<div class="srctx">${esc(o.text)}</div>`:''}`:`<div class="srctx only">${esc(o.text)}</div>`;
   if(o.skipped)$('#srcBody').insertAdjacentHTML('beforeend',`<div class="srcskip">⚠️ ไม่ได้ลง ${o.skipped.length} บรรทัด (บอทคิดว่าเป็นของหน้าร้าน เพราะไม่มีเครื่องหมาย ก): ${esc(o.skipped.join(', '))} · ถ้าต้องลง พิมพ์หรือพูดเพิ่มได้เลย</div>`);
+  if(o.weak)$('#srcBody').insertAdjacentHTML('beforeend','<div class="srcskip">⚠️ รูปนี้อ่านด้วย AI ตัวสำรอง (ตัวหลักไม่ว่างหรือโควตาฟรีหมด) มักอ่านลายมือผิด ตรวจเทียบกับรูปทุกบรรทัด</div>');
   $('#srcTools').hidden=!o.img;srcSize();box.open=true;box.hidden=false;document.body.classList.add('hasSrc');pinTop();placeSrc()}
 $('#srcBox').addEventListener('toggle',()=>{$('#srcTog').textContent=$('#srcBox').open?'ซ่อน ▴':'ดู ▾'});
 $('#srcX').onclick=e=>{e.preventDefault();setSource(null)};
@@ -405,7 +406,7 @@ function openViewer(src,rot=0){if(!src)return;let v=$('#viewer');
   const S=v._s;S.z=1;S.x=0;S.y=0;S.r=rot||0;v.querySelector('img').src=src;v._draw();v.hidden=false;document.body.classList.add('noscroll')}
 function closeViewer(){const v=$('#viewer');if(v)v.hidden=true;document.body.classList.remove('noscroll')}
 function inboxSource(b){const o=b.imgId&&b.imgKey&&lineCfg.botUrl?{img:lineCfg.botUrl+'/img/'+b.imgId+'?k='+b.imgKey,text:b.orig||''}:(b.orig||b.src)?{text:b.orig||String(b.src).replace(/^[📷🎤] ?/u,''),kind:b.origKind}:null;
-  if(o&&Array.isArray(b.skipped)&&b.skipped.length)o.skipped=b.skipped;if(o){o.n=+b.readN||0;o.parts=+b.parts||1}return o}
+  if(o&&Array.isArray(b.skipped)&&b.skipped.length)o.skipped=b.skipped;if(o){o.weak=!!b.weak;o.n=+b.readN||0;o.parts=+b.parts||1}return o}
 /* How many items the original order has, to compare with the bill (0 = can't tell). Photos: counted by the bot when it read the slip.
    Text: lines with an amount; lines added later as a Reply (↩) count only when the bill was joined from several messages. */
 function orderLines(text,parts){let n=0;const known=knownCustTest();
@@ -426,7 +427,7 @@ $('#photoIn').onchange=async e=>{const f=e.target.files&&e.target.files[0];e.tar
     const j=await res.json().catch(()=>({}));if(!res.ok)throw new Error(j.error||('bot '+res.status));
     const cust=String(j.customer||'').trim();ctxCust=cust||startCust;let got;try{got=aiItems({items:(j.items||[]).map(i=>({id:i.pid||'',said:i.pid?i.raw||i.name:i.name,qty:i.qty,unit:i.unit,price:i.price,each:i.each,sum:i.sum}))})}finally{ctxCust=''}
     free();if(!got.length){toast('อ่านรายการในรูปไม่ออก ลองถ่ายใหม่ให้ชัดและตรง',5000);return}
-    if(+j.readN>0)src.n=+j.readN;if(Array.isArray(j.skipped)&&j.skipped.length)src.skipped=j.skipped;
+    if(+j.readN>0)src.n=+j.readN;if(j.weak)src.weak=true;if(Array.isArray(j.skipped)&&j.skipped.length)src.skipped=j.skipped;
     if(addLines(got,cust,{scr,startCust,fresh,said:'อ่านรูปได้'})){setSource(src);renderPaper()}}
   catch(err){console.error(err);toast('อ่านรูปไม่สำเร็จ ('+String(err&&err.message||err).slice(0,80)+')',6000)}
   finally{free();lb.style.opacity='';lb.style.pointerEvents='';lb.firstChild.textContent=old}};

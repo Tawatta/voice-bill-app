@@ -1,7 +1,7 @@
 /* Full backup (one .zip with every collection + a README that explains it) and restore from that file.
    ตั้งค่า > สำรองข้อมูลทั้งหมด / กู้คืนจากไฟล์สำรอง
    If you add a new Firestore collection to the app or the LINE bot, add it to CORE or MEDIA below and describe it in DESC. */
-import { store, cloud } from './store.js';
+import { store, cloud, quotaDay } from './store.js';
 import { firebaseConfig } from './config.js';
 
 // restore order matters a little: settings and products first, bills after, big photos last
@@ -118,7 +118,7 @@ ${per}
 
 ## Not in this file (must be set up again when moving to a new place)
 - Passwords of app users (Firebase Authentication). The \`members\` list has names and old uids only; in a new Firebase project create the users again (app > ตั้งค่า > ผู้ใช้) — new accounts get new uids.
-- Cloudflare Worker secrets: LINE_CHANNEL_SECRET, LINE_TOKEN (LINE Developers console, channel of the bot), GEMINI_KEY (Google AI Studio), BOT_PASSWORD (password of app user "linebot"), optional GEMINI_PAID_KEY. Worker vars: PROJECT_ID, FIREBASE_API_KEY, AI_MODEL, IMAGE_MODEL.
+- Cloudflare Worker secrets: LINE_CHANNEL_SECRET, LINE_TOKEN (LINE Developers console, channel of the bot), GEMINI_KEY (Google AI Studio), BOT_PASSWORD (password of app user "linebot"), optional GEMINI_PAID_KEY, TYPHOON_KEY. Worker vars: PROJECT_ID, FIREBASE_API_KEY, AI_MODEL, IMAGE_MODEL.
 - Firebase web config (public, in the repo at src/config.js), App Check / reCAPTCHA key, GitHub Pages and Cloudflare settings, LINE OA settings (webhook URL = <worker>/webhook).
 - Firestore security rules: firestore.rules in the repo.
 
