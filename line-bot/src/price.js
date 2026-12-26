@@ -62,3 +62,29 @@ export function readTotals(items, text = '') {
   }
   return items;
 }
+
+/* ---- price memory, shared by the bot and the app ----
+   A price is dated by the day someone SAID it. A price filled in by itself and left alone keeps that old date, so an old price can't renew
+   itself just by being printed again.
+   Customer entry {u, unit, name, at: said on, used: last billed at it, g: the higher shop price already seen and passed over}; shop entry {u, at}. */
+const KEEP = 45 * 864e5;
+/* The price to fill in: this customer's own while they keep buying at it (or nobody said a newer one), else the shop's latest.
+   newer = the shop has since sold it for more; seen = that was already asked about once for this customer. */
+export function pickPrice(c, s, now) {
+  const cc = c && +c.u > 0 ? c : null, ss = s && +s.u > 0 ? s : null, at = cc ? +cc.at || 0 : 0, sat = ss ? +ss.at || 0 : 0;
+  if (cc && (!ss || now - Math.max(at, +cc.used || 0) < KEEP || at >= sat)) {
+    const newer = ss && sat > at && ss.u > cc.u * 1.005 ? r2(+ss.u) : 0;
+    return { u: r2(+cc.u), at, from: 'c', newer, seen: !!newer && +cc.g >= newer };
+  }
+  return ss ? { u: r2(+ss.u), at: sat, from: 'g', newer: 0, seen: false } : null;
+}
+/* What to remember for a customer after a bill. au = the date the price was said when it was not said on this bill. null = something newer is known. */
+export function priceEntry(old, v, { au, now, used, shop }) {
+  const at = au || now;
+  if (old && (+old.at || 0) > at) return null;
+  const e = { u: v.u, unit: v.unit, name: v.name, at }, same = old && Math.abs(old.u - v.u) < 0.011;
+  if (au) e.used = Math.max(+used || 0, (old && +old.used) || 0);
+  const g = Math.max((same && +old.g) || 0, shop && (+shop.at || 0) > at && +shop.u > v.u ? +shop.u : 0);
+  if (g) e.g = g;
+  return e;
+}

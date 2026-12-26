@@ -8,7 +8,7 @@ const UNITS = ['ลัง', 'แพ็ค', 'โหล', 'กระสอบ', '
 
 import MENU_PNG from './menu.js';
 import { CK_HON, custKey, findCust, hkey } from './names.js';
-import { readTotals, syncLine } from './price.js';
+import { pickPrice, priceEntry, readTotals, syncLine } from './price.js';
 import { joinPages, keepPages, planPages, sumPage } from './slip-pages.js';
 import { norm, grams, slipLines, warehouseOnly, sizeWord, sizeWords, trust } from './slip.js';
 let botUrlSaved = false, menuChecked = false;
@@ -210,17 +210,20 @@ function addOrig(orig, who, t) {
   const add = '↩ ' + (who || '') + ': ' + String(t || '').trim();
   return (orig ? String(orig) + '\n\n' + add : add).slice(-3000);
 }
-function priceOnly(text, draft) {
+/* loose = sent on its own, not as a Reply: only lines still waiting for a price (or filled in by the bot itself) may take it, never a written one. */
+function priceOnly(text, draft, loose) {
   const t = String(text || '').replace(/,/g, '').replace(/บาท|บ\./g, ' ').replace(/[@=]/g, ' ').trim();
   if (!t || !/^[\d.\s]+$/.test(t) || !draft || !(draft.items || []).length) return null;
   const nums = t.split(/\s+/).map(Number).filter(n => n > 0);
   if (!nums.length) return null;
   const its = draft.items;
   const open = its.map((i, k) => (+i.price > 0 ? -1 : k)).filter(k => k >= 0);
-  const idx = nums.length === open.length ? open : nums.length === its.length ? its.map((_, k) => k) : null;
+  const idx = nums.length === open.length ? open : nums.length === its.length && (!loose || its.every(i => i.auto || !(+i.price > 0))) ? its.map((_, k) => k) : null;
   if (!idx) return null;
   const items = its.map(i => ({ ...i }));
-  idx.forEach((k, j) => { const i = items[k]; delete i.sum; i.each = nums[j]; i.price = Math.round(nums[j] * (+i.qty || 1) * 100) / 100; });
+  // the ticket also has a line the bot priced from memory: the number may have been meant for that one
+  const doubt = idx === open && its.some(i => i.auto && +i.price > 0) ? 'ในตั๋วมีรายการอื่นที่บอทใส่ราคาเดิมให้ อาจหมายถึงรายการนั้น' : '';
+  idx.forEach((k, j) => { const i = items[k]; for (const f of ['sum', 'auto', 'aat', 'more', 'pq', 'warn']) delete i[f]; if (doubt) i.pq = doubt; i.each = nums[j]; i.price = Math.round(nums[j] * (+i.qty || 1) * 100) / 100; });
   return items;
 }
 async function memberName(env, gid, uid, room) {
@@ -307,7 +310,8 @@ async function handleGroup(ev, env, gid) {
   }
   if (ev.type !== 'message') return;
   const msg = ev.message;
-  const line = (await db.get('config/line')) || {};
+  const orderish = () => msg.type === 'image' || msg.type === 'audio' || (msg.type === 'text' && !!(looksOrder(msg.text) || susOf(msg.text, null)));
+  const line = await again(() => db.get('config/line')).catch(async e => { if (orderish()) await notIn(env, ev); throw e; }) || {};
   if (msg.type === 'text') {
     const m = msg.text.trim().match(/^(?:เชื่อม|link)\s*(\d{4,8})$/i);
     if (m) {
@@ -328,10 +332,19 @@ async function handleGroup(ev, env, gid) {
   let err = null;
   try { await groupMessage(ev, env, db, gid, uid, who, L); } catch (e) { err = e; L.st = 'skip'; L.sus = 1; L.why = 'บอทอ่านไม่สำเร็จ'; }
   const done = { ...note, who, ...logResult(L, note), key: msg.type === 'image' || msg.type === 'audio' ? await editKey(env, 'img:m' + msg.id) : '' };
-  await db.patch(path, done, LOG_KEYS).catch(e => console.log('lineDay', e));
+  const noted = await again(() => db.patch(path, done, LOG_KEYS)).then(() => true, e => { console.log('lineDay', e); return false; });
+  // nothing of it reached the app, not even a line in ไลน์วันนี้: the only time the bot speaks up by itself
+  if (done.st === 'skip' && (err || !noted) && (err ? orderish() || done.sus : done.sus)) await notIn(env, ev);
   if (msg.type === 'image') await joinPhotos(db, gid, note.u, L).catch(e => console.log('join photos', e && e.stack || e));
   await pruneLog(db).catch(e => console.log('lineDay prune', e));
   if (err) throw err;
+}
+const again = f => f().catch(async () => { await new Promise(r => setTimeout(r, 700)); return f(); });
+/* Tells the group, on the message itself, that it did not get into the app (a reply is free, it doesn't use the LINE message quota). */
+async function notIn(env, ev) {
+  if (!ev.replyToken) return;
+  const text = '⚠️ ข้อความนี้ยังไม่เข้าแอป ระบบเก็บข้อมูลไม่ตอบ\nรอสักครู่แล้วส่งใหม่อีกครั้ง หรือให้คนลงบิลพิมพ์ลงแอปเอง';
+  await reply(env, ev.replyToken, [{ type: 'text', text, ...(ev.message.quoteToken ? { quoteToken: ev.message.quoteToken } : {}) }]).catch(e => console.log('notIn', e));
 }
 /* What the bot does with one message of the paired group. L (the note for ไลน์วันนี้) gets st/draft/ref/why whenever the message ends up somewhere. */
 async function groupMessage(ev, env, db, gid, uid, who, L) {
@@ -389,8 +402,12 @@ async function groupMessage(ev, env, db, gid, uid, who, L) {
     if (/^[\d.,@=\sบาท.]+$/.test(t) && /\d/.test(t)) {
       const last = await db.get('lineLast/' + key).catch(() => null);
       if (last && last.id && Date.now() - (+last.at || 0) < 30 * 60 * 1000) {
+        const near = (await db.query('inbox', 'at', 'GREATER_THAN_OR_EQUAL', Date.now() - 30 * 60e3).catch(() => [])).filter(x => x.id !== last.id && x.group === gid && x.status === 'draft' && priceOnly(t, x, true));
         const d = await db.get('inbox/' + last.id).catch(() => null);
-        if (d && d.status === 'draft' && priceOnly(t, d)) return order(env, db, ev, who, { ...base, draftId: last.id });
+        if (d && d.status === 'draft' && priceOnly(t, d, true)) {
+          const doubt = near.length ? 'มีตั๋วอื่นที่รอราคาอยู่ด้วย: ' + near.slice(0, 3).map(x => x.customer || 'ไม่มีชื่อ').join(', ') : !d.customer && /^\d+$/.test(t) ? 'ตั๋วยังไม่มีชื่อลูกค้า เลขนี้อาจเป็นชื่อ' : '';
+          return order(env, db, ev, who, { ...base, draftId: last.id, loose: true, doubt });
+        }
       }
       if (/^5{3,}$/.test(t)) return; // laughing
       L.sus = 1; L.why = 'คล้ายราคา แต่ไม่รู้ว่าของตั๋วไหน (จำนวนราคาไม่ตรงกับรายการ หรือตั๋วลงบิลไปแล้ว)';
@@ -447,6 +464,8 @@ async function groupHold(env, db, input, who, why) {
   if (input.log) { input.log.st = 'bill'; input.log.draft = id; }
   return null;
 }
+/* "501", "No. 501", "501-A" (a number given out without internet keeps its letters) */
+function docOf(s) { const m = String(s).toUpperCase().match(/(\d[\d\s]*)(?:-\s*([A-Z]{1,3})(?![A-Z]))?/); return m ? m[1].replace(/\s/g, '') + (m[2] ? '-' + m[2] : '') : ''; }
 /* First line of a group photo's transcription: "ชนิด: ตั๋ว|บิลพิมพ์|ใบส่งของ|อื่นๆ". */
 function imageKind(text) {
   const ls = String(text || '').split('\n');
@@ -455,7 +474,7 @@ function imageKind(text) {
   const k = m[1].trim(), rest = ls.slice(1).join('\n').trim();
   if (/บิลพิมพ์/.test(k)) {
     const get = n => ((rest.match(new RegExp(n + '\\s*[:：]\\s*([^\\n]*)')) || [])[1] || '').trim();
-    return { kind: 'printed', doc: get('เลขที่บิล').replace(/[^\d]/g, ''), customer: get('ลูกค้า'), by: get('คนส่ง'), total: +get('ยอด').replace(/[^\d.]/g, '') || 0 };
+    return { kind: 'printed', doc: docOf(get('เลขที่บิล')), customer: get('ลูกค้า'), by: get('คนส่ง'), total: +get('ยอด').replace(/[^\d.]/g, '') || 0 };
   }
   if (/ยอดรวม/.test(k)) {
     const s = sumPage(rest) || sumPage('ยอด ' + rest);
@@ -464,27 +483,36 @@ function imageKind(text) {
   if (/ตั๋ว/.test(k)) return { kind: rest ? 'order' : 'other', text: rest };
   return { kind: 'other', slip: /ใบส่งของ/.test(k) };
 }
-/* A photo of a printed bill after delivery: find the bill by its number (or customer + total) and mark it delivered. */
+/* A photo of a printed bill after delivery: find the bill and mark it delivered. The number alone is not enough (one digit misread is another
+   customer's bill): the customer or the total must agree too. Anything else goes to a person, in the app's ออเดอร์ page. */
 async function markDelivered(env, db, k, input, who) {
   const since = Date.now() - 7 * 864e5;
-  let cand = [];
-  if (k.doc) for (const d of [...new Set([String(+k.doc), k.doc])]) { if (!cand.length) cand = (await db.query('bills', 'doc', 'EQUAL', d).catch(() => [])).filter(b => (b.created || 0) >= since && !b.void); }
-  if (!cand.length && k.customer) {
-    const cat = await db.get('config/catalog').catch(() => null);
-    const name = (cat && findCust(k.customer, cat.official, cat.alias).name) || k.customer;
-    cand = (await db.query('bills', 'customer', 'EQUAL', name).catch(() => [])).filter(b => (b.created || 0) >= since && !b.deliveredAt && (!k.total || Math.abs((+b.total || 0) - k.total) < 1));
+  const cat = await db.get('config/catalog').catch(() => null);
+  const newest = l => l.sort((x, y) => (y.created || 0) - (x.created || 0))[0];
+  const sum = b => k.total > 0 && Math.abs((+b.total || 0) - k.total) < 1, cust = b => !!k.customer && !!b.customer && sameCust(k.customer, b.customer, cat);
+  let byDoc = [], b = null, why = '';
+  if (k.doc) for (const d of [...new Set([/^\d+$/.test(k.doc) ? String(+k.doc) : k.doc, k.doc])]) { if (!byDoc.length) byDoc = (await db.query('bills', 'doc', 'EQUAL', d).catch(() => [])).filter(x => (x.created || 0) >= since && !x.void); }
+  b = newest(byDoc.filter(sum));
+  if (!b) {
+    const name = k.customer && ((cat && findCust(k.customer, cat.official, cat.alias).name) || k.customer);
+    const mine = name ? (await db.query('bills', 'customer', 'EQUAL', name).catch(() => [])).filter(x => (x.created || 0) >= since && !x.void) : [];
+    const exact = mine.filter(x => sum(x) && !x.deliveredAt), named = byDoc.filter(cust);
+    // number + customer agree but not the total: fine (the bill was changed, or printed without prices) unless another bill of theirs has that very total
+    if (named.length && !exact.length) b = newest(named);
+    else if (!named.length && exact.length === 1) b = exact[0];
+    else if (named.length || exact.length > 1) why = 'ลูกค้ารายนี้มีหลายบิลที่ใกล้เคียงกัน';
+    else if (byDoc.length) why = `เลขบิล ${k.doc} ในแอปเป็นของ ${byDoc[0].customer || 'ลูกค้าไม่มีชื่อ'} ชื่อกับยอดไม่ตรงกับในรูป`;
   }
-  const b = cand.sort((x, y) => (y.created || 0) - (x.created || 0))[0];
   const id = 'D' + Date.now().toString(36);
   const small = input.media && input.media.body.byteLength < 700000;
   if (input.media) { await db.set('srcImg/' + id, { msgId: String(input.msgId || ''), type: input.media.type, b64: small ? b64(input.media.body) : '', bytes: small ? b64len(input.media.body) : 0, at: Date.now() }).catch(() => {}); pruneImgs(db).catch(() => {}); }
   const imgKey = await editKey(env, 'img:' + id);
   const L = input.log || {};
-  L.st = 'dlv'; L.ref = b ? b.id : ''; if (!b) L.why = 'ยังหาบิลในแอปที่ตรงกันไม่เจอ';
+  L.st = 'dlv'; L.ref = b ? b.id : ''; if (!b) L.why = why || 'ยังหาบิลในแอปที่ตรงกันไม่เจอ';
   if (!b) {
     // no bill in the app matches (e.g. printed from the old program, or the number was misread): keep it so the app can show it
     console.log('delivered: no bill', JSON.stringify(k));
-    await db.set('dlvMiss/' + id, { at: Date.now(), doc: String(k.doc || ''), customer: String(k.customer || '').slice(0, 80), by: String(k.by || '').slice(0, 40), total: +k.total || 0, imgId: id, imgKey, postedBy: who }).catch(e => console.log('dlvMiss', e));
+    await db.set('dlvMiss/' + id, { at: Date.now(), doc: String(k.doc || ''), customer: String(k.customer || '').slice(0, 80), by: String(k.by || '').slice(0, 40), total: +k.total || 0, imgId: id, imgKey, postedBy: who, why }).catch(e => console.log('dlvMiss', e));
     return null;
   }
   await db.patch('bills/' + b.id, { deliveredAt: Date.now(), deliveredBy: String(k.by || '').slice(0, 40), deliveredImg: id, deliveredImgKey: imgKey, deliveredPostedBy: who }, ['deliveredAt', 'deliveredBy', 'deliveredImg', 'deliveredImgKey', 'deliveredPostedBy']);
@@ -645,7 +673,8 @@ async function order(env, db, ev, who, input) {
   const hab = await habits(db, text, customers, draft, byId, cat).catch(e => { console.log('habits', e); return null; });
   if (hab) { const have = new Set(list.map(p => p.id)); hab.list.forEach(h => { if (!have.has(h.p.id)) list.push(h.p); }); }
   // prices only ("550 1060 1000") answering a ticket: put them on its lines in order, no AI
-  const pf = quotedDraft && input.kind === undefined ? priceOnly(text, draft) : null;
+  const pf = quotedDraft && input.kind === undefined ? priceOnly(text, draft, input.loose) : null;
+  if (pf && input.doubt) pf.forEach((i, k) => { const o = draft.items[k]; if (o.auto || +o.each !== +i.each || !(+o.price > 0)) i.pq = input.doubt; });
   const r = pf ? { mode: 'edit', customer: draft.customer || '', items: [] } : await gemini(env, { text, kind: input.kind, file: input.file, inline: input.inline, ocr: input.ocr, habits: hab, replied: quotedDraft, group: !!G && !input.force }, list, customers, draft);
   // a Reply to a ticket (or the same items re-sent with prices) is always a change of that ticket
   const isEdit = !!draft && (r.mode === 'edit' || (quotedDraft && !!G));
@@ -803,6 +832,8 @@ function fixItems(items, text, draft, isEdit) {
     if (f) { if (n.qty === f.a || n.qty === f.b || n.qty > 200) n.qty = o ? o.qty : 1; n.each = f.total; n.price = Math.round(f.total * (+n.qty || 1) * 100) / 100; } // A*B = ONE unit's price
     if (n.qty >= 100 && !n.price && !n.each && !o) { n.each = n.qty; n.qty = 1; n.price = n.each; } // a price read as the quantity
     if (n.qty > 200) n.qty = o ? o.qty : 1; // a quantity that big is a price read as a quantity
+    // only the amount was changed: a price filled in from memory is still from memory
+    if (o && o.auto && +n.each === +o.each && n.unit === o.unit && !(String(text).replace(/,/g, '').match(/\d+(?:\.\d+)?/g) || []).some(x => +x === +o.each)) { n.auto = o.auto; if (o.aat) n.aat = o.aat; }
     return n;
   });
   if (isEdit && !/ลบ|เอาออก|ไม่เอา|ยกเลิก/.test(text)) {
@@ -1062,10 +1093,10 @@ async function fillPrices(db, items, hab, draft) {
     const its = (pd && pd.items) || {};
     const a = its[ikey(i.pid) + '~' + (i.unit || '')] || (its[ikey(i.pid)] && its[ikey(i.pid)].unit === i.unit ? its[ikey(i.pid)] : null);
     const g = lp[ukey(i.pid, i.unit)];
-    const c = a && +a.u > 0 ? { u: +a.u, at: +a.at || 0 } : null, s = g && +g.u > 0 ? { u: +g.u, at: +g.at || 0 } : null;
-    const pick = c && (!s || Date.now() - c.at < 45 * 864e5 || c.at >= s.at) ? c : s;
+    const pick = pickPrice(a, g, Date.now());
     if (!pick) continue;
-    i.each = Math.round(pick.u * 100) / 100; i.price = Math.round(i.each * (+i.qty || 1) * 100) / 100; i.auto = pick === c ? 'c' : 'g';
+    i.each = pick.u; i.price = Math.round(i.each * (+i.qty || 1) * 100) / 100; i.auto = pick.from; i.aat = pick.at; // aat: the day this price was said
+    if (pick.newer) i.more = pick.newer; else delete i.more;
   }
   // A written price far from what this product usually costs ("280" when it is 2,280) gets a warning, not a silent change.
   for (const i of typed) {
@@ -1083,18 +1114,19 @@ async function fillPrices(db, items, hab, draft) {
     if (known && e > 0 && (e < known * 0.6 || e > known * 1.7)) i.warn = Math.round(known * 100) / 100;
   }
 }
-/* A confirmed LINE bill teaches the same price memory the app uses. */
+/* A confirmed LINE bill teaches the same price memory the app uses. Prices filled in from memory (au) don't count as said today.
+   A failed read must stop here: writing without the old list would wipe the other prices. */
 async function rememberPrices(db, b) {
   const its0 = (b.items || []).filter(i => i.pid && +i.price > 0 && +i.qty > 0);
   if (!its0.length) return;
   const lp = {};
-  for (const i of its0) lp[ukey(i.pid, i.unit)] = { u: Math.round(i.price / i.qty * 100) / 100, at: b.date };
-  const old = (await db.get('config/lastPrices').catch(() => null)) || {};
-  await db.set('config/lastPrices', { ...old, ...lp });
+  for (const i of its0) if (!i.au) lp[ukey(i.pid, i.unit)] = { u: Math.round(i.price / i.qty * 100) / 100, at: b.date };
+  const old = (await db.get('config/lastPrices')) || {};
+  if (Object.keys(lp).length) await db.set('config/lastPrices', { ...old, ...lp });
   if (!b.customer) return;
-  const k = ckey(b.customer); const pd = (await db.get('prices/' + k).catch(() => null)) || {};
+  const k = ckey(b.customer); const pd = (await db.get('prices/' + k)) || {};
   const items = { ...(pd.items || {}) };
-  for (const i of its0) { const v = { u: i.price / i.qty, unit: i.unit, name: i.name, at: b.date }; items[ikey(i.pid)] = v; items[ikey(i.pid) + '~' + (i.unit || '')] = v; }
+  for (const i of its0) { const v = { u: i.price / i.qty, unit: i.unit, name: i.name }; for (const key of [ikey(i.pid), ikey(i.pid) + '~' + (i.unit || '')]) { const e = priceEntry(items[key], v, { au: i.au, now: b.date, used: b.date }); if (e) items[key] = e; } }
   await db.set('prices/' + k, { ...pd, customer: pd.customer || b.customer, items, at: Date.now(), _at: Date.now(), lastAt: Math.max(+pd.lastAt || 0, b.date) });
 }
 /* The customer written on the first or last line of an order that also has item lines (lines with numbers), or ''. */
@@ -1217,7 +1249,7 @@ async function confirmDraft(env, db, id, b, who) {
   const settings = (await db.get('config/settings')) || {};
   const n = await nextDocNo(env, db, +settings.nextDoc || 1);
   const now = Date.now();
-  const items = (b.items || []).map(i => syncLine({ ...i })).map(i => ({ name: i.name, qty: i.qty, unit: i.unit, each: i.each || '', price: i.price === undefined ? '' : i.price, pid: i.pid || null, ...(i.raw && i.raw !== i.name ? { raw: String(i.raw).slice(0, 80) } : {}) }));
+  const items = (b.items || []).map(i => syncLine({ ...i })).map(i => ({ name: i.name, qty: i.qty, unit: i.unit, each: i.each || '', price: i.price === undefined ? '' : i.price, pid: i.pid || null, ...(i.auto ? { au: +i.auto.at || +i.aat || 1 } : {}), ...(i.raw && i.raw !== i.name ? { raw: String(i.raw).slice(0, 80) } : {}) }));
   const bill = { doc: String(n), customer: b.customer || '', date: now, created: now, items, total: items.reduce((a, i) => a + (+i.price || 0), 0), by: who, from: 'line', key: rnd(16), unpaid: !b.paid, ...(b.paid ? { paidAt: now } : {}), got: b.first || b.at || now, urgent: !!b.urgent };
   // keep the original order (photo / typed text / replies) with the bill, so it can still be checked after the draft is gone
   for (const k of ['imgId', 'imgKey', 'orig', 'origKind', 'src', 'parts', 'group', 'readN', 'weak', 'skipped', 'tk', 'tks', 'pgs', 'sumT', 'sumN']) if (b[k] !== undefined && b[k] !== null && b[k] !== '') bill[k] = b[k];
@@ -1327,12 +1359,14 @@ async function editSave(req, env, id, key) {
   const body = await req.json().catch(() => ({}));
   const products = parseCatalog(cat && cat.list);
   const byId = new Map(products.map(p => [p.id, p]));
+  // a price from memory that nobody touched on this page is still from memory
+  const memo = (p, i, each) => { const o = p && (b.items || []).find(x => x.auto && x.pid === p.id && x.unit === i.unit && +x.each === +each); return o ? { auto: o.auto, ...(o.aat ? { aat: o.aat } : {}) } : {}; };
   const items = (Array.isArray(body.items) ? body.items : []).slice(0, 80).map((i, n) => {
     const p = i.pid && byId.get(String(i.pid));
     const old = b.items[n];
     const qty = Math.max(0, +i.qty || 0), each = +i.each > 0 ? +i.each : '';
     const price = i.price === '' || i.price == null ? (each ? Math.round(each * qty * 100) / 100 : '') : +i.price;
-    return { pid: p ? p.id : null, name: p ? p.name : String(i.name || '').slice(0, 120), raw: String(i.raw || (old && old.raw) || '').slice(0, 120), qty, unit: String(i.unit || (p && p.unit) || 'ลัง').slice(0, 20), each, price, ...(i.pg ? { pg: String(i.pg).slice(0, 40) } : {}) };
+    return { pid: p ? p.id : null, name: p ? p.name : String(i.name || '').slice(0, 120), raw: String(i.raw || (old && old.raw) || '').slice(0, 120), qty, unit: String(i.unit || (p && p.unit) || 'ลัง').slice(0, 20), each, price, ...(i.pg ? { pg: String(i.pg).slice(0, 40) } : {}), ...memo(p, i, each) };
   });
   const bill = { ...b, customer: String(body.customer || '').slice(0, 80), items, at: Date.now() };
   await learnAliases(db, cat, products, b.items, items).catch(e => console.log('learn', e));
@@ -1560,7 +1594,7 @@ async function billFlex(id, b, shop, edited, env) {
   const row = (i, n) => ({
     type: 'box', layout: 'horizontal', spacing: 'sm', action: { type: 'postback', label: 'แก้', data: `fx:${id}:${n}`, displayText: `แก้ ${i.raw || i.name}`.slice(0, 300) }, contents: [
       { type: 'text', text: String(i.qty), flex: 1, size: 'sm' },
-      { type: 'text', text: `${i.name} ${uDesc(i)}${i.auto ? (i.auto === 'c' ? ' · ราคาครั้งก่อน' : ' · ราคาล่าสุดร้าน') : ''}${i.warn ? ` ⚠️ ราคาปกติ ${money(i.warn)} ตรวจด้วย` : ''}${i.sum ? ` ⚠️ ในตั๋วเขียนยอด ${money(i.sum)} ตรวจราคา` : ''}`, flex: 7, size: 'sm', wrap: true, color: !i.pid ? '#C0392B' : i.warn || i.sum ? '#B9770E' : '#111111' },
+      { type: 'text', text: `${i.name} ${uDesc(i)}${i.auto ? (i.auto === 'c' ? ' · ราคาครั้งก่อน' : ' · ราคาล่าสุดร้าน') : ''}${i.warn ? ` ⚠️ ราคาปกติ ${money(i.warn)} ตรวจด้วย` : ''}${i.more ? ` ⚠️ ราคาร้านล่าสุด ${money(i.more)}` : ''}${i.pq ? ' ⚠️ ไม่ชัวร์ว่าราคาเป็นของรายการนี้' : ''}${i.sum ? ` ⚠️ ในตั๋วเขียนยอด ${money(i.sum)} ตรวจราคา` : ''}`, flex: 7, size: 'sm', wrap: true, color: !i.pid ? '#C0392B' : i.warn || i.sum ? '#B9770E' : '#111111' },
       { type: 'text', text: i.price === '' ? '-' : Number(i.price).toLocaleString('en-US'), flex: 3, size: 'sm', align: 'end' },
     ],
   });
@@ -2022,7 +2056,7 @@ async function transcribe(env, input) {
 "ชนิด: บิลพิมพ์" = บิลเงินสดที่ร้านโชคชูพิมพ์ออกมาแล้ว (กระดาษใบเสร็จยาว มีหัวร้านโชคชู Doc No ชื่อลูกค้า Grand total) มักมีลายมือปากกาเขียนเพิ่ม
 "ชนิด: ใบส่งของ" = บิลหรือใบส่งของจากบริษัทอื่นที่มาส่งของให้ร้าน
 "ชนิด: อื่นๆ" = รูปทั่วไปที่ไม่มีรายการสินค้า เช่น รูปโกดัง รูปสินค้า รูปคน
-ถ้าเป็น "บิลพิมพ์" ตอบแค่บรรทัดเหล่านี้: "ชนิด: บิลพิมพ์" / "เลขที่บิล: <ตัวเลข Doc No>" / "ลูกค้า: <ชื่อลูกค้าในบิล>" / "คนส่ง: <ชื่อที่เขียนด้วยปากกา มักอยู่ด้านบนคู่กับวันที่ เช่น 'พี่ไผ่ 19/12' ไม่ใช่ชื่อลูกค้า ไม่ใช่ชื่อสินค้า ถ้าไม่มีให้เว้นว่าง>" / "ยอด: <Grand total>"
+ถ้าเป็น "บิลพิมพ์" ตอบแค่บรรทัดเหล่านี้: "ชนิด: บิลพิมพ์" / "เลขที่บิล: <เลข Doc No ตามที่พิมพ์ เช่น 501 หรือ 501-A>" / "ลูกค้า: <ชื่อลูกค้าในบิล>" / "คนส่ง: <ชื่อที่เขียนด้วยปากกา มักอยู่ด้านบนคู่กับวันที่ เช่น 'พี่ไผ่ 19/12' ไม่ใช่ชื่อลูกค้า ไม่ใช่ชื่อสินค้า ถ้าไม่มีให้เว้นว่าง>" / "ยอด: <Grand total>"
 ถ้าเป็น "หน้ายอดรวม" ตอบแค่: "ชนิด: หน้ายอดรวม" / "รวม: <จำนวนใบ> ใบ" (ถ้าไม่ได้เขียนไว้ ไม่ต้องมีบรรทัดนี้) / "ยอด: <ตัวเลขยอดเงิน>"
 ถ้าเป็น "ใบส่งของ" หรือ "อื่นๆ" ตอบแค่บรรทัดชนิด
 ถ้าเป็น "ตั๋ว" ให้ตอบบรรทัดชนิดแล้วคัดลอกตามวิธีด้านล่าง
@@ -2228,8 +2262,9 @@ function fs(env) {
   };
   return {
     async get(path) { const d = await call('GET', path); return d ? fromFields(d.fields || {}) : null; },
-    set(path, obj) { return call('PATCH', path, { fields: toFields(obj) }); },
-    patch(path, obj, keys) { return call('PATCH', path, { fields: toFields(obj) }, '?' + keys.map(k => 'updateMask.fieldPaths=' + encodeURIComponent(k)).join('&')); },
+    // every write to a bill is stamped, so the app can ask for just the bills that changed
+    set(path, obj) { return call('PATCH', path, { fields: toFields(path.startsWith('bills/') ? { ...obj, _at: Date.now() } : obj) }); },
+    patch(path, obj, keys) { if (path.startsWith('bills/')) { obj = { ...obj, _at: Date.now() }; keys = [...keys, '_at']; } return call('PATCH', path, { fields: toFields(obj) }, '?' + keys.map(k => 'updateMask.fieldPaths=' + encodeURIComponent(k)).join('&')); },
     del(path) { return call('DELETE', path); },
     arrayAdd(path, field, v) { return xf(path, field, 'appendMissingElements', v); },
     arrayRemove(path, field, v) { return xf(path, field, 'removeAllFromArray', v); },

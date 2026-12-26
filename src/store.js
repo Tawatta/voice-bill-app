@@ -6,10 +6,11 @@ import {
   collection, doc, setDoc as setDoc0, deleteDoc as deleteDoc0, onSnapshot, query, where, orderBy, limit, getDocs as getDocs0, getDoc as getDoc0,
   runTransaction as runTransaction0, writeBatch as writeBatch0, updateDoc as updateDoc0, deleteField, getDocsFromCache, increment,
   getCountFromServer, getAggregateFromServer, count, sum, startAfter, connectFirestoreEmulator,
-  getDocsFromServer, documentId, Timestamp, GeoPoint, Bytes, DocumentReference,
+  getDocsFromServer, documentId, arrayUnion, Timestamp, GeoPoint, Bytes, DocumentReference,
 } from 'firebase/firestore';
 import { firebaseConfig, LOGIN_DOMAIN } from './config.js';
 import { allPages } from './pages.js';
+import { deviceTag } from './edits.js';
 
 /* The newest bills every page works from (ออเดอร์ goes back 3 days): enough for about 50 bills a day. */
 const RECENT = 150;
@@ -76,6 +77,7 @@ function localStore() {
     onRecentBills(cb) { subs.bills.push(cb); cb(all('bills').slice(0, RECENT)); },
     async saveBill(b) { const a = all('bills').filter(x => x.id !== b.id); a.push(b); a.sort((x, y) => y.created - x.created); LS.set('bills', a.slice(0, 3000)); emit('bills', a.slice(0, RECENT)); },
     async patchBill(id, f) { const a = all('bills'); const i = a.findIndex(x => x.id === id); if (i >= 0) { a[i] = { ...a[i], ...f }; LS.set('bills', a); emit('bills', a.slice(0, RECENT)); } },
+    async editBill(id, f, old) { const b = all('bills').find(x => x.id === id) || {}; return this.patchBill(id, { ...f, ...(old ? { edits: [...(b.edits || []), old] } : {}) }); },
     async loadRange(from, to) { return all('bills').filter(b => b.created >= from && b.created < to); },
     async loadUnpaid() { return all('bills').filter(b => b.unpaid); },
     async loadPaid(from) { return all('bills').filter(b => b.paidAt >= from); },
@@ -195,6 +197,40 @@ function firebaseStore() {
       watch(collection(db, name), s => { map.clear(); s.docs.forEach(d => map.set(d.id, { id: d.id, ...d.data() })); emit(); }); // fall back to the plain way
     });
   }
+  /* Bills since `from` (quick picks: 30 days, stock: since the oldest count). Same idea for bills: this device's saved copy plus the bills written
+     since the last look (_at). Read in full once a week, after a reset or restore, or when the browser dropped part of the saved copy. */
+  let billQueue = Promise.resolve();
+  function syncBills(from) { const p = billQueue.then(() => billsFrom(from)); billQueue = p.catch(() => {}); return p; }
+  async function billsFrom(from) {
+    const K = 'sync:' + (firebaseConfig.projectId || '') + ':bills', now = Date.now(), map = new Map(), coll = collection(db, 'bills');
+    let st = {}; try { st = JSON.parse(localStorage.getItem(K) || '{}') || {}; } catch {}
+    const add = docs => docs.forEach(d => map.set(d.id, { ...d.data(), id: d.id }));
+    const since = () => [...map.values()].filter(b => +b.created >= from);
+    const server = async (...parts) => add(await allPages(async (after, n) => { const s = await getDocsFromServer(query(coll, ...parts, ...(after ? [startAfter(after)] : []), limit(n))); cntSnap(s, true); return s.docs; }));
+    const old = () => [...map.values()].filter(b => +b.created < st.last).length;
+    try {
+      const ep = await epoch();
+      let ok = st.from > 0 && now - st.full < 7 * 864e5 && st.full > ep;
+      if (ok) { add((await getDocsFromCache(query(coll, where('created', '>=', st.from)))).docs); ok = old() >= st.n; }
+      if (ok) {
+        await server(where('_at', '>', st.last - 2 * 36e5)); // two hours of overlap: clocks that differ, bills sent late
+        for (const [id, b] of map) if (!(+b.created >= st.from)) map.delete(id);
+        if (from < st.from) { await server(where('created', '>=', from), where('created', '<', st.from), orderBy('created')); st.from = from; }
+      } else { map.clear(); await server(where('created', '>=', from), orderBy('created')); st = { from, full: now }; }
+      st.last = now; st.n = old();
+      try { localStorage.setItem(K, JSON.stringify(st)); } catch {}
+    } catch (e) { // no internet: what this device has
+      console.warn('bills', e); map.clear(); add((await getDocsFromCache(query(coll, where('created', '>=', from)))).docs);
+    }
+    return since();
+  }
+  /* This device's letter for bill numbers given out without internet: handed out once, one after the other, and kept on the device. */
+  const getTag = () => runTransaction(db, async t => {
+    const ref = doc(db, 'config', 'devices'), s = await t.get(ref), n = (s.exists() && +s.data().n) || 0;
+    t.set(ref, { n: n + 1 }); return n;
+  }).then(n => LS.set('tag', deviceTag(n))).catch(e => console.warn('tag', e));
+  // never online since this version: two random letters after X, so it can't be another device's
+  const myTag = () => { let t = LS.get('tag', '') || LS.get('tagX', ''); if (!t) { t = 'X' + [0, 0].map(() => String.fromCharCode(65 + Math.floor(Math.random() * 26))).join(''); LS.set('tagX', t); } return t; };
   return {
     user: () => auth.currentUser && { name: nameOf(auth.currentUser) },
     onAuth(cb) {
@@ -204,6 +240,7 @@ function firebaseStore() {
         try { const s = await getDoc(doc(db, 'members', u.uid)); m = s.exists() ? s.data() : null; } catch { m = { name: null }; } // offline: let the cached session in; the server rules still guard the data
         myName = m && m.name;
         cb({ name: nameOf(u), member: !!m });
+        if (m && !LS.get('tag', '')) getTag();
       });
     },
     async login(name, pass) { await signInWithEmailAndPassword(auth, nameToEmail(name), pass); },
@@ -235,9 +272,12 @@ function firebaseStore() {
     saveSettings(s) { return setDoc(doc(db, 'config', 'settings'), s); },
     onRecentBills(cb) { watch(query(collection(db, 'bills'), orderBy('created', 'desc'), limit(RECENT)), s => cb(s.docs.map(d => ({ ...d.data(), id: d.id })))); },
     // merge: fields this device doesn't know about (delivered photo set by the LINE bot, etc.) are never wiped by an edit
-    saveBill(b) { const { id, ...rest } = b; return setDoc(doc(db, 'bills', id), rest, { merge: true }); },
+    saveBill(b) { const { id, ...rest } = b; return setDoc(doc(db, 'bills', id), { ...rest, _at: Date.now() }, { merge: true }); }, // _at: see syncBills
+    // a printed bill that was changed: the version before the change is added to edits, whatever other devices added meanwhile
+    editBill(id, f, old) { return setDoc(doc(db, 'bills', id), { ...f, _at: Date.now(), ...(old ? { edits: arrayUnion(old) } : {}) }, { merge: true }); },
     // change only a few fields (paid / cancelled) so an older copy of the bill on this device can't undo someone else's change
-    patchBill(id, f) { return setDoc(doc(db, 'bills', id), f, { merge: true }); },
+    patchBill(id, f) { return setDoc(doc(db, 'bills', id), { ...f, _at: Date.now() }, { merge: true }); },
+    syncBills,
     saveClip(id, c) { return setDoc(doc(db, 'voiceClips', id), { ...c, bytes: String(c.audio || '').length }); },
     loadPaid(from) { return billsWhere(where('paidAt', '>=', from)); },
     loadUnpaid() { return billsWhere(where('unpaid', '==', true)); },
@@ -277,9 +317,10 @@ function firebaseStore() {
     saveCustAlias(m) { return setDoc(doc(db, 'config', 'custAlias'), m, { merge: true }); },
     onLastPrices(cb) { watch(doc(db, 'config', 'lastPrices'), s => cb(s.exists() ? s.data() : {})); },
     saveLastPrices(m) { return setDoc(doc(db, 'config', 'lastPrices'), m, { merge: true }); },
-    // Unique bill numbers across all devices; falls back to the suggestion when offline.
+    // Unique bill numbers across all devices. Without internet: the suggestion plus this device's letter ("501-A"), which no other device uses.
     async nextDocNo(suggest) {
-      if (!navigator.onLine) return suggest; // no point waiting 6 seconds
+      const alone = () => (parseInt(suggest, 10) || 1) + '-' + myTag();
+      if (!navigator.onLine) return alone(); // no point waiting 6 seconds
       const ref = doc(db, 'config', 'counter');
       try {
         return await Promise.race([
@@ -291,7 +332,7 @@ function firebaseStore() {
           }),
           new Promise((_, rej) => setTimeout(() => rej(new Error('offline')), 6000)),
         ]);
-      } catch { return suggest; }
+      } catch { return alone(); }
     },
     /* Reset test data. Products, settings text, users and LINE links stay. */
     async backupData(opt = {}) {
@@ -319,7 +360,7 @@ function firebaseStore() {
       }
       await setDoc(doc(db, 'config', 'counter'), { next: 1 });
       await setDoc(doc(db, 'config', 'settings'), { nextDoc: 1 }, { merge: true });
-      if (opt.prices) await bumpEpoch(); // other devices drop their saved copy of prices
+      await bumpEpoch(); // other devices drop their saved copies
       return n;
     },
     onCounter(cb) { watch(doc(db, 'config', 'counter'), s => cb(s.exists() ? +s.data().next || 1 : null)); },
@@ -397,6 +438,9 @@ function firebaseStore() {
         }
         const o = {}; for (const x of k) o[x] = dec(v[x]); return o;
       };
+      // device letters already handed out are never handed out again
+      const dv = c === 'config' && docs.find(x => x.id === 'devices');
+      if (dv) { const cur = await getDoc(doc(db, 'config', 'devices')); if (cur.exists() && +cur.data().n >= +dv.data.n) docs = docs.filter(x => x !== dv); }
       let i = 0;
       while (i < docs.length) {
         const b = writeBatch(db); let size = 0, k = 0;
