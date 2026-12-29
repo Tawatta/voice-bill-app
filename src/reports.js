@@ -1,7 +1,8 @@
 /* ยอดขาย: the dashboard (last 90 days) and the summary of one day or month, both worked out on this device from saved bills.
    Only reads bills, never changes them. */
 export function initReports(d0) {
-  const { $, esc, money, loadRange, billTotal, ymd, parseDay, thDay, dayKey } = d0;
+  const { $, esc, money, loadRange, main, billTotal, ymd, parseDay, thDay, dayKey } = d0;
+  const JOIN='<button type="button" class="golink" data-go="cust">👥 ชื่อซ้ำ? รวมชื่อลูกค้าให้เป็นคนเดียวกัน ›</button>';
   /* ---------- sales summary ---------- */
   function sumRange(){
     if($('#sumKind').value==='m'){const [y,m]=($('#sumMon').value||ymd(new Date()).slice(0,7)).split('-').map(Number);const a=new Date(y,m-1,1),b=new Date(y,m,1);return {from:a.getTime(),to:b.getTime(),label:`เดือน ${m}/${y+543}`,days:true}}
@@ -13,14 +14,14 @@ export function initReports(d0) {
     if(!list.length){$('#sumOut').innerHTML=`<p class="small">${esc(r.label)}: ยังไม่มีบิล</p>`;return}
     const tot=list.reduce((a,b)=>a+billTotal(b),0);const noP=list.filter(b=>!billTotal(b)).length;
     const prod=new Map(),cust=new Map(),day=new Map();
-    for(const b of list){const ck=b.customer||'(ไม่ระบุ)';const c=cust.get(ck)||{k:ck,amt:0,n:0};c.amt+=billTotal(b);c.n++;cust.set(ck,c);
+    for(const b of list){const ck=main(b.customer)||'(ไม่ระบุ)';const c=cust.get(ck)||{k:ck,amt:0,n:0,as:new Set()};c.amt+=billTotal(b);c.n++;c.as.add(b.customer);cust.set(ck,c);
       if(r.days){const dk=new Date(b.date).getDate();const d=day.get(dk)||{k:'วันที่ '+dk,d:dk,amt:0,n:0};d.amt+=billTotal(b);d.n++;day.set(dk,d)}
       for(const i of b.items||[]){const k=i.name+' ('+i.unit+')';const p=prod.get(k)||{k,qty:0,amt:0};p.qty+=+i.qty||0;p.amt+=+i.price||0;prod.set(k,p)}}
-    const P=[...prod.values()].sort((a,b)=>b.qty-a.qty).slice(0,15);const C=[...cust.values()].sort((a,b)=>b.amt-a.amt||b.n-a.n).slice(0,15);
+    const P=[...prod.values()].sort((a,b)=>b.qty-a.qty).slice(0,15);const CA=[...cust.values()].sort((a,b)=>b.amt-a.amt||b.n-a.n),cbar=l=>bars(l,x=>x.amt||x.n,x=>money(x.amt)+' บ.',x=>x.n+' บิล'+(x.as.size>1?` · รวม ${x.as.size} ชื่อ`:''));
     $('#sumOut').innerHTML=`<div class="kpis"><div class="kpi"><span>ยอดขาย ${esc(r.label)}</span><b>${esc(money(tot))}</b><span>บาท</span></div><div class="kpi"><span>จำนวนบิล</span><b>${list.length}</b><span>${noP?esc(noP+' บิลยังไม่ใส่ราคา'):'ใส่ราคาครบทุกบิล'}</span></div><div class="kpi"><span>ลูกค้า</span><b>${cust.size}</b><span>ราย</span></div></div>
     ${r.days?`<h2>ยอดขายรายวัน</h2>${bars([...day.values()].sort((a,b)=>a.d-b.d),x=>x.amt,x=>money(x.amt),x=>x.n+' บิล')}`:''}
     <h2>สินค้าขายดี (ตามจำนวน)</h2>${bars(P,x=>x.qty,x=>x.qty.toLocaleString()+' · '+money(x.amt)+' บ.')}
-    <h2>ยอดตามลูกค้า</h2>${bars(C,x=>x.amt||x.n,x=>money(x.amt)+' บ.',x=>x.n+' บิล')}
+    <h2>ยอดตามลูกค้า</h2>${JOIN}${cbar(CA.slice(0,15))}${CA.length>15?`<details class="more"><summary>ดูลูกค้าอีก ${CA.length-15} ราย</summary>${cbar(CA.slice(15))}</details>`:''}
     ${noP?'<p class="small">ยอดเงินนับเฉพาะบิลที่ใส่ราคาไว้</p>':''}`}
   $('#sumGo').onclick=runSum;
   $('#sumDay').value=ymd(new Date());$('#sumMon').value=ymd(new Date()).slice(0,7);
@@ -69,8 +70,8 @@ export function initReports(d0) {
     const gone=[...pOld.entries()].filter(([k])=>!p30.has(k)).map(([,p])=>p).sort((a,b)=>b.amt-a.amt||b.n-a.n).slice(0,15);
     // customers
     const cm=new Map();
-    for(const b of list){if(!b.customer)continue;const c=cm.get(b.customer)||{k:b.customer,dates:[],amt:0,items:new Map()};c.dates.push(b.date);if(b.date>=from)c.amt+=billTotal(b);
-      for(const i of b.items||[]){const k=i.pid||i.name;const x=c.items.get(k)||{k:i.name,unit:i.unit,n:0,qty:0};x.n++;x.qty+=+i.qty||0;c.items.set(k,x)}cm.set(b.customer,c)}
+    for(const b of list){const cn=main(b.customer);if(!cn)continue;const c=cm.get(cn)||{k:cn,dates:[],amt:0,items:new Map()};c.dates.push(b.date);if(b.date>=from)c.amt+=billTotal(b);
+      for(const i of b.items||[]){const k=i.pid||i.name;const x=c.items.get(k)||{k:i.name,unit:i.unit,n:0,qty:0};x.n++;x.qty+=+i.qty||0;c.items.set(k,x)}cm.set(cn,c)}
     const cust=[...cm.values()].map(c=>{const ds=[...new Set(c.dates.map(dayKey))].sort((a,b)=>a-b);const gaps=ds.slice(1).map((d,i)=>(d-ds[i])/864e5);
       const usual=gaps.length?gaps.sort((a,b)=>a-b)[Math.floor(gaps.length/2)]:null;const since=Math.round((today-ds[ds.length-1])/864e5);
       return {...c,visits:ds.length,last:ds[ds.length-1],since,usual,late:usual!=null&&ds.length>=3&&since>Math.max(usual*2,usual+3)}})
@@ -91,7 +92,7 @@ export function initReports(d0) {
     <h3${groups.length?'':' style="margin-top:0"'}>สินค้าขายดี 30 วัน (ตามยอดเงิน)</h3>${top.length?bars(top,x=>x.amt||x.qty,x=>(x.amt?money(x.amt)+' บ.':'-'),x=>x.qty.toLocaleString()+' '+x.unit):'<p class="small">ยังไม่มี</p>'}
     <h3>เคยขาย แต่ 30 วันนี้ไม่มีใครซื้อ</h3>${gone.length?`<p class="small">${gone.map(p=>esc(p.k)).join(' · ')}</p>`:'<p class="small">ไม่มี</p>'}
   </div>
-    <div class="dsec" data-sec="cust"><h3 style="margin-top:0">ลูกค้าประจำ</h3><p class="small">แตะชื่อเพื่อดูของที่ลูกค้าคนนั้นสั่งประจำ · สีชมพู = หายไปนานกว่าปกติ</p>
+    <div class="dsec" data-sec="cust"><h3 style="margin-top:0">ลูกค้าประจำ</h3><p class="small">แตะชื่อเพื่อดูของที่ลูกค้าคนนั้นสั่งประจำ · สีชมพู = หายไปนานกว่าปกติ</p>${JOIN}
     <div class="clist">
     ${cust.map((c,i)=>`<div class="crow${c.late?' late':''}"><button class="lnk" data-c="${i}"><b>${esc(c.k)}</b><span>ซื้อล่าสุด ${c.since===0?'วันนี้':c.since+' วันก่อน'}${c.usual!=null?' · ปกติทุก '+Math.max(1,Math.round(c.usual))+' วัน':''}</span></button><em>${esc(money(c.amt))}</em></div><div class="cdet" id="cdet${i}" hidden><div></div></div>`).join('')||'<p class="small">ยังไม่มีลูกค้าที่ซื้อมากกว่า 1 ครั้ง</p>'}
     </div><p class="small">ตัวเลขขวา = ยอดซื้อ 90 วัน</p></div>

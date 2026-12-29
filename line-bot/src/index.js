@@ -372,7 +372,7 @@ async function groupMessage(ev, env, db, gid, uid, who, L) {
           if (susOf(t, cat) || EDIT_WORDS.test(t)) { L.sus = 1; L.why = 'ตอบกลับตั๋วที่ลงบิลไปแล้วหรือถูกลบ ที่พิมพ์มายังไม่เข้าบิล'; }
           return;
         }
-        const f = cat ? findCust(t, cat.official, cat.alias) : { name: '' };
+        const f = cat ? findCust(t, cat.official, cat.alias, cat.officialN) : { name: '' };
         const one = !t.includes('\n') && t.length <= 30 && !EDIT_WORDS.test(t) && !ORDER_UNIT.test(t);
         const chat = /(นะ|ครับ|คะ|ค่ะ|จ้า|จ้ะ|โอเค|ok|ด่วน|รับทราบ|ขอบคุณ|ได้เลย|แล้ว|ยัง|ไหม|มั้ย|[?？]|ราคา|บาท)/i;
         const bare = /^\d+$/.test(t);
@@ -415,7 +415,7 @@ async function groupMessage(ev, env, db, gid, uid, who, L) {
     }
     // a customer name on its own right after the sender's draft ("เจ้ใมห่")
     if (!/\d/.test(t) && t.length <= 40 && !t.includes('\n')) {
-      const f = cat ? findCust(t, cat.official, cat.alias) : { name: '' };
+      const f = cat ? findCust(t, cat.official, cat.alias, cat.officialN) : { name: '' };
       if (f.name || (CK_HON.test(custKey(t)) && custKey(t).length >= 3)) {
         const last = await db.get('lineLast/' + key).catch(() => null);
         if (f.name) { L.sus = 1; L.why = 'เป็นชื่อลูกค้า แต่ไม่มีตั๋วที่รอชื่ออยู่'; }
@@ -494,7 +494,7 @@ async function markDelivered(env, db, k, input, who) {
   if (k.doc) for (const d of [...new Set([/^\d+$/.test(k.doc) ? String(+k.doc) : k.doc, k.doc])]) { if (!byDoc.length) byDoc = (await db.query('bills', 'doc', 'EQUAL', d).catch(() => [])).filter(x => (x.created || 0) >= since && !x.void); }
   b = newest(byDoc.filter(sum));
   if (!b) {
-    const name = k.customer && ((cat && findCust(k.customer, cat.official, cat.alias).name) || k.customer);
+    const name = k.customer && ((cat && findCust(k.customer, cat.official, cat.alias, cat.officialN).name) || k.customer);
     const mine = name ? (await db.query('bills', 'customer', 'EQUAL', name).catch(() => [])).filter(x => (x.created || 0) >= since && !x.void) : [];
     const exact = mine.filter(x => sum(x) && !x.deliveredAt), named = byDoc.filter(cust);
     // number + customer agree but not the total: fine (the bill was changed, or printed without prices) unless another bill of theirs has that very total
@@ -540,7 +540,7 @@ async function samePricedDraft(db, text, gid) {
 async function statusReply(env, db, ev, t, cat) {
   const q = t.replace(STATUS_Q, '').replace(/^(บิล|ตั๋ว|ของ)\s*/, '').trim();
   if (custKey(q).length < 2) return null;
-  const f = cat ? findCust(q, cat.official, cat.alias) : { name: '' };
+  const f = cat ? findCust(q, cat.official, cat.alias, cat.officialN) : { name: '' };
   const name = f.name || cleanCust(q);
   const since = Date.now() - 2 * 864e5;
   const bills = (await db.query('bills', 'customer', 'EQUAL', name).catch(() => [])).filter(b => (b.created || 0) >= since && !b.void).sort((a, b) => (b.created || 0) - (a.created || 0));
@@ -725,7 +725,8 @@ async function order(env, db, ev, who, input) {
   if (guess && !(isEdit && draft && guess === draft.customer) && !mentioned(guess, text)) guess = '';
   const said = cleanCust((isEdit && String(r.rename || '').trim()) || guess || (isEdit ? draft.customer || '' : ''));
   // the shop's name for this customer ("เจ๊ฝน" -> "เจ้ฝนลูกชิ้น") when exactly one fits
-  const customer = (said && findCust(said, cat && cat.official, cat && cat.alias).name) || said || (joinTo && joinTo.customer) || input.cust || '';
+  const fc = findCust(said, cat && cat.official, cat && cat.alias, cat && cat.officialN);
+  const customer = fc.name || said || (joinTo && joinTo.customer) || input.cust || '';
   // ticket id: stays the same when the draft is replaced by an edited one, and goes onto the bill
   const tk = isEdit && draft ? draft.tk || draftId : joinTo ? joinTo.tk || joinId : id;
   const bill = { customer, items, tk, by: G && isEdit && draft && draft.by ? draft.by : who, uid, from: 'line', status: 'draft', heard: input.kind === 'audio' ? short(heard) : '', at: Date.now(),
@@ -735,6 +736,9 @@ async function order(env, db, ev, who, input) {
     // exactly what was sent, never rewritten: the photo itself (imgId) or the text as typed, plus every Reply / fix after it
     orig: isEdit && draft && input.kind !== 'image' ? addOrig(draft.orig, who, input.kind === 'audio' ? '🎤 ' + heard : rawText) : input.kind === 'image' ? '' : String(input.kind === 'audio' ? heard : rawText).slice(0, 2000),
     origKind: isEdit && draft && draft.origKind && input.kind !== 'image' ? draft.origKind : (input.kind || 'text') };
+  // the name was worked out from a short or misspelled one: the app shows what was written, with a way to change it
+  const as = fc.guess ? said : isEdit && draft && draft.custAs && draft.customer === customer ? draft.custAs : '';
+  if (as && as !== customer) bill.custAs = as;
   if (input.skipped && input.skipped.length) bill.skipped = input.skipped.slice(0, 40); // shown in the app: lines left off as front-shop (no ก)
   if (input.weak || (isEdit && draft && draft.weak)) bill.weak = 1; // read by the small backup model: the app asks to check every line
   if (input.readBy) bill.readBy = input.readBy;
@@ -1050,7 +1054,7 @@ function exactPick(products, said) {
 /* What this customer usually buys (from their past bills), so "น้ำปลา" for เจ๊หนิง means the น้ำปลา she always takes. */
 async function habits(db, text, customers, draft, byId, cat) {
   let c = draft && draft.customer;
-  if (!c && cat) { const ls = String(text).split('\n').map(x => x.trim()).filter(Boolean); for (const l of [ls[0], ls[ls.length - 1]]) { const f = l && !/\d\s*(ลัง|แพ็ค|ห่อ|มัด|ลูก|โล|กล่อง|ขวด)/.test(l) ? findCust(l, cat.official, cat.alias) : null; if (f && f.name) { c = f.name; break; } } }
+  if (!c && cat) { const ls = String(text).split('\n').map(x => x.trim()).filter(Boolean); for (const l of [ls[0], ls[ls.length - 1]]) { const f = l && !/\d\s*(ลัง|แพ็ค|ห่อ|มัด|ลูก|โล|กล่อง|ขวด)/.test(l) ? findCust(l, cat.official, cat.alias, cat.officialN) : null; if (f && f.name) { c = f.name; break; } } }
   if (!c) {
     const t = norm(text);
     const hits = customers.filter(x => norm(x).length >= 2 && (t.includes(norm(x)) || (norm(x).length >= 4 && mentioned(x, String(text).split('\n')[0] + ' ' + String(text).split('\n').slice(-1)[0]))));
@@ -1136,7 +1140,7 @@ function orderCust(text, cat) {
   for (const [l0, rest] of [[ls[ls.length - 1], ls.slice(0, -1)], [ls[0], ls.slice(1)]]) {
     const l = cleanCust(l0);
     if (!rest.some(x => /\d/.test(x)) || /\d\s*(ลัง|แพ็ค|แพค|ห่อ|มัด|ลูก|โล|กล่อง|ขวด|หิ้ว|โหล|กระสอบ|ถุง|แผง|ถัง|ปี๊บ)/.test(l) || /^(เพิ่ม|ลบ|เอาออก|ไม่เอา|แก้|เปลี่ยน|ราคา)/.test(l)) continue;
-    const f = cat ? findCust(l, cat.official, cat.alias) : { name: '' };
+    const f = cat ? findCust(l, cat.official, cat.alias, cat.officialN) : { name: '' };
     if (f.name) return f.name;
     if (!/\d/.test(l) && CK_HON.test(custKey(l)) && custKey(l).length >= 4) return l;
   }
@@ -1146,7 +1150,7 @@ function sameCust(a, b, cat) {
   if (!a || !b) return !b; // a draft with no customer yet can take one by correction
   const ka = custKey(a), kb = custKey(b);
   if (ka === kb) return true;
-  const fa = cat ? findCust(a, cat.official, cat.alias).name : '', fb = cat ? findCust(b, cat.official, cat.alias).name : '';
+  const fa = cat ? findCust(a, cat.official, cat.alias, cat.officialN).name : '', fb = cat ? findCust(b, cat.official, cat.alias, cat.officialN).name : '';
   return !!(fa && fb && fa === fb);
 }
 function mentioned(name, text) {
@@ -1239,7 +1243,7 @@ async function setCustomer(env, db, ev, act, id, name) {
   const line = await db.get('config/line').catch(() => null);
   const cat = await db.get('config/catalog').catch(() => null);
   const nm = String(name || '').trim();
-  const bill = { ...b, customer: ((cat && findCust(nm, cat.official, cat.alias).name) || nm).slice(0, 80) };
+  const bill = { ...b, customer: ((cat && findCust(nm, cat.official, cat.alias, cat.officialN).name) || nm).slice(0, 80) };
   await db.set('inbox/' + id, bill);
   return reply(env, ev.replyToken, [await billFlex(id, bill, (line && line.shop) || '', true, env)]);
 }
@@ -1882,7 +1886,8 @@ async function readOnly(env, db, input) {
   let customer = String(r.customer || '').trim();
   if (customer && !mentioned(customer, text)) customer = '';
   customer = cleanCust(customer);
-  if (customer && cat) customer = findCust(customer, cat.official, cat.alias).name || customer;
+  // a guess from a short name is left to the app, which shows it with a way back
+  if (customer && cat) { const f = findCust(customer, cat.official, cat.alias, cat.officialN); if (f.name && !f.guess) customer = f.name; }
   return { customer, items, heard, readN, weak: input.weak ? 1 : 0, skipped: (input.skipped || []).slice(0, 40) };
 }
 

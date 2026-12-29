@@ -489,9 +489,9 @@ function firebaseStore() {
       const ref = doc(db, 'config', 'catalog');
       const old = await getDoc(ref).catch(() => null);
       const d = old && old.exists() ? old.data() : {};
-      const official = extra.official || [], alias = extra.alias || {};
-      if (d.list === list && (d.customers || []).join('|') === customers.join('|') && (d.official || []).join('|') === official.join('|') && JSON.stringify(d.alias || {}) === JSON.stringify(alias)) return;
-      await setDoc(ref, { list, customers, official, alias, at: Date.now() });
+      const official = extra.official || [], alias = extra.alias || {}, officialN = extra.officialN || [];
+      if (d.list === list && (d.customers || []).join('|') === customers.join('|') && (d.official || []).join('|') === official.join('|') && (d.officialN || []).join('|') === officialN.join('|') && JSON.stringify(d.alias || {}) === JSON.stringify(alias)) return;
+      await setDoc(ref, { list, customers, official, officialN, alias, at: Date.now() });
     },
   };
 }
