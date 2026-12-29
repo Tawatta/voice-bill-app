@@ -1,7 +1,7 @@
 // Reading order text: cleaning names, Thai numbers, units, one-line items, customer names, and how alike two names are.
 // Nothing here touches the screen or the saved data, so it is covered by tests (npm test).
 // Customer names and price keys live with the LINE bot (line-bot/src/names.js), so the app and the bot can never disagree on them.
-export { custKey, findCust, keyNorm, hkey } from '../line-bot/src/names.js';
+export { custKey, findCust, mainName, keyNorm, hkey } from '../line-bot/src/names.js';
 export const UNITS=['ลัง','แพ็ค','โหล','กระสอบ','ห่อ','มัด','ถุง','ขวด','แกลลอน','ปี๊บ','กล่อง','ซอง','แผง','ถัง','กก.','โล','ลูก','หิ้ว','พับ','กระป๋อง','กระปุก','ม้วน','แผ่น','ถาด','ใบ','หลอด','ก้อน','ชุด','พวง','ชิ้น'];
 export const UNIT_ALIAS={'แพค':'แพ็ค','แพ็ก':'แพ็ค','แพก':'แพ็ค','แพ๊ค':'แพ็ค','pack':'แพ็ค','แกลอน':'แกลลอน','แกลลอน':'แกลลอน','กิโลฯ':'โล','ปิ๊บ':'ปี๊บ','ปี๊ป':'ปี๊บ','กิโล':'กก.','กิโลกรัม':'กก.','กก':'กก.','ลูก':'ลูก','กะสอบ':'กระสอบ','กสอบ':'กระสอบ'};
 export function norm(s){return String(s||'').toLowerCase().replace(/[๐-๙]/g,d=>'๐๑๒๓๔๕๖๗๘๙'.indexOf(d)).replace(/กรัม|กรัมม์/g,'g').replace(/มิลลิลิตร|มล\.?|ml/g,'ml').replace(/ลิตร/g,'l').replace(/(?<=[\d/]\s*)(?:กิโลกรัม|กิโล|กก\.?)/g,'kg').replace(/[\s\-_.,()\[\]\/'"]+/g,'')}

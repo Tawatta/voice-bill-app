@@ -93,3 +93,11 @@ test('someone opens and saves the first page in the app at that very moment: not
   beforeCommit = () => { const d = drafts().find(x => x.customer); const { id, ...x } = d; put('inbox/' + id, { ...x, editedAt: Date.now() }); };
   await send(set.slice(0, 2)); const l = drafts(); assert.equal(l.length, 2); assert.equal(l.flatMap(d => d.items).length, 2);
 });
+test('a short customer name lands on the regular customer, and the draft keeps what was written', async () => {
+  put('config/catalog', { ...db.get('config/catalog'), official: ['ป้าทดสอบขนมจีน', 'ป้าทดสอบ ระยอง'], officialN: [300, 1] });
+  photos = { 101: page1 }; await send([set[0]]); const [d] = drafts(); assert.equal(d.customer, 'ป้าทดสอบขนมจีน'); assert.equal(d.custAs, 'ป้าทดสอบ');
+});
+test('a customer name joined by a person: used without asking', async () => {
+  put('config/catalog', { ...db.get('config/catalog'), official: ['ป้าทดสอบขนมจีน', 'ป้าทดสอบ ระยอง'], officialN: [300, 1], alias: { 'ปาทดสอบ': 'ป้าทดสอบ ระยอง' } });
+  photos = { 101: page1 }; await send([set[0]]); const [d] = drafts(); assert.equal(d.customer, 'ป้าทดสอบ ระยอง'); assert.ok(!d.custAs);
+});
